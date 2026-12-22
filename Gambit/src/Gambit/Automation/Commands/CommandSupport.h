@@ -36,12 +36,14 @@ namespace Gambit::CommandSupport
 	[[nodiscard]] CommandResult Fail(CommandErrorCode code, std::string message);
 	[[nodiscard]] CommandResult Fail(const Error& error, CommandErrorCode fallback = CommandErrorCode::Failed);
 
-	// ---- Entities ----
+	// ---- Scripts ----
 
-	// Finds the entity an argument names: a UUID ("0x...") or the name of the one entity that has it.
 	// [{ message, file, line, context, tick }] for script failures (file and line may be empty and 0).
 	[[nodiscard]] Json ScriptErrorsJson(std::span<const ScriptError> errors);
 
+	// ---- Entities ----
+
+	// Finds the entity an argument names: a UUID ("0x...") or the name of the one entity that has it.
 	[[nodiscard]] Result<Entity> ResolveEntity(World& world, std::string_view text);
 	// Like ResolveEntity for an optional argument; an absent one gives an invalid Entity.
 	[[nodiscard]] Result<Entity> ResolveOptionalEntity(World& world, const Json& arguments, std::string_view name);

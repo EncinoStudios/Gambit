@@ -25,7 +25,7 @@ A task is `done` only when it builds warning-free, all tests pass, it passed cod
 | T10 | Cascaded soft shadow maps (PCF/PCSS), SSAO (GTAO + bilateral blur) | todo |
 
 ## M5 — Scripting
-| T11 | Lua 5.4 + sol2 runtime, deterministic sandbox, Component/System declarations, core API | review |
+| T11 | Lua 5.4 + sol2 runtime, deterministic sandbox, Component/System declarations, core API | done |
 | T12 | Lua test framework, `gambit test` (JUnit), API stubs generation | todo |
 
 ## M6–M8 — Physics, animation, audio

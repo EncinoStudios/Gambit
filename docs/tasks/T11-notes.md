@@ -34,7 +34,7 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   GCC and Clang Debug, Release and Dist checks pass; ROADMAP status `review`.
 
 ## Remaining
-- Implementation complete; next is the independent review (`T11 review:` commits).
+- Nothing: reviewed, see `T11-review.md`.
 - Not covered (decide in review): a script component schema changed on disk needs the project to be reopened (D-062);
   `GambitRuntime` does not open projects yet, so it runs no scripts.
 
@@ -57,5 +57,6 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   call Lua API that can raise from one. sol2 has a few `noexcept` paths of its own (reference copies, nested pushes);
   the memory-limit sweep test (suite `slow`) exercises the bindings for that: extend it with new kinds of bindings.
 - A C++ exception thrown through a `noexcept` frame of sol2 ends the process: `luaL_ref` inside its reference
-  constructors was one (fixed by `ReserveReferences`). If the sweep test aborts again, look for the next such path.
+  constructors was one, and the message of its type errors another. Such calls are exempt from the memory cap by a macro
+  in `LuaUser.h` (D-064). If the sweep test aborts again, look for the next such path.
 - `Gambit/Renderer/DebugDraw.h` already has `DebugDrawList`: do not define engine types without searching for them.

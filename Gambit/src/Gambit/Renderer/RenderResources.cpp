@@ -100,6 +100,7 @@ namespace Gambit
 		std::erase_if(m_Textures, idle);
 		std::erase_if(m_Materials, idle);
 		std::erase_if(m_Models, idle);
+		std::erase_if(m_Environments, idle);
 	}
 
 	void RenderResources::Clear()
@@ -108,6 +109,7 @@ namespace Gambit
 		m_Textures.clear();
 		m_Materials.clear();
 		m_Models.clear();
+		m_Environments.clear();
 		m_Reported.clear();
 	}
 
@@ -322,6 +324,76 @@ namespace Gambit
 			return AddSource(debugName, uploaded.GetError());
 		}
 		return result;
+	}
+
+	Result<GpuEnvironment>
+	RenderResources::CreateEnvironment(const EnvironmentMap& environment, std::string_view debugName)
+	{
+		if (!m_Baker)
+		{
+			m_Baker = CreateScope<EnvironmentBaker>(m_Device);
+		}
+		Result<GpuEnvironment> baked = Error("the environment was not baked");
+		const Result<void> uploaded = Upload([&](nvrhi::ICommandList& commandList) -> Result<void> {
+			baked = m_Baker->Bake(commandList, environment);
+			return {};
+		});
+		if (!uploaded || !baked)
+		{
+			return AddSource(debugName, uploaded ? baked.GetError() : uploaded.GetError());
+		}
+		return baked;
+	}
+
+	const GpuEnvironment* RenderResources::GetEnvironment(AssetHandle handle)
+	{
+		auto& entry = m_Environments[handle];
+		if (entry.CheckedFrame == m_Frame)
+		{
+			return entry.Object.get();
+		}
+		entry.CheckedFrame = m_Frame;
+		const Ref<EnvironmentMap> environment = LoadTyped<EnvironmentMap>(handle);
+		if (environment == nullptr)
+		{
+			entry.Object.reset();
+			entry.Source.reset();
+			return nullptr;
+		}
+		if (entry.Source != environment)
+		{
+			m_Reported.erase(handle);
+			entry.Source = environment;
+			entry.Object.reset();
+			Result<GpuEnvironment> created = CreateEnvironment(*environment, environment->GetPath());
+			if (!created)
+			{
+				ReportOnce(handle, created.GetError().Message);
+				return nullptr;
+			}
+			entry.Object = CreateScope<GpuEnvironment>(std::move(*created));
+		}
+		return entry.Object.get();
+	}
+
+	nvrhi::ITexture* RenderResources::GetBrdfLut()
+	{
+		if (!m_BrdfLut)
+		{
+			if (!m_Baker)
+			{
+				m_Baker = CreateScope<EnvironmentBaker>(m_Device);
+			}
+			Result<nvrhi::TextureHandle> lut = Error("the BRDF table was not made");
+			const Result<void> uploaded = Upload([&](nvrhi::ICommandList& commandList) -> Result<void> {
+				lut = m_Baker->CreateBrdfLut(commandList);
+				return {};
+			});
+			// Engine shaders into an engine format: a failure is a broken build or a lost device.
+			GB_CORE_VERIFY(uploaded && lut, "{}", uploaded ? lut.GetError().Message : uploaded.GetError().Message);
+			m_BrdfLut = *lut;
+		}
+		return m_BrdfLut;
 	}
 
 	const GpuMesh* RenderResources::GetMesh(AssetHandle handle)

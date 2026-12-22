@@ -4,6 +4,7 @@
 #include "Gambit/Core/Base.h"
 #include "Gambit/Core/Result.h"
 #include "Gambit/Math/Bounds.h"
+#include "Gambit/Renderer/EnvironmentBaker.h"
 #include "Gambit/Renderer/GpuTypes.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshSource.h"
@@ -62,13 +63,13 @@ namespace Gambit
 		bool DoubleSided = false;
 	};
 
-	// The GPU copies of the assets the renderer draws with (meshes, textures, materials) and the models it draws,
-	// created when first used and rebuilt when the AssetManager hands out another object for a handle (a reload) or a
-	// material's version changes. Each copy holds its asset, so AssetManager::UnloadUnused keeps what is drawn; copies
-	// that no Get call asked for during IdleFramesBeforeRelease frames are released (with the assets they hold).
-	// Uploads, including the generation of mip chains on the GPU (render passes that box-filter each level from the
-	// one above, correct for sRGB and non-power-of-two sizes), are submitted right away. Assets that fail to load or
-	// to upload are reported once and replaced: textures by a default texture, materials by the default material,
+	// The GPU copies of the assets the renderer draws with (meshes, textures, materials, environments) and the models
+	// it draws, created when first used and rebuilt when the AssetManager hands out another object for a handle (a
+	// reload) or a material's version changes. Each copy holds its asset, so AssetManager::UnloadUnused keeps what is
+	// drawn; copies that no Get call asked for during IdleFramesBeforeRelease frames are released (with the assets they
+	// hold). Uploads, including the generation of mip chains on the GPU (render passes that box-filter each level from
+	// the one above, correct for sRGB and non-power-of-two sizes), are submitted right away. Assets that fail to load
+	// or to upload are reported once and replaced: textures by a default texture, materials by the default material,
 	// meshes by nothing; a failed upload is tried again only for another object or version of the asset. Not thread
 	// safe; every object it creates must be released before the device.
 	class RenderResources
@@ -102,6 +103,15 @@ namespace Gambit
 		// The GPU material of a Material asset; the default material for the null handle or a material that cannot
 		// be loaded (reported once).
 		[[nodiscard]] const GpuMaterial& GetMaterial(AssetHandle handle);
+
+		// The baked cubemap and irradiance of an Environment asset (baked on first use); null when the handle names no
+		// loadable environment (reported once).
+		[[nodiscard]] const GpuEnvironment* GetEnvironment(AssetHandle handle);
+		// The split-sum BRDF table every environment is shaded with (made on first use and kept).
+		[[nodiscard]] nvrhi::ITexture* GetBrdfLut();
+		// Bakes an environment that is not managed.
+		[[nodiscard]] Result<GpuEnvironment>
+		CreateEnvironment(const EnvironmentMap& environment, std::string_view debugName);
 
 		// Uploads a texture asset that is not managed (tests, tools): the texture with its mip chain and sampler.
 		[[nodiscard]] Result<GpuTexture> CreateTexture(const Texture2D& texture, std::string_view debugName);
@@ -159,10 +169,13 @@ namespace Gambit
 		nvrhi::BindingLayoutHandle m_MipLayout;
 		std::map<nvrhi::Format, nvrhi::GraphicsPipelineHandle> m_MipPipelines;
 		std::map<std::tuple<TextureFilter, TextureWrap, TextureWrap, bool>, nvrhi::SamplerHandle> m_Samplers;
-		std::unordered_map<AssetHandle, Entry<GpuMesh>> m_Meshes;      // lookups only
-		std::unordered_map<AssetHandle, Entry<GpuTexture>> m_Textures; // lookups only
-		std::unordered_map<AssetHandle, MaterialEntry> m_Materials;    // lookups only
-		std::unordered_map<AssetHandle, ModelEntry> m_Models;          // lookups only
-		std::unordered_set<AssetHandle> m_Reported;                    // lookups only
+		std::unordered_map<AssetHandle, Entry<GpuMesh>> m_Meshes;              // lookups only
+		std::unordered_map<AssetHandle, Entry<GpuTexture>> m_Textures;         // lookups only
+		std::unordered_map<AssetHandle, MaterialEntry> m_Materials;            // lookups only
+		std::unordered_map<AssetHandle, ModelEntry> m_Models;                  // lookups only
+		std::unordered_map<AssetHandle, Entry<GpuEnvironment>> m_Environments; // lookups only
+		Scope<EnvironmentBaker> m_Baker; // made when the first environment or the BRDF table is needed
+		nvrhi::TextureHandle m_BrdfLut;
+		std::unordered_set<AssetHandle> m_Reported; // lookups only
 	};
 }

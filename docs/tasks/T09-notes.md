@@ -8,6 +8,10 @@ fetch script, docs.
   cameras get the exposure at extraction), D-047 (asset fields list their types; commands, bulk edits and Lua refuse
   known assets of another type; `Asset("Mesh", "Model")`), `RenderExtractionSystem::Snap` (subtree),
   `Entity:ResetInterpolation`, `RenderScene::HistoryEpoch`. The frame constant `Time` was already fed by the T08 review.
+- Checkpoint 2: `EnvironmentMap` asset (`.hdr`, `EnvironmentImportSettings::CubeSize`, built-in procedural sky 0x401,
+  SH9 projected on the CPU at load), `EnvironmentBaker` (compute: cube + mips + 6 prefiltered levels; BRDF table by a
+  fullscreen pass with visible-normal sampling), `RenderResources::GetEnvironment/GetBrdfLut`; golden
+  `EnvironmentCubeFaces` (checked by eye: all faces upright and unmirrored).
 
 ## Findings
 - Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`, then `cmake --build build/Clang -j 4` and

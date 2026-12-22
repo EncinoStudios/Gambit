@@ -4,6 +4,7 @@
 
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/GltfImporter.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshFactory.h"
@@ -15,6 +16,7 @@ namespace Gambit
 	{
 		RegisterTextureTypes(registry);
 		RegisterMaterialTypes(registry);
+		RegisterEnvironmentTypes(registry);
 		RegisterRenderComponents(registry);
 	}
 
@@ -26,5 +28,6 @@ namespace Gambit
 		MeshFactory::RegisterBuiltinAssets(manager);
 		RegisterDefaultTextures(manager);
 		RegisterDefaultMaterial(manager);
+		RegisterEnvironmentAssets(manager);
 	}
 }

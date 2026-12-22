@@ -13,10 +13,10 @@ namespace Gambit
 	{
 		constexpr uint32_t GroupSize = 8;
 		constexpr uint32_t CubeFaces = 6;
-		// Fewer samples for the narrowest lobe, which has the most texels.
-		constexpr uint32_t NarrowLobeSamples = 64;
-		constexpr uint32_t WideLobeSamples = 256;
-		constexpr uint32_t MaxSupersampling = 4;
+		// Every level has a quarter of the texels of the one before and a wider lobe, which needs more samples before a
+		// small sun adds up to its energy: four times as many cost the same.
+		constexpr uint32_t FirstLobeSamples = 64;
+		constexpr uint32_t MaxLobeSamples = 4096;
 
 		struct EquirectConstants
 		{
@@ -171,8 +171,10 @@ namespace Gambit
 		const Image half = ConvertImage(image, ImageFormat::RGBA16F);
 		commandList.writeTexture(equirect, 0, 0, half.GetPixels().data(), half.GetRowPitch());
 
-		// About one sample per source texel: a face covers a quarter of the image's width.
-		const uint32_t samples = std::clamp((image.GetWidth() + 4 * size - 1) / (4 * size), 1u, MaxSupersampling);
+		// About one sample per source texel, however small the cube, so that none (the sun may be a single one) is
+		// missed: a face covers a quarter of the image's width and half its height.
+		const uint32_t texelsAcross = std::max(image.GetWidth(), 2 * image.GetHeight());
+		const uint32_t samples = std::max((texelsAcross + 4 * size - 1) / (4 * size), 1u);
 		const EquirectConstants equirectConstants{ samples };
 		nvrhi::BindingSetDesc bindings;
 		bindings.addItem(nvrhi::BindingSetItem::Texture_SRV(0, equirect))
@@ -205,7 +207,8 @@ namespace Gambit
 			PrefilterConstants constants;
 			constants.Roughness =
 				result.LevelCount > 1 ? static_cast<float>(level) / static_cast<float>(result.LevelCount - 1) : 0.0f;
-			constants.SampleCount = level == 1 ? NarrowLobeSamples : WideLobeSamples;
+			constants.SampleCount =
+				std::min(FirstLobeSamples << (2 * (std::max(level, 1u) - 1)), uint32_t{ MaxLobeSamples });
 			constants.SourceSize = static_cast<float>(size);
 			nvrhi::BindingSetDesc prefilter;
 			prefilter.addItem(nvrhi::BindingSetItem::Texture_SRV(0, source))

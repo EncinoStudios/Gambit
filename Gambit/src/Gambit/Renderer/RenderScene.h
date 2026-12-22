@@ -34,6 +34,9 @@ namespace Gambit
 		float ExposureEV100 = 15.0f; // what this camera is exposed with (D-046)
 		// The camera's own post-processing, else the scene's global one.
 		std::optional<PostProcessComponent> Post{};
+		// Changes when the camera was teleported (RenderExtractionSystem::Snap): what renderers accumulated for its
+		// view (auto-exposure) belongs to another place then.
+		uint64_t HistoryEpoch = 0;
 	};
 
 	struct RenderDrawItem

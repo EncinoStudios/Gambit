@@ -4,6 +4,7 @@
 #include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
 
+#include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/MeshFactory.h"
 #include "Gambit/Renderer/Passes/TonemapPass.h"
 
@@ -298,6 +299,10 @@ TEST_CASE(
 	wall.Glow(2000.0f);
 	wall.Scene.HistoryEpoch += 1;
 	CHECK(std::abs(wall.Frame() - bright) < 0.1f);
+	wall.Glow(5.0f);
+	wall.View.HistoryEpoch += 1; // the camera was teleported
+	CHECK(std::abs(wall.Frame() - dim) < 0.1f);
+	wall.Glow(2000.0f);
 
 	// The range bounds it, compensation brightens what is shown without moving the measured exposure.
 	wall.View.Post->AutoMaxEV100 = 12.0f;
@@ -346,4 +351,126 @@ TEST_CASE("Renderer: the post chain renders views of a single texel" * doctest::
 	view.Post->BloomIntensity = 0.5f;
 	fixture.Render(scene, view);
 	CHECK(ReadBack(device, fixture.Target).GetPixel(0, 0).r == doctest::Approx(0.25f).epsilon(0.005));
+}
+
+TEST_CASE("Renderer: the post chain keeps infinite and the brightest pixels bright" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	// Infinity can still come from blending; it is the brightest light, not a black hole. NaN is black.
+	const float infinity = std::numeric_limits<float>::infinity();
+	CHECK(TonemapOne(device, glm::vec3(infinity), With(Tonemapper::ACES)) == glm::vec3(1.0f));
+	for (const Tonemapper op :
+	     { Tonemapper::ACES, Tonemapper::AgX, Tonemapper::KhronosPBRNeutral, Tonemapper::Reinhard, Tonemapper::None })
+	{
+		CAPTURE(static_cast<int>(op));
+		TonemapSettings extreme = With(op);
+		extreme.Contrast = 2.0f;
+		extreme.Saturation = 2.0f;
+		extreme.ExposureCompensation = 16.0f;
+		const glm::vec3 white = TonemapOne(device, glm::vec3(65504.0f), extreme);
+		CHECK(white.r == doctest::Approx(1.0f).epsilon(0.01));
+		CHECK(TonemapOne(device, glm::vec3(infinity), extreme) == white);
+		CHECK(TonemapOne(device, glm::vec3(std::numeric_limits<float>::quiet_NaN()), extreme).r < 0.01f);
+		// Without contrast everything is middle grey, black included.
+		TonemapSettings flat = With(op);
+		flat.Contrast = 0.0f;
+		CHECK(TonemapOne(device, glm::vec3(0.0f), flat) == TonemapOne(device, glm::vec3(1.0f), flat));
+	}
+
+	// The levels of the bloom chain add up to no more than a half float holds.
+	RenderFixture fixture(device, 256, 256, nvrhi::Format::RGBA16_FLOAT);
+	RenderScene scene;
+	scene.Rendering.Tonemap = Tonemapper::None;
+	RenderView view = MakeView(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), CameraComponent{}, 1.0f);
+	view.ClearColor = glm::vec4(60000.0f, 60000.0f, 60000.0f, 1.0f);
+	view.Post.emplace();
+	view.Post->BloomIntensity = 1.0f;
+	view.Post->ExposureCompensation = -16.0f;
+	fixture.Render(scene, view);
+	CHECK(ReadBack(device, fixture.Target).GetPixel(128, 128).r == doctest::Approx(60000.0f / 65536.0f).epsilon(0.01));
+}
+
+TEST_CASE("Renderer: settings that are no numbers or out of range render a sane picture" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, 16, 16, nvrhi::Format::RGBA16_FLOAT);
+	MaterialData grey;
+	grey.BaseColor = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+	const RenderDrawItem wall = MakeDraw(
+		MeshFactory::GetHandle(PrimitiveMesh::Quad), Place(glm::vec3(0.0f), 20.0f), { fixture.AddMaterial(grey) });
+	uint64_t nextView = 1;
+	const auto render = [&](RenderScene scene, RenderView view) {
+		scene.DrawItems = { wall };
+		view.ViewId = nextView++; // nothing carries over from the last one
+		fixture.Render(scene, view);
+		fixture.Render(scene, view); // the second frame adapts from the first
+		return glm::vec3(ReadBack(device, fixture.Target).GetPixel(8, 8));
+	};
+	RenderScene scene;
+	scene.Rendering.Tonemap = Tonemapper::None;
+	scene.Environment = { EnvironmentMap::SkyHandle };
+	scene.DirectionalLights.push_back(MakeSun({ 0.0f, 0.0f, -1.0f }, 50000.0f));
+	RenderView view = MakeView(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), CameraComponent{}, 1.0f);
+	view.ExposureEV100 = 15.0f;
+	view.DeltaTime = 0.1f;
+	view.Post.emplace();
+	const glm::vec3 expected = render(scene, view);
+	CHECK(expected.r > 0.05f);
+
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const float infinity = std::numeric_limits<float>::infinity();
+	for (const float broken : { nan, infinity, -infinity })
+	{
+		CAPTURE(broken);
+		// What is not a number counts as the default.
+		RenderView bad = view;
+		bad.ExposureEV100 = broken;
+		bad.Post->ExposureCompensation = broken;
+		bad.Post->BloomIntensity = broken;
+		bad.Post->Contrast = broken;
+		bad.Post->Saturation = broken;
+		bad.Post->Temperature = broken;
+		bad.Post->Tint = broken;
+		CHECK(glm::distance(render(scene, bad), expected) < 0.01f);
+		bad.Post->Exposure = ExposureMode::Auto;
+		bad.Post->AutoMinEV100 = broken;
+		bad.Post->AutoMaxEV100 = broken;
+		bad.Post->AdaptationSpeed = broken;
+		bad.DeltaTime = broken;
+		const glm::vec3 adapted = render(scene, bad);
+		CHECK(adapted.g > 0.05f);
+		CHECK(adapted.g < 0.3f);
+
+		// A broken light or environment lights nothing; the others still do.
+		RenderScene lights = scene;
+		RenderDirectionalLight second = MakeSun({ 0.0f, 0.0f, -1.0f }, broken);
+		lights.DirectionalLights.push_back(second);
+		lights.Environment.Rotation = broken;
+		lights.Environment.SkyboxBlur = broken;
+		CHECK(render(lights, view).r == doctest::Approx(expected.r).epsilon(0.02));
+		lights.Environment.Intensity = broken;
+		const float sunOnly = render(lights, view).r;
+		CHECK(sunOnly > 0.0f);
+		CHECK(sunOnly < expected.r);
+	}
+	// Extreme numbers are clamped to the range of the fields.
+	const float huge = std::numeric_limits<float>::max();
+	for (const float extreme : { huge, -huge })
+	{
+		CAPTURE(extreme);
+		RenderView bad = view;
+		bad.Post->Contrast = extreme;
+		bad.Post->Saturation = extreme;
+		bad.Post->Temperature = extreme;
+		bad.Post->Tint = extreme;
+		bad.Post->BloomIntensity = extreme;
+		bad.Post->ExposureCompensation = extreme;
+		RenderScene bright = scene;
+		bright.DirectionalLights[0].Light.Illuminance = extreme;
+		bright.Environment.Intensity = extreme;
+		const glm::vec3 shown = render(bright, bad);
+		CHECK((shown.r >= 0.0f && shown.r <= 1.0f));
+		CHECK((shown.g >= 0.0f && shown.g <= 1.0f));
+		CHECK((shown.b >= 0.0f && shown.b <= 1.0f));
+	}
 }

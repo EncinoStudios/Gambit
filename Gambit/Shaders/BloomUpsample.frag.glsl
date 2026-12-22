@@ -1,6 +1,7 @@
 #version 460
 
-// One upsample of the bloom chain: the 3 x 3 tent blur of the next smaller level plus this level's downsample.
+// One upsample of the bloom chain: the average of this level's downsample and of the smaller levels, which the next
+// smaller one (blurred by a 3 x 3 tent) holds the average of. Averages stay within what a half float holds.
 
 layout(set = 0, binding = 0) uniform texture2D u_Smaller;
 layout(set = 0, binding = 1) uniform sampler u_Sampler; // linear, clamped
@@ -8,7 +9,7 @@ layout(set = 0, binding = 2) uniform texture2D u_Level;
 
 layout(push_constant) uniform UpsampleConstants
 {
-	float Scale;
+	float LevelShare; // of this level in the average
 } u_Constants;
 
 layout(location = 0) in vec2 v_UV;
@@ -27,6 +28,6 @@ void main()
 			sum += weight * textureLod(sampler2D(u_Smaller, u_Sampler), v_UV + vec2(x, y) * texel, 0.0).rgb;
 		}
 	}
-	sum += textureLod(sampler2D(u_Level, u_Sampler), v_UV, 0.0).rgb;
-	o_Color = vec4(sum * u_Constants.Scale, 1.0);
+	vec3 level = textureLod(sampler2D(u_Level, u_Sampler), v_UV, 0.0).rgb;
+	o_Color = vec4(mix(sum, level, u_Constants.LevelShare), 1.0);
 }

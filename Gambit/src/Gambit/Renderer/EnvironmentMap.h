@@ -45,6 +45,10 @@ namespace Gambit
 	// The irradiance (divided by pi) of an RGBA32F equirectangular image, each texel weighted by its solid angle.
 	[[nodiscard]] IrradianceSH9 ProjectIrradiance(const Image& equirect);
 	[[nodiscard]] glm::vec3 EvaluateIrradiance(const IrradianceSH9& irradiance, const glm::vec3& n);
+	// Three bands ring around a small bright sun: the side of a surface that faces away from it goes negative (black)
+	// although the sky lights it. This fades the higher bands just enough to keep every direction above a part of the
+	// least irradiance a kernel that never rings gives (D-066). Environments that do not ring come back unchanged.
+	[[nodiscard]] IrradianceSH9 RemoveRinging(const IrradianceSH9& irradiance);
 
 	// An environment (D-033, D-048): the light arriving from every direction, as an equirectangular RGBA32F image of
 	// finite, non-negative linear values, with its diffuse irradiance. The renderer turns it into cubemaps on the GPU

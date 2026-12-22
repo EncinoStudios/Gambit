@@ -593,7 +593,7 @@ TEST_CASE("Renderer: a snapped entity takes its subtree along and a reset starts
 	world.Scene.Tick(Tick60);
 	REQUIRE(scene.DrawItems.size() == 1);
 	CHECK(glm::vec3(scene.DrawItems[0].Transform.Previous[3]) == glm::vec3(50.0f, 1.0f, 0.0f));
-	CHECK(scene.HistoryEpoch == epoch); // a teleport keeps what renderers accumulated
+	CHECK(scene.HistoryEpoch == epoch); // the teleport of a thing keeps what renderers accumulated
 
 	world.Extraction->ResetHistory();
 	world.Scene.Tick(Tick60);
@@ -601,6 +601,75 @@ TEST_CASE("Renderer: a snapped entity takes its subtree along and a reset starts
 	ExtractionWorld other;
 	other.Scene.Tick(Tick60);
 	CHECK(other.Extraction->GetRenderScene().HistoryEpoch != scene.HistoryEpoch);
+}
+
+TEST_CASE("Renderer: a teleported camera starts a new history")
+{
+	ExtractionWorld world;
+	Entity player = world.Add("Player", glm::vec3(0.0f));
+	Entity eye = world.Add("Eye", glm::vec3(0.0f, 1.8f, 0.0f));
+	eye.AddComponent<CameraComponent>();
+	REQUIRE(world.Scene.SetParent(eye, player).HasValue());
+	world.Scene.CreateEntityWithUUID(UUID(1), "Other").AddComponent<TransformComponent>();
+	Entity other = world.Scene.TryGetEntity(UUID(1));
+	other.AddComponent<CameraComponent>();
+	const RenderScene& scene = world.Extraction->GetRenderScene();
+	const auto epochOf = [&](Entity camera) {
+		const auto found = std::ranges::find(scene.Cameras, camera.GetUUID(), &RenderCamera::Entity);
+		REQUIRE(found != scene.Cameras.end());
+		return RenderView::FromCamera(*found, 1.0f, 1.0f).HistoryEpoch;
+	};
+	world.Scene.Tick(Tick60);
+	const uint64_t before = epochOf(eye);
+	const uint64_t otherBefore = epochOf(other);
+
+	// Moving the player is no cut; snapping it (the camera follows) is one for every later frame.
+	player.GetComponent<TransformComponent>().Translation.x = 5.0f;
+	world.Scene.Tick(Tick60);
+	CHECK(epochOf(eye) == before);
+	world.Extraction->Snap(player.GetUUID());
+	world.Scene.Tick(Tick60);
+	const uint64_t after = epochOf(eye);
+	CHECK(after != before);
+	world.Scene.Tick(Tick60);
+	CHECK(epochOf(eye) == after);
+	CHECK(epochOf(other) == otherBefore);
+	world.Extraction->Snap(player.GetUUID());
+	world.Scene.Tick(Tick60);
+	CHECK(epochOf(eye) != after);
+}
+
+TEST_CASE("Renderer: nothing of the presentation reaches the world's state hash")
+{
+	// Two worlds that simulate the same and are shown differently.
+	const auto run = [](bool cut, float exposure) {
+		ExtractionWorld world;
+		Entity camera = world.Scene.CreateEntityWithUUID(UUID(7), "Camera");
+		camera.AddComponent<TransformComponent>();
+		camera.AddComponent<CameraComponent>();
+		camera.AddComponent<PostProcessComponent>().Exposure = ExposureMode::Auto;
+		world.Scene.CreateEntityWithUUID(UUID(8), "Sky").AddComponent<EnvironmentComponent>();
+		RenderingSettings settings;
+		settings.ExposureEV100 = exposure;
+		settings.Environment = UUID(0x99);
+		world.Extraction->SetRenderingSettings(settings);
+		for (int tick = 0; tick < 5; ++tick)
+		{
+			camera.GetComponent<TransformComponent>().Translation.x = static_cast<float>(tick);
+			if (cut)
+			{
+				world.Extraction->Snap(camera.GetUUID());
+				world.Extraction->GetDebugDraw().DrawLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+			}
+			if (cut && tick == 3)
+			{
+				world.Extraction->ResetHistory();
+			}
+			world.Scene.Tick(Tick60);
+		}
+		return world.Scene.ComputeStateHash();
+	};
+	CHECK(run(false, 15.0f) == run(true, 3.0f));
 }
 
 TEST_CASE("Renderer: extraction gives cameras the project's exposure")

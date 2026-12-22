@@ -46,6 +46,7 @@ void main()
 		color = mix(color, bloom, u_Tonemap.BloomIntensity);
 	}
 	color *= exp2(u_Tonemap.PreExposureEV100 - u_Exposure.EV100 + u_Tonemap.ExposureCompensation);
+	color = Sanitize(color); // the steps below multiply it further and the curves square it
 
 	// White balance: warmer takes from blue and gives to red, a positive tint takes from green; a grey keeps its
 	// luminance.
@@ -55,8 +56,10 @@ void main()
 	color = max(mix(vec3(Luminance(color)), color, u_Tonemap.Saturation), vec3(0.0));
 	if (u_Tonemap.Contrast != 1.0)
 	{
-		color = MiddleGrey * pow(color / MiddleGrey, vec3(u_Tonemap.Contrast));
+		// The smallest value keeps the power defined for black.
+		color = MiddleGrey * pow(max(color / MiddleGrey, vec3(1e-6)), vec3(u_Tonemap.Contrast));
 	}
+	color = Sanitize(color);
 
 	color = Tonemap(u_Tonemap.Operator, color);
 	o_Color = vec4(u_Tonemap.EncodeSrgb != 0u ? LinearToSrgb(color) : color, 1.0);

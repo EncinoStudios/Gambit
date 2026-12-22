@@ -105,12 +105,70 @@ namespace Gambit
 		{
 			sum += irradiance[index] * basis[index];
 		}
-		// Two bands ring around very bright spots; radiance is never negative.
+		// What is left of the ringing (RemoveRinging tests a finite set of directions); radiance is never negative.
 		return glm::max(sum, glm::vec3(0.0f));
 	}
 
+	IrradianceSH9 RemoveRinging(const IrradianceSH9& irradiance)
+	{
+		// With these weights per band the irradiance is the environment under the kernel 3/16 (1 + cos)^2, which is
+		// never negative and ignores what lies opposite.
+		constexpr std::array<float, 9> Smooth = { 1.0f, 0.75f, 0.75f, 0.75f, 0.4f, 0.4f, 0.4f, 0.4f, 0.4f };
+		constexpr uint32_t DirectionCount = 1024;
+		// How dark the darkest direction may get, as a part of the smooth irradiance's darkest.
+		constexpr float Floor = 0.25f;
+
+		struct Sample
+		{
+			glm::vec3 Sharp{ 0.0f };
+			glm::vec3 Smooth{ 0.0f };
+		};
+		std::array<Sample, DirectionCount> samples;
+		glm::vec3 darkest(std::numeric_limits<float>::max());
+		for (uint32_t index = 0; index < DirectionCount; ++index)
+		{
+			// A Fibonacci spiral: evenly spread directions.
+			const float y = 1.0f - 2.0f * (static_cast<float>(index) + 0.5f) / static_cast<float>(DirectionCount);
+			const float radius = std::sqrt(1.0f - y * y);
+			const float angle = Pi * (1.0f + std::sqrt(5.0f)) * static_cast<float>(index);
+			const std::array<float, 9> basis =
+				EvaluateSHBasis(glm::vec3(radius * std::cos(angle), y, radius * std::sin(angle)));
+			Sample& sample = samples[index];
+			for (size_t coefficient = 0; coefficient < basis.size(); ++coefficient)
+			{
+				const glm::vec3 term = irradiance[coefficient] * basis[coefficient];
+				sample.Sharp += term;
+				sample.Smooth += term * Smooth[coefficient];
+			}
+			darkest = glm::min(darkest, sample.Smooth);
+		}
+		const glm::vec3 floor = Floor * glm::max(darkest, glm::vec3(0.0f));
+
+		// The least fade with which every direction of every channel reaches its floor; one for all channels, so that
+		// the light keeps its color.
+		float fade = 0.0f;
+		for (const Sample& sample : samples)
+		{
+			for (int channel = 0; channel < 3; ++channel)
+			{
+				const float missing = floor[channel] - sample.Sharp[channel];
+				const float gain = sample.Smooth[channel] - sample.Sharp[channel];
+				if (missing > 0.0f && gain > 0.0f)
+				{
+					fade = std::max(fade, std::min(missing / gain, 1.0f));
+				}
+			}
+		}
+		IrradianceSH9 result = irradiance;
+		for (size_t coefficient = 0; coefficient < result.size(); ++coefficient)
+		{
+			result[coefficient] *= glm::mix(1.0f, Smooth[coefficient], fade);
+		}
+		return result;
+	}
+
 	EnvironmentMap::EnvironmentMap(Image image, const EnvironmentImportSettings& settings)
-		: m_Image(std::move(image)), m_Settings(settings), m_Irradiance(ProjectIrradiance(m_Image))
+		: m_Image(std::move(image)), m_Settings(settings), m_Irradiance(RemoveRinging(ProjectIrradiance(m_Image)))
 	{}
 
 	Result<Ref<EnvironmentMap>> EnvironmentMap::Create(Image equirect, const EnvironmentImportSettings& settings)
@@ -179,6 +237,14 @@ namespace Gambit
 		if (!image)
 		{
 			return AddSource(context.Record.Path, image.GetError());
+		}
+		if (image->GetWidth() != 2 * image->GetHeight())
+		{
+			context.Report.Warn(
+				"",
+				std::format(
+					"an equirectangular image is twice as wide as high; this one is {}x{} and looks stretched",
+					image->GetWidth(), image->GetHeight()));
 		}
 		Result<Ref<EnvironmentMap>> environment = EnvironmentMap::Create(std::move(*image), settings);
 		if (!environment)

@@ -3,6 +3,7 @@
 
 // The environment as the background: the direction of each pixel's ray looked up in the prefiltered cubemap.
 
+#include "Exposure.glsl"
 #include "SceneData.glsl"
 
 layout(location = 0) in vec2 v_UV;
@@ -18,5 +19,5 @@ void main()
 	vec3 direction = normalize(beyond.xyz / beyond.w - near.xyz / near.w);
 	vec3 radiance = textureLod(
 		samplerCube(u_EnvironmentCube, u_EnvironmentSampler), ToEnvironment(direction), u_Frame.Skybox.x).rgb;
-	o_Color = vec4(radiance * u_Frame.Environment.x, 1.0);
+	o_Color = vec4(Sanitize(radiance * u_Frame.Environment.x), 1.0);
 }

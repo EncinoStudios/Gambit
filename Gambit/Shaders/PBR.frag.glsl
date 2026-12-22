@@ -4,6 +4,7 @@
 // Forward PBR shading (glTF 2.0 metallic-roughness) of punctual lights in physical units plus the image-based
 // light of the environment. The output is pre-exposed HDR luminance; alpha follows the material's alpha mode.
 
+#include "Exposure.glsl"
 #include "PBR.glsl"
 #include "SceneData.glsl"
 #include "Environment.glsl"
@@ -34,7 +35,7 @@ void main()
 	float metallic = clamp(u_Material.Metallic * metallicRoughness.b, 0.0, 1.0);
 	float roughness = clamp(u_Material.Roughness * metallicRoughness.g, MinRoughness, 1.0);
 	vec3 diffuseColor = baseColor.rgb * (1.0 - metallic);
-	vec3 f0 = mix(vec3(0.04), baseColor.rgb, metallic);
+	vec3 f0 = mix(vec3(DielectricF0), baseColor.rgb, metallic);
 
 	// The tangent frame (MikkTSpace): the bitangent comes from the interpolated, unnormalized normal and tangent.
 	vec3 N = v_Normal;
@@ -57,6 +58,9 @@ void main()
 	}
 
 	vec3 V = normalize(u_Frame.CameraPosition.xyz - v_WorldPosition);
+	float NoV = clamp(dot(N, V), 1e-4, 1.0);
+	vec2 table = SampleBrdfTable(NoV, roughness);
+	EnergyBalance balance = BalanceEnergy(table, f0);
 	vec3 color = vec3(0.0);
 	for (uint index = 0u; index < u_Frame.LightCount; ++index)
 	{
@@ -81,12 +85,13 @@ void main()
 				attenuation *= spot * spot;
 			}
 		}
-		color += EvaluateBRDF(N, V, L, diffuseColor, f0, roughness) * light.Color.rgb * attenuation;
+		color += EvaluateBRDF(N, V, L, diffuseColor, f0, roughness, balance) * light.Color.rgb * attenuation;
 	}
 
 	float occlusion = mix(1.0, Sample(u_OcclusionTexture, u_OcclusionSampler).r, u_Material.OcclusionStrength);
-	color += EvaluateEnvironment(N, V, diffuseColor, f0, roughness, occlusion);
+	color += EvaluateEnvironment(N, V, NoV, diffuseColor, f0, roughness, table, balance, occlusion);
 	color += u_Material.Emissive.rgb * Sample(u_EmissiveTexture, u_EmissiveSampler).rgb * u_Frame.Exposure;
 
-	o_Color = vec4(color, alpha);
+	// The highlight of the sun on a smooth surface exceeds what a half float holds.
+	o_Color = vec4(Sanitize(color), alpha);
 }

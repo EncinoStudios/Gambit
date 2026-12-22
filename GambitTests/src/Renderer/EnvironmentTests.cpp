@@ -218,6 +218,46 @@ TEST_CASE("Renderer: the SH9 irradiance of analytic environments")
 	}
 }
 
+TEST_CASE("Renderer: the irradiance of a small bright sun does not ring")
+{
+	// A sky of 0.5 with a sun of 1.7 degrees that gives 40 times the light of the sky.
+	const glm::vec3 sun = glm::normalize(glm::vec3(0.3f, 0.6f, 0.5f));
+	const auto radiance = [&](float sunValue) {
+		return [&sun, sunValue](const glm::vec3& d) {
+			return glm::dot(d, sun) > std::cos(0.03f) ? glm::vec3(1.0f, 0.9f, 0.7f) * sunValue
+													  : glm::vec3(0.5f, 0.6f, 0.8f);
+		};
+	};
+	const IrradianceSH9 raw = ProjectIrradiance(MakeEquirect(128, radiance(30000.0f)));
+	const IrradianceSH9 clean = RemoveRinging(raw);
+	CHECK(MakeEnvironment(MakeEquirect(128, radiance(30000.0f)), 16)->GetIrradiance() == clean);
+	CHECK(clean[0] == raw[0]); // the average stays
+	float rawDarkest = std::numeric_limits<float>::max();
+	glm::vec3 darkest(std::numeric_limits<float>::max());
+	for (uint32_t index = 0; index < 5000; ++index)
+	{
+		const float y = 1.0f - 2.0f * (static_cast<float>(index) + 0.5f) / 5000.0f;
+		const float angle = 2.0f * static_cast<float>(Pi) * std::fmod(static_cast<float>(index) * 0.7548777f, 1.0f);
+		const float radius = std::sqrt(1.0f - y * y);
+		const glm::vec3 normal(radius * std::cos(angle), y, radius * std::sin(angle));
+		rawDarkest = std::min(rawDarkest, EvaluateIrradiance(raw, normal).r);
+		darkest = glm::min(darkest, EvaluateIrradiance(clean, normal));
+	}
+	CHECK(rawDarkest == 0.0f); // black, although the sky lights every side
+	CHECK(darkest.r > 0.1f);
+	CHECK(darkest.g > 0.1f);
+	CHECK(darkest.b > 0.1f);
+	// The sunny side keeps most of its light, and the light its direction.
+	CHECK(EvaluateIrradiance(clean, sun).r > 0.75f * EvaluateIrradiance(raw, sun).r);
+
+	// Nothing to do for a weaker sun and for a sky.
+	const IrradianceSH9 weak = ProjectIrradiance(MakeEquirect(128, radiance(500.0f)));
+	CHECK(RemoveRinging(weak) == weak);
+	const IrradianceSH9 sky = ProjectIrradiance(CreateProceduralSky(256, 128));
+	CHECK(RemoveRinging(sky) == sky);
+	CHECK(RemoveRinging(IrradianceSH9{}) == IrradianceSH9{});
+}
+
 TEST_CASE("Renderer: environments keep finite, non-negative values a half float can hold")
 {
 	Image image(4, 2, ImageFormat::RGBA32F);
@@ -270,6 +310,66 @@ TEST_CASE("Renderer: .hdr files import as environments with their import setting
 	CHECK(up.g > 2.0f * down.g);
 }
 
+TEST_CASE("Renderer: damaged and odd .hdr files are refused or reported")
+{
+	RendererProject project;
+	ScopedLogCapture log;
+	const auto import = [&](const std::string& bytes) -> std::string {
+		project.Directory.WriteFile("Assets/Env.hdr", bytes);
+		project.Assets.Scan();
+		const Result<Ref<Asset>> loaded = project.Assets.ReloadAsset(project.Assets.GetHandle("Assets/Env.hdr"));
+		return loaded.HasValue() ? "" : loaded.GetError().Message;
+	};
+	const auto header = [](std::string_view size) {
+		return "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n" + std::string(size) + "\n";
+	};
+	const std::string flat = EncodeRadiance(MakeEquirect(8, [](const glm::vec3&) { return glm::vec3(1.0f); }));
+	CHECK(import(flat).empty());
+	CHECK(import(flat.substr(0, flat.size() - 1)).find("truncated") != std::string::npos);
+	CHECK(import(flat.substr(0, flat.size() / 2)).find("truncated") != std::string::npos);
+
+	// Run-length encoded: per row 2, 2, the width and four runs of equal bytes.
+	const auto row = [](int width) {
+		std::string bytes = { 2, 2, static_cast<char>(width >> 8), static_cast<char>(width & 0xff) };
+		for (const int value : { 128, 128, 128, 129 })
+		{
+			bytes += { static_cast<char>(128 + width), static_cast<char>(value) };
+		}
+		return bytes;
+	};
+	std::string encoded = header("-Y 32 +X 64");
+	for (int y = 0; y < 32; ++y)
+	{
+		encoded += row(64);
+	}
+	CHECK(import(encoded).empty());
+	const Ref<EnvironmentMap> environment =
+		project.Assets.GetAsset<EnvironmentMap>(project.Assets.GetHandle("Assets/Env.hdr"));
+	REQUIRE(environment != nullptr);
+	CHECK(environment->GetImage().GetPixel(63, 31).r == 1.0f);
+	CHECK(import(encoded.substr(0, encoded.size() - 12)).find("truncated") != std::string::npos); // a row less
+	CHECK(import(encoded.substr(0, encoded.size() - 1)).find("truncated") != std::string::npos);
+	// Runs cut short in the middle, with enough bytes for the smallest file of the size.
+	std::string damaged = encoded;
+	damaged[header("-Y 32 +X 64").size() + 12 * 5] = 7; // row 5 does not start like one
+	CHECK_FALSE(import(damaged).empty());
+
+	// Sizes that are not there, and one that would take 64 GB.
+	CHECK_FALSE(import(header("-Y 0 +X 0")).empty());
+	CHECK_FALSE(import(header("-Y -4 +X 8")).empty());
+	CHECK_FALSE(import(header("-Y 4 +X -8") + std::string(200, 'x')).empty());
+	CHECK(import(header("-Y 32000 +X 64000")).find("truncated") != std::string::npos);
+	CHECK(import(header("-Y 16000 +X 32000") + std::string(1000, 'x')).find("truncated") != std::string::npos);
+	CHECK_FALSE(import(header("-Y 99999999999 +X 99999999999")).empty());
+	CHECK_FALSE(import(header("+Y 4 +X 8") + std::string(200, 'x')).empty());
+	CHECK_FALSE(import("").empty());
+
+	// Another shape loads (stretched over the sphere) with a warning.
+	CHECK_FALSE(log.Contains(LogLevel::Warn, "twice as wide as high"));
+	CHECK(import(header("-Y 4 +X 4") + std::string(64, static_cast<char>(128))).empty());
+	CHECK(log.Contains(LogLevel::Warn, "twice as wide as high"));
+}
+
 TEST_CASE("Renderer: a baked cubemap holds the environment's directions on every face" * doctest::test_suite("gpu"))
 {
 	GB_GPU_TEST(device);
@@ -290,6 +390,77 @@ TEST_CASE("Renderer: a baked cubemap holds the environment's directions on every
 		const auto k = static_cast<float>(PrefilteredCosine(level / 5.0));
 		CHECK(WorstTexel(device, baked, level, [&](const glm::vec3& d) { return d * (0.5f * k) + 0.5f; }) < 0.02f);
 	}
+}
+
+TEST_CASE("Renderer: a small sun keeps its energy and shape at every roughness" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RendererProject project;
+	RenderResources resources(device, project.Assets);
+	const glm::vec3 sun = glm::normalize(glm::vec3(0.3f, 0.6f, 0.5f));
+	const Image image = MakeEquirect(
+		256, [&](const glm::vec3& d) { return glm::vec3(glm::dot(d, sun) > std::cos(0.0175f) ? 60000.0f : 0.5f); });
+	double sunIrradiance = 0.0; // facing it
+	for (uint32_t y = 0; y < image.GetHeight(); ++y)
+	{
+		const double solidAngle = 2.0 * Pi / image.GetWidth()
+			* (std::cos(Pi * y / image.GetHeight()) - std::cos(Pi * (y + 1) / image.GetHeight()));
+		for (uint32_t x = 0; x < image.GetWidth(); ++x)
+		{
+			const float value = image.GetPixel(x, y).r;
+			sunIrradiance += value > 1.0f ? value * solidAngle : 0.0;
+		}
+	}
+	const GpuEnvironment baked = Bake(resources, *MakeEnvironment(image, 128));
+	// The first levels hold the sun in a few texels, whose size the comparison would measure.
+	for (uint32_t level = 3; level < baked.LevelCount; ++level)
+	{
+		CAPTURE(level);
+		const double alpha = std::pow(level / 5.0, 2.0);
+		// The density of the lobe's directions, D / 4, weighted by their cosine.
+		const auto lobe = [&](double cosine) {
+			const double f = 0.5 * (1.0 + cosine) * (alpha * alpha - 1.0) + 1.0;
+			return cosine > 0.0 ? alpha * alpha / (4.0 * Pi * f * f) * cosine : 0.0;
+		};
+		double norm = 0.0;
+		constexpr int Steps = 20000;
+		for (int step = 0; step < Steps; ++step)
+		{
+			norm += lobe((step + 0.5) / Steps) * 2.0 * Pi / Steps;
+		}
+		const auto expected = [&](const glm::vec3& d) {
+			return glm::vec3(static_cast<float>(0.5 + sunIrradiance * lobe(glm::dot(d, sun)) / norm));
+		};
+		CHECK(WorstTexel(device, baked, level, expected) < 0.12f * expected(sun).r);
+	}
+}
+
+TEST_CASE("Renderer: a cube much smaller than its image misses no light" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RendererProject project;
+	RenderResources resources(device, project.Assets);
+	// One bright texel of 2048 x 1024, and a cube with 16 texels per face: 32 texels of the image per texel of the
+	// cube.
+	Image image(2048, 1024, ImageFormat::RGBA32F);
+	image.SetPixel(1301, 377, glm::vec4(60000.0f, 60000.0f, 60000.0f, 1.0f));
+	const double expected = 60000.0 * 2.0 * Pi / 2048 * (std::cos(Pi * 377 / 1024) - std::cos(Pi * 378 / 1024));
+	const GpuEnvironment baked = Bake(resources, *MakeEnvironment(image, 16));
+	double sum = 0.0;
+	for (uint32_t face = 0; face < 6; ++face)
+	{
+		const Image texels = ReadFace(device, baked.Radiance, 0, face);
+		for (uint32_t y = 0; y < 16; ++y)
+		{
+			for (uint32_t x = 0; x < 16; ++x)
+			{
+				const double s = 2.0 * (x + 0.5) / 16.0 - 1.0;
+				const double t = 2.0 * (y + 0.5) / 16.0 - 1.0;
+				sum += texels.GetPixel(x, y).r * 4.0 / 256.0 / std::pow(1.0 + s * s + t * t, 1.5);
+			}
+		}
+	}
+	CHECK(sum == doctest::Approx(expected).epsilon(0.15)); // the point samples' spacing against one texel
 }
 
 TEST_CASE("Renderer: a constant environment bakes to the same constant" * doctest::test_suite("gpu"))

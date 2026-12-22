@@ -354,20 +354,42 @@ that the `TypeRegistry` owns and outlives, so a struct can hold a `std::vector` 
 cycle that would never be freed.
 
 **D-048 Image-based lighting (T09, details D-033).** Diffuse irradiance is SH9, projected on the CPU when the `.hdr`
-loads (9 constants in the frame buffer, no second cubemap). The specular cube (RGBA16F, `CubeSize` texels, default 512)
-has up to 6 GGX-prefiltered levels for perceptual roughness level/(levels-1). The BRDF table is integrated by sampling
-visible normals in a fragment pass (RG16F storage images are optional in Vulkan). Image-based light compensates the
-energy lost to multiple scattering (Fdez-Aguera); punctual and directional lights do the same from the BRDF table
-(`1 + F0 * (1 / directional albedo - 1)`, as Filament does), so a rough metal does not change its look with the kind of light. An environment value of 1 is `Intensity`
-cd/m² (default 10000). One `Environment` component applies per scene: the active entity with the smallest UUID; a
-component without an asset gets the project default or the built-in sky; a scene without a component gets the project
-default, and without that no environment. Environment values are clamped to 0..65504.
+loads (9 constants in the frame buffer, no second cubemap; ringing: D-066). The specular cube (RGBA16F, `CubeSize`
+texels, default 512) has up to 6 GGX-prefiltered levels for perceptual roughness level/(levels-1), sampled 64 times per
+texel in the first and four times as often in each following one (at most 4096). The BRDF table is integrated by
+sampling visible normals in a fragment pass (RG16F storage images are optional in Vulkan). Image-based light
+compensates the energy lost to multiple scattering, and so do punctual and directional lights (D-065), so a rough metal
+does not change its look with the kind of light. An environment value of 1 is `Intensity` cd/m² (default 10000). One
+`Environment` component applies per scene: the active entity with the smallest UUID; a component without an asset gets
+the project default or the built-in sky; a scene without a component gets the project default, and without that no
+environment. An environment that cannot be loaded is reported and replaced by the built-in sky. Environment values are
+clamped to 0..65504.
 
 **D-049 Post chain (T09).** Order: exposure, bloom, white balance, saturation, contrast, tonemapping, sRGB
 encoding. Bloom is threshold-free (13-tap downsamples, 3x3 tent upsamples, all levels weighted equally, mixed in by
 `BloomIntensity`). Auto exposure is a GPU histogram and GPU adaptation (no readback); it is presentation only and never
-enters the simulation or its hash. `PostProcess` on a camera applies to it, on an entity without a camera to all
-others; a camera's own replaces the global one as a whole. `Tonemapper` gained `AgX`, `Reinhard` and `None`.
+enters the simulation or its hash. It starts afresh for a new view, after a scene load and when the view's camera is
+teleported (`RenderExtractionSystem::Snap`). `PostProcess` on a camera applies to it, on an entity without a camera to
+all others; a camera's own replaces the global one as a whole. `Tonemapper` gained `AgX`, `Reinhard` and `None`. The
+scene passes write at most 65504 (what a half float holds) and black for NaN; later passes read infinity as 65504. The
+renderer bounds every setting to its field's range and takes the default for what is not a number.
+
+**D-065 Energy-conserving surfaces (T09 review, extends D-048).** With A and B of the BRDF table and E = A + B, the
+specular lobe of every light is scaled by `1 + F0 * (1 / E - 1)` (Turquin 2019, as Filament). Image-based light gets the
+same amount for its extra bounces, taken from the diffuse irradiance rather than the reflection (Fdez-Aguera's
+split; his own tint differed from the lights' by up to a quarter on rough gold). Diffuse light is scaled by what the
+dielectric layer (F0 = 0.04) lets through, `1 - (0.04 * A + B) * (1 + 0.04 * (1 / E - 1))`, for all lights: before, white
+plastic returned up to 125 % under lamps, and half-metallic white 63 to 80 % under a sky. White metal and white
+dielectrics now return all light at every roughness and angle; a white of metalness 0.5 loses up to 16 % at roughness 1,
+because F0 is mixed before the lobe is compensated.
+
+**D-066 SH9 irradiance does not ring (T09 review, extends D-048).** Three bands around a sun that gives many times the
+light of the sky go negative on the shaded side, which renders black. `RemoveRinging` fades bands 1 and 2 towards the
+weights 0.75 and 0.4 (the kernel `3/16 (1 + cos)^2`, never negative) just until no direction of any channel is below a
+quarter of the least value that kernel gives; all channels fade alike, and the average never changes. Environments that
+do not ring stay as projected (the built-in sky and `venice_sunset_1k`; `studio_small_03_1k` fades by a quarter). A sun
+of 40 times the sky's light loses 8 % on its side for it, a sun in a black sky 18 %: such a sun belongs into a
+`DirectionalLight` anyway, which also casts shadows.
 
 **D-067 New scenes can be seen (T09 review).** Without an `Environment` component and a project default nothing lights
 a scene from all around (D-048), so `project.new` and `scene.new` start with a camera, a sun (`DirectionalLight`) and an

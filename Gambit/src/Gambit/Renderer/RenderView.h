@@ -56,6 +56,8 @@ namespace Gambit
 		std::optional<PostProcessComponent> Post;
 		// The view jumped (a cut): adapt to what it shows now instead of from what it showed before.
 		bool ResetHistory = false;
+		// The same for views that may miss frames: another value than in the last frame rendered is a cut.
+		uint64_t HistoryEpoch = 0;
 		// Seconds since the view's last frame, for adaptation; measured when not given.
 		std::optional<float> DeltaTime;
 		bool DrawDebugLines = true; // the scene's debug lines

@@ -36,6 +36,7 @@ namespace Gambit
 		view.ClearColor = camera.Camera.ClearColor;
 		view.ExposureEV100 = camera.ExposureEV100;
 		view.Post = camera.Post;
+		view.HistoryEpoch = camera.HistoryEpoch;
 		return view;
 	}
 

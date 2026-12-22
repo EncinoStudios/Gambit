@@ -5,6 +5,7 @@
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/RHI/GraphicsDevice.h"
 #include "Gambit/RHI/PipelineUtils.h"
+#include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/Passes/AutoExposurePass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
 #include "Gambit/Renderer/Passes/DepthPrepass.h"
@@ -26,6 +27,24 @@ namespace Gambit
 		constexpr float AutoPreExposureEV100 = 10.0f;
 		// A frame that took longer (a stall, a hidden window) adapts no further than this.
 		constexpr float MaxAdaptationStep = 1.0f;
+		// cd/m^2 of an environment value of 1: far beyond the surface of the sun, and finite when exposed.
+		constexpr float MaxLuminance = 1e12f;
+
+		// A setting within its range. Scripts and files can hold anything, and NaN passes std::clamp.
+		float Bounded(float value, float low, float high, float fallback)
+		{
+			return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
+		}
+
+		float BoundedEV100(float value, float fallback)
+		{
+			return Bounded(value, MinExposureEV100, MaxExposureEV100, fallback);
+		}
+
+		bool IsFinite(const glm::vec4& value)
+		{
+			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z) && std::isfinite(value.w);
+		}
 
 		glm::vec3 GetPosition(const glm::mat4& transform)
 		{
@@ -200,8 +219,16 @@ namespace Gambit
 		const RenderScene& scene, const RenderView& view, float exposure, Gpu::FrameConstants& constants)
 	{
 		const RenderEnvironment& environment = scene.Environment;
-		const GpuEnvironment* baked =
-			environment.Map.IsValid() ? m_Resources->GetEnvironment(environment.Map) : nullptr;
+		const GpuEnvironment* baked = nullptr;
+		if (environment.Map.IsValid())
+		{
+			baked = m_Resources->GetEnvironment(environment.Map);
+			if (baked == nullptr)
+			{
+				// Missing or broken, which was reported: lit by the sky rather than black.
+				baked = m_Resources->GetEnvironment(EnvironmentMap::SkyHandle);
+			}
+		}
 		if (baked == nullptr)
 		{
 			if (Result<void> bound = BindEnvironment(m_BlackCube); !bound)
@@ -214,11 +241,11 @@ namespace Gambit
 		{
 			return bound.GetError();
 		}
-		const float scale = std::max(environment.Intensity, 0.0f) * exposure;
-		const float yaw = glm::radians(environment.Rotation);
+		const float scale = Bounded(environment.Intensity, 0.0f, MaxLuminance, 0.0f) * exposure;
+		const float yaw = std::isfinite(environment.Rotation) ? glm::radians(environment.Rotation) : 0.0f;
 		const auto lastLevel = static_cast<float>(baked->LevelCount - 1);
 		constants.Environment = glm::vec4(scale, std::cos(yaw), std::sin(yaw), lastLevel);
-		constants.Skybox = glm::vec4(std::clamp(environment.SkyboxBlur, 0.0f, 1.0f) * lastLevel);
+		constants.Skybox = glm::vec4(Bounded(environment.SkyboxBlur, 0.0f, 1.0f, 0.0f) * lastLevel);
 		for (size_t index = 0; index < baked->Irradiance.size(); ++index)
 		{
 			constants.Irradiance[index] = glm::vec4(baked->Irradiance[index], 0.0f);
@@ -329,49 +356,51 @@ namespace Gambit
 	}
 
 	SceneRenderer::PostFrame
-	SceneRenderer::PreparePost(const RenderScene& scene, const RenderView& view, TargetSlot& slot)
+	SceneRenderer::PreparePost(const RenderScene& scene, const RenderView& view, const TargetSlot& slot)
 	{
 		const PostProcessComponent* settings = view.Post ? &*view.Post : nullptr;
+		const PostProcessComponent defaults;
 		PostFrame frame;
 		TonemapSettings& tonemap = frame.Tonemap;
 		tonemap.Operator = scene.Rendering.Tonemap;
-		tonemap.PreExposureEV100 = view.ExposureEV100;
+		tonemap.PreExposureEV100 = BoundedEV100(view.ExposureEV100, defaults.ExposureEV100);
 		if (settings != nullptr)
 		{
 			if (settings->Exposure == ExposureMode::Manual)
 			{
-				tonemap.PreExposureEV100 = settings->ExposureEV100;
+				tonemap.PreExposureEV100 = BoundedEV100(settings->ExposureEV100, defaults.ExposureEV100);
 			}
 			frame.AutoExposure = settings->Exposure == ExposureMode::Auto;
 			if (settings->OverrideTonemapper)
 			{
 				tonemap.Operator = settings->Tonemap;
 			}
-			tonemap.ExposureCompensation = settings->ExposureCompensation;
-			tonemap.BloomIntensity = settings->BloomIntensity;
-			tonemap.Contrast = settings->Contrast;
-			tonemap.Saturation = settings->Saturation;
-			tonemap.Temperature = settings->Temperature;
-			tonemap.Tint = settings->Tint;
+			tonemap.ExposureCompensation = Bounded(settings->ExposureCompensation, -16.0f, 16.0f, 0.0f);
+			tonemap.BloomIntensity = Bounded(settings->BloomIntensity, 0.0f, 1.0f, 0.0f);
+			tonemap.Contrast = Bounded(settings->Contrast, 0.0f, 2.0f, 1.0f);
+			tonemap.Saturation = Bounded(settings->Saturation, 0.0f, 2.0f, 1.0f);
+			tonemap.Temperature = Bounded(settings->Temperature, -1.0f, 1.0f, 0.0f);
+			tonemap.Tint = Bounded(settings->Tint, -1.0f, 1.0f, 0.0f);
 		}
 
-		const auto now = std::chrono::steady_clock::now();
-		const float elapsed = view.DeltaTime
-			? *view.DeltaTime
-			: (slot.LastFrame ? std::chrono::duration<float>(now - *slot.LastFrame).count() : 0.0f);
-		slot.LastFrame = now;
+		frame.Time = std::chrono::steady_clock::now();
 		if (frame.AutoExposure)
 		{
-			frame.MinEV100 = std::min(settings->AutoMinEV100, settings->AutoMaxEV100);
-			frame.MaxEV100 = std::max(settings->AutoMinEV100, settings->AutoMaxEV100);
+			const float elapsed = view.DeltaTime
+				? *view.DeltaTime
+				: (slot.LastFrame ? std::chrono::duration<float>(frame.Time - *slot.LastFrame).count() : 0.0f);
+			const float low = BoundedEV100(settings->AutoMinEV100, defaults.AutoMinEV100);
+			const float high = BoundedEV100(settings->AutoMaxEV100, defaults.AutoMaxEV100);
+			frame.MinEV100 = std::min(low, high);
+			frame.MaxEV100 = std::max(low, high);
 			tonemap.PreExposureEV100 = std::clamp(AutoPreExposureEV100, frame.MinEV100, frame.MaxEV100);
-			const bool continuing = slot.Adapting && !view.ResetHistory && slot.HistoryEpoch == scene.HistoryEpoch;
-			const float step = std::clamp(elapsed, 0.0f, MaxAdaptationStep);
+			const bool continuing = slot.Adapting && !view.ResetHistory && slot.HistoryEpoch == scene.HistoryEpoch
+				&& slot.ViewHistoryEpoch == view.HistoryEpoch;
+			const float step = Bounded(elapsed, 0.0f, MaxAdaptationStep, 0.0f);
+			const float speed = Bounded(settings->AdaptationSpeed, 0.0f, 100.0f, defaults.AdaptationSpeed);
 			frame.Restart = !continuing;
-			frame.Blend = continuing ? 1.0f - std::exp(-step * std::max(settings->AdaptationSpeed, 0.0f)) : 1.0f;
+			frame.Blend = continuing ? 1.0f - std::exp(-step * speed) : 1.0f;
 		}
-		slot.Adapting = frame.AutoExposure;
-		slot.HistoryEpoch = scene.HistoryEpoch;
 		return frame;
 	}
 
@@ -397,6 +426,11 @@ namespace Gambit
 	{
 		PackedLights packed;
 		const auto add = [&](const Gpu::Light& light) {
+			// One broken light must not turn everything it touches black.
+			if (!IsFinite(light.PositionType) || !IsFinite(light.Color))
+			{
+				return;
+			}
 			if (packed.Lights.size() >= MaxLights)
 			{
 				++packed.Dropped;
@@ -702,6 +736,11 @@ namespace Gambit
 			return triangles.GetError();
 		}
 		stats.Triangles = *triangles;
+		// Only now: a frame that failed left the view's exposure as it was.
+		(*slot)->Adapting = post.AutoExposure;
+		(*slot)->HistoryEpoch = scene.HistoryEpoch;
+		(*slot)->ViewHistoryEpoch = view.HistoryEpoch;
+		(*slot)->LastFrame = post.Time;
 		return stats;
 	}
 

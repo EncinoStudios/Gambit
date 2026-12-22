@@ -18,7 +18,6 @@ namespace Gambit
 			std::ranges::sort(items, [](const Item& a, const Item& b) { return a.Entity < b.Entity; });
 		}
 
-		// Unique across extraction systems, so a renderer that moves to another world notices. Presentation state.
 		// The scene's environment: the component of the active entity with the smallest UUID, else the project's
 		// default. A component that names none gets the default or, without one, the built-in sky.
 		RenderEnvironment ExtractEnvironment(World& world, const RenderingSettings& rendering)
@@ -70,6 +69,7 @@ namespace Gambit
 			return chosen;
 		}
 
+		// Unique across extraction systems, so a renderer that moves to another world notices. Presentation state.
 		uint64_t NextHistoryEpoch() noexcept
 		{
 			static std::atomic<uint64_t> s_Epoch = 0;
@@ -99,6 +99,10 @@ namespace Gambit
 				const std::vector<Entity> children = world.GetChildren(entity);
 				pending.insert(pending.end(), children.begin(), children.end());
 				m_PreviousTransforms.erase(entity.GetUUID());
+				if (entity.HasComponent<CameraComponent>())
+				{
+					m_CameraEpochs[entity.GetUUID()] = NextHistoryEpoch();
+				}
 			}
 		}
 		m_Snaps.clear();
@@ -120,6 +124,7 @@ namespace Gambit
 		m_Scene.Rendering = m_Rendering;
 
 		m_Scene.Post = ExtractGlobalPost(world);
+		std::unordered_map<UUID, uint64_t> cameraEpochs; // of the cameras that still exist
 		for (auto [handle, id, transform, camera] :
 		     world.View<IDComponent, WorldTransformComponent, CameraComponent>().each())
 		{
@@ -127,9 +132,16 @@ namespace Gambit
 			const std::optional<PostProcessComponent> post = entity.HasComponent<PostProcessComponent>()
 				? std::optional(entity.GetComponent<PostProcessComponent>())
 				: m_Scene.Post;
-			m_Scene.Cameras.push_back(
-				{ id.ID, makeTransform(id.ID, transform.Matrix), camera, m_Rendering.ExposureEV100, post });
+			const auto epoch = m_CameraEpochs.find(id.ID);
+			if (epoch != m_CameraEpochs.end())
+			{
+				cameraEpochs.insert(*epoch);
+			}
+			m_Scene.Cameras.push_back({ id.ID, makeTransform(id.ID, transform.Matrix), camera,
+			                            m_Rendering.ExposureEV100, post,
+			                            epoch != m_CameraEpochs.end() ? epoch->second : 0 });
 		}
+		m_CameraEpochs = std::move(cameraEpochs);
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())
 		{

@@ -21,7 +21,7 @@ namespace Gambit
 
 		struct UpConstants
 		{
-			float Scale = 1.0f; // of the result: the last upsample averages the levels
+			float LevelShare = 1.0f; // of the level itself in the average of it and all smaller ones
 		};
 	}
 
@@ -168,7 +168,7 @@ namespace Gambit
 		for (size_t index = chain.Up.size(); index-- > 0;)
 		{
 			const BloomChain::Level& level = chain.Up[index];
-			const UpConstants constants{ index == 0 ? 1.0f / static_cast<float>(chain.Down.size()) : 1.0f };
+			const UpConstants constants{ 1.0f / static_cast<float>(chain.Down.size() - index) };
 			DrawFullscreenTriangle(
 				commandList, MakeGraphicsState(m_UpPipeline, level.Framebuffer).addBindingSet(level.Bindings),
 				std::as_bytes(std::span(&constants, 1)));

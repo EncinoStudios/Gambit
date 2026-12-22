@@ -126,8 +126,9 @@ namespace Gambit
 			uint64_t LastUsed = 0;
 			// What carries over from frame to frame: the exposure (one float) and what it adapted from.
 			nvrhi::BufferHandle Exposure;
-			bool Adapting = false; // the buffer holds an adapted exposure of the history below
-			uint64_t HistoryEpoch = 0;
+			bool Adapting = false;         // the buffer holds an adapted exposure of the histories below
+			uint64_t HistoryEpoch = 0;     // the scene's
+			uint64_t ViewHistoryEpoch = 0; // the view's
 			std::optional<std::chrono::steady_clock::time_point> LastFrame;
 		};
 		// The post-processing of one frame of a view.
@@ -139,12 +140,14 @@ namespace Gambit
 			float MinEV100 = 0.0f;
 			float MaxEV100 = 0.0f;
 			float Blend = 1.0f;
+			std::chrono::steady_clock::time_point Time;
 		};
 
 		// The targets of the view, made (again) when it has none of this size.
 		[[nodiscard]] Result<TargetSlot*> AcquireTargets(uint64_t viewId, glm::uvec2 size);
-		// What the view's post-processing does this frame, updating what it carries over.
-		[[nodiscard]] static PostFrame PreparePost(const RenderScene& scene, const RenderView& view, TargetSlot& slot);
+		// What the view's post-processing does this frame, with every setting within its range.
+		[[nodiscard]] static PostFrame
+		PreparePost(const RenderScene& scene, const RenderView& view, const TargetSlot& slot);
 		// Fills m_Draws (and m_Bounds with the world bounds of the drawn submeshes when `collectBounds`).
 		void BuildDrawList(
 			const RenderScene& scene, const RenderView& view, float alpha, const Frustum& frustum, bool collectBounds,

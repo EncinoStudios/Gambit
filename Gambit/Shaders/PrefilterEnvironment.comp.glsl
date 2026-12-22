@@ -48,7 +48,8 @@ void main()
 	float weight = 0.0;
 	for (uint index = 0u; index < u_Constants.SampleCount; ++index)
 	{
-		vec2 xi = Hammersley(index, u_Constants.SampleCount);
+		// Centered: the points start at 0, which is the peak of the lobe, and would count it too much.
+		vec2 xi = Hammersley(index, u_Constants.SampleCount) + 0.5 / float(u_Constants.SampleCount);
 		float phi = 2.0 * EnvironmentPi * xi.x;
 		float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (alpha * alpha - 1.0) * xi.y));
 		float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));

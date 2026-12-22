@@ -39,7 +39,7 @@ namespace Gambit
 	// Rendering defaults of the project; scenes may override them.
 	struct RenderingSettings
 	{
-		UUID Environment; // the HDRI (an Environment asset); null for the default sky
+		UUID Environment; // the HDRI (an Environment asset); null for none (D-048)
 		Tonemapper Tonemap = Tonemapper::ACES;
 		// The exposure (EV100) of every camera that does not set its own (D-046).
 		float ExposureEV100 = 15.0f;

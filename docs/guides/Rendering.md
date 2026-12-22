@@ -111,6 +111,8 @@ emissive). Vertex streams: positions alone (stream 0), then normal, tangent, UV0
 **Shading** (`PBR.frag`, `Include/PBR.glsl`): glTF metallic-roughness, GGX + height-correlated Smith + Schlick +
 Lambert (Filament's formulation, roughness clamped to 0.045); normal maps in MikkTSpace (D-037) with `NormalScale` (the
 vertex shader normalizes the transformed normal and tangent, so scaled draws shade like unscaled ones);
+`BalanceEnergy` (from the BRDF table) scales the specular lobe up by what bounces between microfacets and the diffuse
+part down by what the surface reflects (D-065); results above 65504 are clamped, NaN is black;
 occlusion dims the environment's light only; emissive color × strength is a luminance (cd/m², pre-exposed like everything
 else). Alpha: `Opaque` ignores alpha, `Mask` discards below `AlphaCutoff` in both passes, `Blend` blends over
 what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided materials
@@ -128,9 +130,11 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
   `AutoMinEV100`/`AutoMaxEV100`/`AdaptationSpeed`, `BloomIntensity` (0 = off), `OverrideTonemapper` + `Tonemapper`
   (`ACES`, `AgX`, `KhronosPBRNeutral`, `Reinhard`, `None`), `Contrast`, `Saturation`, `Temperature`, `Tint`. Without the
   component: project exposure and tonemapper, no bloom, no grading.
+  Every value is bounded to the range of its field, and what is not a number counts as the default.
 - **Auto exposure** is presentation only and runs on the GPU: a log-luminance histogram, the mean of its 10th to 90th
   percentile (black left out) shown as middle grey, approached by `1 - e^(-speed * dt)` per frame. It starts afresh on
-  the view's first frame, on `RenderView::ResetHistory` and when the scene's history is reset (`World:LoadScene`).
+  the view's first frame, on `RenderView::ResetHistory`, when the scene's history is reset (`World:LoadScene`) and when
+  the camera is teleported (`Entity:ResetInterpolation`; `RenderView::HistoryEpoch` changes).
   `RenderView::DeltaTime` overrides the measured frame time. In this mode the scene is pre-exposed at EV100 10 (within
   the allowed range), and a camera's `ClearColor` is in those pre-exposed units.
 - `SceneRenderer::ReadExposureEV100(viewId)` reads the exposure back (tools and tests; it waits for the GPU).
@@ -141,14 +145,18 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
   `.hdr` asset; null = the project's `Rendering.Environment`, else the built-in procedural sky), `Intensity` (cd/m² of
   a value of 1, default 10000), `Rotation` (yaw in degrees, counter-clockwise seen from above), `SkyboxVisible`,
   `SkyboxBlur` (0..1). Without a component the project's default applies, and without that nothing lights the scene
-  from all around.
+  from all around (new scenes have the component, D-067). An asset that is missing or broken is reported once and
+  replaced by the built-in sky.
 - **Orientation.** The middle of an equirectangular image is seen looking along -Z, its right half towards +X, its top
   row straight up (`EquirectFromDirection`).
-- **Loading** projects the diffuse irradiance onto 9 spherical harmonics (CPU). The first use bakes on the GPU
+- **Files.** Radiance `.hdr`, twice as wide as high (other shapes load with a warning and look stretched). Truncated
+  and damaged files are refused.
+- **Loading** projects the diffuse irradiance onto 9 spherical harmonics (CPU) and fades them where a small bright sun
+  makes them ring (`RemoveRinging`, D-066). The first use bakes on the GPU
   (`EnvironmentBaker`, compute): the cubemap and its mips, then up to 6 levels prefiltered with GGX for roughness
   0, 0.2, ... 1. One BRDF table (256², `RG16F`) serves every environment.
 - **Shading** (`Include/Environment.glsl`): split sum, with the energy that bounces between microfacets given back
-  (a white metal in a white sky returns it all); material occlusion dims the diffuse part, and a specular occlusion
+  as for all lights (`BalanceEnergy`, D-065: a white surface in a white sky returns it all); material occlusion dims the diffuse part, and a specular occlusion
   term derived from it the reflection. Screen-space occlusion (T10) multiplies into the same `ambientOcclusion`.
 - **Adding HDRIs**: `python3 scripts/fetch_hdri.py <polyhaven_name> [--res 1k|2k|4k]`; two come with the repository in
   `Projects/Shared/Environments/` (`ATTRIBUTION.md`).

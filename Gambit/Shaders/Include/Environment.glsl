@@ -1,7 +1,7 @@
 #ifndef GAMBIT_ENVIRONMENT_GLSL
 #define GAMBIT_ENVIRONMENT_GLSL
 
-// Image-based lighting by the split-sum approximation (D-048). Needs SceneData.glsl.
+// Image-based lighting by the split-sum approximation (D-048). Needs SceneData.glsl and PBR.glsl.
 
 // The irradiance / pi a surface facing `normal` (in the environment's frame) receives: the environment's spherical
 // harmonics, in the order of EvaluateSHBasis (Renderer/EnvironmentMap.cpp).
@@ -26,29 +26,33 @@ float SpecularOcclusion(float NoV, float ambientOcclusion, float roughness)
 	return clamp(pow(NoV + ambientOcclusion, exp2(-16.0 * roughness - 1.0)) - 1.0 + ambientOcclusion, 0.0, 1.0);
 }
 
-// The light of the environment a surface sends towards V, pre-exposed. `ambientOcclusion` is how much of its
-// surroundings the surface sees; screen-space occlusion multiplies into it.
-vec3 EvaluateEnvironment(vec3 N, vec3 V, vec3 diffuseColor, vec3 f0, float roughness, float ambientOcclusion)
+// The factors (A, B) with which a surface of reflectance f0 returns f0 * A + B of a uniform environment in one bounce.
+vec2 SampleBrdfTable(float NoV, float roughness)
+{
+	return textureLod(sampler2D(u_BrdfLut, u_EnvironmentSampler), vec2(NoV, roughness), 0.0).rg;
+}
+
+// The light of the environment a surface sends towards V, pre-exposed. `table` is the surface's entry of the BRDF table
+// and `balance` what follows from it; `ambientOcclusion` is how much of its surroundings the surface sees: screen-space
+// occlusion multiplies into it.
+vec3 EvaluateEnvironment(
+	vec3 N, vec3 V, float NoV, vec3 diffuseColor, vec3 f0, float roughness, vec2 table, EnergyBalance balance,
+	float ambientOcclusion)
 {
 	if (u_Frame.Environment.x <= 0.0)
 	{
 		return vec3(0.0);
 	}
-	float NoV = clamp(dot(N, V), 1e-4, 1.0);
-	vec2 brdf = textureLod(sampler2D(u_BrdfLut, u_EnvironmentSampler), vec2(NoV, roughness), 0.0).rg;
-	vec3 single = f0 * brdf.x + brdf.y;
-	// The table counts one bounce off the microfacets; rough surfaces lose what bounces more than once. Give it back,
-	// tinted by the average reflectance, as light from all around (Fdez-Aguera 2019): a white metal in a white
-	// environment returns all of it at every roughness.
-	float lost = max(1.0 - (brdf.x + brdf.y), 0.0);
-	vec3 average = f0 + (1.0 - f0) / 21.0;
-	vec3 multiple = single * average / (1.0 - lost * average) * lost;
+	vec3 single = f0 * table.x + table.y;
+	// What bounces more than once between rough microfacets leaves in all directions, so it is made of light from all
+	// around rather than of the reflection (Fdez-Aguera 2019). It is as much as the lights' lobes get: a rough metal looks
+	// the same under a lamp and under a sky.
+	vec3 multiple = single * (balance.Specular - 1.0);
 	vec3 prefiltered = textureLod(
 		samplerCube(u_EnvironmentCube, u_EnvironmentSampler), ToEnvironment(reflect(-V, N)),
 		roughness * u_Frame.Environment.w).rgb;
 	vec3 irradiance = EnvironmentIrradiance(ToEnvironment(N));
-	// What the surface does not reflect it may scatter.
-	vec3 diffuse = (multiple + diffuseColor * (1.0 - single - multiple)) * irradiance;
+	vec3 diffuse = (multiple + diffuseColor * balance.Diffuse) * irradiance;
 	vec3 specular = single * prefiltered;
 	vec3 light = diffuse * ambientOcclusion + specular * SpecularOcclusion(NoV, ambientOcclusion, roughness);
 	return light * u_Frame.Environment.x;

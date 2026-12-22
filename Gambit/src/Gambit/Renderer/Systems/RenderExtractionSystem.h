@@ -43,7 +43,7 @@ namespace Gambit
 		// back in time), and renderers drop what they accumulated over earlier frames.
 		void ResetHistory();
 		// Asks the next extraction to show one entity and its descendants where they are, without moving them there
-		// over a tick (after a teleport or a respawn).
+		// over a tick (after a teleport or a respawn). Cameras among them start a new history epoch.
 		void Snap(UUID entity) { m_Snaps.push_back(entity); }
 
 		// The extraction system of `world`, null when it has none.
@@ -56,6 +56,8 @@ namespace Gambit
 		std::unordered_map<UUID, glm::mat4> m_PreviousTransforms;
 		std::optional<double> m_PreviousTime; // the world's time at the latest extraction
 		std::vector<UUID> m_Snaps;            // Snap requests for the next extraction
+		// The history epoch of the cameras that were snapped (lookups only, never iterated).
+		std::unordered_map<UUID, uint64_t> m_CameraEpochs;
 		RenderingSettings m_Rendering;
 		uint64_t m_HistoryEpoch = 0;
 	};

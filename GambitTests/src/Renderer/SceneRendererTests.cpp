@@ -8,6 +8,7 @@
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/Systems/TransformSystem.h"
 #include "Gambit/ECS/World.h"
+#include "Gambit/Project/SceneTemplate.h"
 #include "Gambit/RHI/GraphicsDevice.h"
 #include "Gambit/RHI/Image.h"
 #include "Gambit/Renderer/Material.h"
@@ -80,7 +81,7 @@ namespace
 		GraphicsDeviceInfo m_Info;
 	};
 
-	// The fitted ACES curve of the temporary tonemap pass (Tonemap.frag).
+	// The fitted ACES curve of the output pass (Tonemapping.glsl).
 	float TonemapAces(float x)
 	{
 		return std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f);
@@ -466,9 +467,25 @@ TEST_CASE("Renderer: a lit plane has the luminance the BRDF gives" * doctest::te
 		const float roughness = 128.0f / 255.0f;
 		const float metalAlpha = roughness * roughness;
 		const float specular = 1.0f / (4.0f * Pi * metalAlpha * metalAlpha);
+		// Its lobe gives back what the microfacets scatter among each other (D-048): 1 + F0 (1 / albedo - 1), where the
+		// albedo is all that a surface with F0 = 1 returns of light from every direction in one bounce.
+		double albedo = 0.0;
+		constexpr int Steps = 10000;
+		for (int step = 0; step < Steps; ++step)
+		{
+			const double cosine = (step + 0.5) / Steps;
+			const double a2 = double(metalAlpha) * metalAlpha;
+			const double f = 0.5 * (1.0 + cosine) * (a2 - 1.0) + 1.0;
+			const double distribution = a2 / (Pi * f * f);
+			const double visibility = 0.5 / (cosine + std::sqrt(cosine * cosine * (1.0 - a2) + a2));
+			albedo += distribution * visibility * cosine * 2.0 * Pi / Steps;
+		}
+		const auto returned = static_cast<float>(1.0 / albedo - 1.0);
 		const glm::vec4 luminance = centerLuminance();
-		CHECK(luminance.r == doctest::Approx(0.9f * specular * 0.8f * exposure).epsilon(0.01));
-		CHECK(luminance.b == doctest::Approx(0.3f * specular * 0.8f * exposure).epsilon(0.01));
+		CHECK(
+			luminance.r == doctest::Approx(0.9f * (1.0f + 0.9f * returned) * specular * 0.8f * exposure).epsilon(0.01));
+		CHECK(
+			luminance.b == doctest::Approx(0.3f * (1.0f + 0.3f * returned) * specular * 0.8f * exposure).epsilon(0.01));
 	}
 	SUBCASE("uniform ambient light")
 	{
@@ -551,6 +568,37 @@ TEST_CASE("Renderer: the PBR sphere grid matches its golden image" * doctest::te
 	CHECK(stats.CulledDraws == 0);
 	CHECK(stats.Lights == 2);
 	CheckGoldenTexture(device, fixture.Target, "RendererSphereGrid");
+}
+
+TEST_CASE("Renderer: what is added to a new scene can be seen" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, 64, 64);
+	World world(fixture.Project.Types.Registry);
+	REQUIRE(world.GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+	auto extraction = CreateScope<RenderExtractionSystem>();
+	const RenderExtractionSystem& extractor = *extraction;
+	REQUIRE(world.GetScheduler().AddSystem(std::move(extraction)).HasValue());
+	ApplySceneTemplate(world, SceneTemplate::Starter3D);
+	Entity cube = world.CreateEntity("Cube");
+	cube.AddComponent<TransformComponent>();
+	cube.AddComponent<MeshRendererComponent>().Mesh = MeshFactory::GetHandle(PrimitiveMesh::Cube);
+	world.Tick(TimeStep(1.0f / 60.0f), SimulationMode::Edit);
+
+	const RenderScene& scene = extractor.GetRenderScene();
+	const RenderCamera* camera = scene.FindPrimaryCamera();
+	REQUIRE(camera != nullptr);
+	fixture.Render(scene, RenderView::FromCamera(*camera, 1.0f, fixture.GetAspectRatio()));
+	const Image picture = ReadBack(device, fixture.Target);
+	const auto brightness = [&](uint32_t x, uint32_t y) {
+		const glm::vec4 pixel = picture.GetPixel(x, y);
+		return (pixel.r + pixel.g + pixel.b) / 3.0f;
+	};
+	CHECK(brightness(32, 34) > 0.3f); // the lit front of the cube
+	CHECK(brightness(32, 34) < 0.98f);
+	CHECK(brightness(32, 2) > 0.2f); // the sky
+	CHECK(picture.GetPixel(32, 2).b > picture.GetPixel(32, 2).r);
+	CHECK(brightness(2, 62) > 0.05f); // the ground
 }
 
 TEST_CASE("Renderer: a textured glTF model from a world matches its golden image" * doctest::test_suite("gpu"))

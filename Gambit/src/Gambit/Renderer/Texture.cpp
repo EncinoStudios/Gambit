@@ -106,6 +106,57 @@ namespace Gambit
 		}
 	}
 
+	namespace
+	{
+		// Feeds stb_image and notices when it wants more than there is: its HDR decoder does not, and returns whatever
+		// was in the memory as pixels.
+		struct HdrStream
+		{
+			BufferView Data;
+			size_t Position = 0;
+			bool ReadPastEnd = false;
+
+			static int Read(void* user, char* target, int size)
+			{
+				HdrStream& stream = *static_cast<HdrStream*>(user);
+				const size_t wanted = static_cast<size_t>(std::max(size, 0));
+				const size_t count = std::min(wanted, stream.Data.Size() - stream.Position);
+				std::memcpy(target, stream.Data.Data() + stream.Position, count);
+				stream.Position += count;
+				// Reads of more than a pixel fill stb_image's buffer, which may ask for more than it needs.
+				constexpr size_t PixelSize = 4;
+				if (count < wanted && (count == 0 || wanted <= PixelSize))
+				{
+					stream.ReadPastEnd = true;
+				}
+				return static_cast<int>(count);
+			}
+
+			static void Skip(void* user, int count)
+			{
+				HdrStream& stream = *static_cast<HdrStream*>(user);
+				const auto position = static_cast<int64_t>(stream.Position) + count;
+				stream.Position =
+					static_cast<size_t>(std::clamp<int64_t>(position, 0, static_cast<int64_t>(stream.Data.Size())));
+			}
+
+			static int IsAtEnd(void* user)
+			{
+				const HdrStream& stream = *static_cast<const HdrStream*>(user);
+				return stream.Position >= stream.Data.Size() ? 1 : 0;
+			}
+		};
+
+		// The fewest bytes the pixels of a Radiance file take: run-length encoded, a row has 4 bytes of its own and
+		// per channel 2 for up to 127 pixels. Rows of other widths are not encoded.
+		uint64_t GetSmallestHdrSize(uint64_t width, uint64_t height)
+		{
+			const uint64_t flat = width * 4;
+			const uint64_t encoded = 4 + 4 * 2 * ((width + 126) / 127);
+			return height * (width >= 8 && width < 32768 ? std::min(flat, encoded) : flat);
+		}
+	}
+
 	Result<Image> DecodeTextureImage(BufferView data)
 	{
 		if (data.Size() > static_cast<size_t>(std::numeric_limits<int>::max()))
@@ -122,10 +173,27 @@ namespace Gambit
 		int width = 0;
 		int height = 0;
 		int channels = 0;
-		float* pixels = stbi_loadf_from_memory(bytes, length, &width, &height, &channels, 4);
+		if (stbi_info_from_memory(bytes, length, &width, &height, &channels) == 0 || width <= 0 || height <= 0)
+		{
+			return Error("cannot decode the HDR image: its header is not valid");
+		}
+		// Before a few bytes that claim to be a huge image allocate one.
+		if (data.Size() < GetSmallestHdrSize(static_cast<uint64_t>(width), static_cast<uint64_t>(height)))
+		{
+			return Error::Format(
+				"the HDR image is truncated: {} bytes cannot hold {}x{} pixels", data.Size(), width, height);
+		}
+		HdrStream stream{ .Data = data };
+		const stbi_io_callbacks callbacks{ &HdrStream::Read, &HdrStream::Skip, &HdrStream::IsAtEnd };
+		float* pixels = stbi_loadf_from_callbacks(&callbacks, &stream, &width, &height, &channels, 4);
 		if (pixels == nullptr)
 		{
 			return Error::Format("cannot decode the HDR image: {}", stbi_failure_reason());
+		}
+		if (stream.ReadPastEnd)
+		{
+			stbi_image_free(pixels);
+			return Error("the HDR image is truncated or damaged: its pixels end too early");
 		}
 		const size_t size = size_t(width) * size_t(height) * 4 * sizeof(float);
 		std::vector<std::byte> copy(size);

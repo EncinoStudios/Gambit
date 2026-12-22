@@ -94,11 +94,11 @@ namespace Gambit
 		constants.Operator = static_cast<uint32_t>(settings.Operator);
 		constants.PreExposureEV100 = settings.PreExposureEV100;
 		constants.ExposureCompensation = settings.ExposureCompensation;
-		constants.BloomIntensity = std::clamp(settings.BloomIntensity, 0.0f, 1.0f);
-		constants.Contrast = std::max(settings.Contrast, 0.0f);
-		constants.Saturation = std::max(settings.Saturation, 0.0f);
-		constants.Temperature = std::clamp(settings.Temperature, -1.0f, 1.0f);
-		constants.Tint = std::clamp(settings.Tint, -1.0f, 1.0f);
+		constants.BloomIntensity = settings.BloomIntensity;
+		constants.Contrast = settings.Contrast;
+		constants.Saturation = settings.Saturation;
+		constants.Temperature = settings.Temperature;
+		constants.Tint = settings.Tint;
 		DrawFullscreenTriangle(
 			commandList, MakeGraphicsState(*pipeline, output).addBindingSet(bindings),
 			std::as_bytes(std::span(&constants, 1)));

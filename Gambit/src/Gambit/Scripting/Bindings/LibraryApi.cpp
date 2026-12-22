@@ -29,6 +29,28 @@ namespace Gambit::Bindings
 			"require(\"Gambit.SortedPairs\").",
 			"for name, score in SortedPairs(scores) do print(name, score) end");
 		document(
+			"StateMachine", ApiEntryKind::Table, "StateMachine",
+			"State machines that keep the current state in a string field of a component. Also "
+			"require(\"Gambit.StateMachine\").",
+			"local Door = StateMachine.New({ Field = \"State\", Initial = \"Closed\", States = states })");
+		document(
+			"StateMachine.New", ApiEntryKind::Function, "StateMachine.New(definition: table) -> StateMachine",
+			"A machine from { Field, Initial, States = { Name = { Enter?, Update?, Exit? } } }. Enter and Exit take "
+			"(entity, component), Update also dt and may return the name of the next state.",
+			"local Door = StateMachine.New(definition)");
+		document(
+			"StateMachine:Update", ApiEntryKind::Method,
+			"StateMachine:Update(entity: Entity, component: Component, dt: number)",
+			"Enters the initial state while the field is empty, then runs the current state's Update.",
+			"Door:Update(entity, door, dt)");
+		document(
+			"StateMachine:Change", ApiEntryKind::Method,
+			"StateMachine:Change(entity: Entity, component: Component, state: string)",
+			"Exits the current state, stores the new one and enters it.", "Door:Change(entity, door, \"Open\")");
+		document(
+			"StateMachine:Get", ApiEntryKind::Method, "StateMachine:Get(component: Component) -> string",
+			"The current state (the initial one while the field is empty).", "if Door:Get(door) == \"Open\" then end");
+		document(
 			"Table", ApiEntryKind::Table, "Table", "Helpers for plain-data tables. Also require(\"Gambit.Table\").",
 			"local copy = Table.Copy(settings)");
 		document(

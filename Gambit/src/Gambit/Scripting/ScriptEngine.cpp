@@ -8,6 +8,8 @@
 #include "Gambit/Input/InputState.h"
 #include "Gambit/Math/Random.h"
 #include "Gambit/Reflection/TypeRegistry.h"
+#include "Gambit/Renderer/DebugDraw.h"
+#include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
 #include "Gambit/Scripting/LuaBindings.h"
@@ -39,6 +41,7 @@ namespace Gambit
 			Bindings::ScriptDeclarations Declarations;
 			InputState Input;
 			InputSource* Source = nullptr;
+			DebugDrawList DebugShapes;
 		};
 	}
 
@@ -49,6 +52,10 @@ namespace Gambit
 		// The watchdog runs every HookInterval instructions; once a call is over its budget, every instruction, so that
 		// a script that catches the error with pcall cannot keep running.
 		constexpr int HookInterval = 1000;
+
+		// Registry references made and released at creation, so that taking one later needs no memory (see
+		// ReserveReferences). Far more than the engine and its bindings ever hold at once.
+		constexpr int ReservedReferences = 4096;
 
 		constexpr const char* LoadedKey = "Gambit.Loaded";       // module name -> value, or LoadingMarker
 		constexpr const char* TracebackKey = "Gambit.Traceback"; // of the latest error
@@ -82,6 +89,23 @@ namespace Gambit
 				state.MemoryUsed = state.MemoryUsed - previous + newSize;
 			}
 			return block;
+		}
+
+		// sol2 takes registry references (luaL_ref) in noexcept constructors: were the memory limit to refuse the
+		// registry's growth there, the exception that Lua raises (D-091) would end the process. Released references
+		// keep their slots, so reserving them up front makes luaL_ref allocation-free.
+		void ReserveReferences(lua_State* lua)
+		{
+			std::vector<int> references(ReservedReferences);
+			for (int& reference : references)
+			{
+				lua_pushboolean(lua, 1);
+				reference = luaL_ref(lua, LUA_REGISTRYINDEX);
+			}
+			for (const int reference : references)
+			{
+				luaL_unref(lua, LUA_REGISTRYINDEX, reference);
+			}
 		}
 
 		void WatchdogHook(lua_State* lua, lua_Debug*)
@@ -783,6 +807,7 @@ end
 			return Error("cannot create a Lua state: out of memory");
 		}
 		*static_cast<ScriptEngineState**>(lua_getextraspace(state.Lua)) = &state;
+		ReserveReferences(state.Lua);
 		sol::set_default_state(state.Lua, &Panic);
 		sol::set_default_exception_handler(state.Lua, &HandleBindingException);
 		lua_setwarnf(state.Lua, &Warn, &state);
@@ -1045,6 +1070,13 @@ end
 	InputState& ScriptEngine::GetInput() noexcept
 	{
 		return m_State->Input;
+	}
+
+	DebugDrawList& ScriptEngine::GetDebugDraw() noexcept
+	{
+		World* world = m_State->Specification.Scene;
+		RenderExtractionSystem* extraction = world != nullptr ? RenderExtractionSystem::Find(*world) : nullptr;
+		return extraction != nullptr ? extraction->GetDebugDraw() : m_State->DebugShapes;
 	}
 
 	// ---- State ----

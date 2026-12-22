@@ -20,6 +20,7 @@ struct lua_State;
 
 namespace Gambit
 {
+	class DebugDrawList;
 	class InputSource;
 	class InputState;
 	class Random;
@@ -189,6 +190,10 @@ namespace Gambit
 		[[nodiscard]] InputSource* GetInputSource() const noexcept;
 		// The input of the current tick, as Lua's Input functions read it.
 		[[nodiscard]] InputState& GetInput() noexcept;
+
+		// Where Lua's Debug functions draw: the list of the world's RenderExtractionSystem, which the renderer draws,
+		// or a list of the engine's own when the world has none (headless runs), which ScriptRuntime ages.
+		[[nodiscard]] DebugDrawList& GetDebugDraw() noexcept;
 
 		// ---- State ----
 

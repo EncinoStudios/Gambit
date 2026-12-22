@@ -242,24 +242,6 @@ namespace Gambit
 			return value;
 		}
 
-		// The integer a Lua number holds: an integer, or a float with an integral value in the range of int64. Nothing
-		// for other values. The same in every build configuration (sol2 checks number precision only with its safeties
-		// on).
-		template<typename Object>
-		std::optional<int64_t> ToInteger(const Object& object)
-		{
-			if (object.get_type() != sol::type::number)
-			{
-				return std::nullopt;
-			}
-			lua_State* lua = object.lua_state();
-			object.push(lua);
-			int isInteger = 0;
-			const lua_Integer integer = lua_tointegerx(lua, -1, &isInteger);
-			lua_pop(lua, 1);
-			return isInteger != 0 ? std::optional<int64_t>(integer) : std::nullopt;
-		}
-
 		// An integer of the range of I: a Lua integer, or a float with an integral value.
 		template<typename I>
 		I CheckInteger(const ValueType& type, const sol::object& object)
@@ -383,7 +365,7 @@ namespace Gambit
 			const size_t count = table.size();
 			for (const auto& [key, element] : table)
 			{
-				const std::optional<int64_t> position = ToInteger(key);
+				const std::optional<int64_t> position = Bindings::ToInteger(key);
 				if (!position.has_value() || *position < 1 || static_cast<size_t>(*position) > count)
 				{
 					ThrowScriptError("{}: an array is a sequence (keys 1 to n without holes)", type.Name);
@@ -762,7 +744,7 @@ namespace Gambit
 		// The 1-based index of an array access, as a 0-based one.
 		size_t ArrayIndex(const ValueType& type, const sol::stack_object& key)
 		{
-			const std::optional<int64_t> index = ToInteger(key);
+			const std::optional<int64_t> index = Bindings::ToInteger(key);
 			if (!index.has_value())
 			{
 				ThrowScriptError("{}: arrays are indexed by integers from 1", type.Name);

@@ -34,6 +34,23 @@ namespace Gambit::Bindings
 	// The registry key of the world object that systems receive (set by the World binder when the engine has a world).
 	inline constexpr const char* WorldObjectKey = "Gambit.World";
 
+	// The integer a Lua number holds: an integer, or a float with an integral value in the range of int64. Nothing for
+	// other values. The same in every build configuration (sol2 checks number precision only with its safeties on).
+	template<typename Object>
+	[[nodiscard]] std::optional<int64_t> ToInteger(const Object& object)
+	{
+		if (object.get_type() != sol::type::number)
+		{
+			return std::nullopt;
+		}
+		lua_State* lua = object.lua_state();
+		object.push(lua);
+		int isInteger = 0;
+		const lua_Integer integer = lua_tointegerx(lua, -1, &isInteger);
+		lua_pop(lua, 1);
+		return isInteger != 0 ? std::optional<int64_t>(integer) : std::nullopt;
+	}
+
 	// ---- Components (ComponentBindings.cpp) ----
 
 	// The component type with this name; throws a ScriptException naming it when there is none.

@@ -16,6 +16,8 @@ namespace Gambit
 		Bindings::RegisterComponentApi(registry);
 		Bindings::RegisterEntityApi(registry);
 		Bindings::RegisterWorldApi(registry);
+		Bindings::RegisterInputApi(registry);
+		Bindings::RegisterDebugApi(registry);
 		Bindings::RegisterLibraryApi(registry);
 	}
 }

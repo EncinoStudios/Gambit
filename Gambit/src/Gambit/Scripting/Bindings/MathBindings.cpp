@@ -136,6 +136,8 @@ namespace Gambit::Bindings
 				type["Cross"] = [](const S& a, const S& b) { return S{ glm::cross(a.Get(), b.Get()) }; };
 			}
 
+			type["Copy"] = [](const S& self) { return S{ self.Get() }; };
+
 			type[sol::meta_function::addition] = [](const S& a, const S& b) { return S{ a.Get() + b.Get() }; };
 			type[sol::meta_function::subtraction] = [](const S& a, const S& b) { return S{ a.Get() - b.Get() }; };
 			type[sol::meta_function::multiplication] = sol::overload(
@@ -234,6 +236,7 @@ namespace Gambit::Bindings
 			type["Slerp"] = [](const S& a, const S& b, double t) {
 				return S{ DMath::Slerp(a.Get(), b.Get(), static_cast<float>(t)) };
 			};
+			type["Copy"] = [](const S& self) { return S{ self.Get() }; };
 			type["Inverse"] = [](const S& self) { return S{ glm::inverse(self.Get()) }; };
 			type["Normalize"] = [](const S& self) { return S{ DMath::Normalize(self.Get()) }; };
 
@@ -274,6 +277,7 @@ namespace Gambit::Bindings
 					[index](const S& self) { return static_cast<double>(self.Get()[index]); },
 					[index](S& self, double value) { self.SetComponent(index, static_cast<float>(value)); });
 			}
+			type["Copy"] = [](const S& self) { return S{ self.Get() }; };
 			type["Lerp"] = [](const S& a, const S& b, double t) {
 				const glm::vec4 from = a.Get();
 				return S{ from + (b.Get() - from) * static_cast<float>(t) };
@@ -418,6 +422,10 @@ namespace Gambit::Bindings
 					std::format("Component {} of the vector (read and write).", index + 1));
 			}
 			registry.Document(
+				name + ":Copy", ApiEntryKind::Method, std::format("{}:Copy() -> {}", name, name),
+				"A plain copy: a vector read from a component field stays bound to the field, its copy does not.",
+				"local copy = v:Copy()");
+			registry.Document(
 				name + ":Dot", ApiEntryKind::Method, std::format("{}:Dot(other: {}) -> number", name, name),
 				"The dot product.", "local d = a:Dot(b)");
 			registry.Document(
@@ -462,6 +470,10 @@ namespace Gambit::Bindings
 					"A component of the quaternion (read and write).");
 			}
 			registry.Document(
+				"Quat:Copy", ApiEntryKind::Method, "Quat:Copy() -> Quat",
+				"A plain copy, not bound to the field the quaternion was read from.",
+				"local before = transform.Rotation:Copy()");
+			registry.Document(
 				"Quat.AngleAxis", ApiEntryKind::Function, "Quat.AngleAxis(angle: number, axis: Vec3) -> Quat",
 				"The rotation of `angle` radians about `axis` (need not be normalized); the identity for a zero axis.",
 				"local spin = Quat.AngleAxis(speed * dt, Vec3(0, 1, 0))");
@@ -496,6 +508,9 @@ namespace Gambit::Bindings
 					std::format("Color.{}", channel), ApiEntryKind::Property, std::format("Color.{}: number", channel),
 					"A channel of the color (read and write).");
 			}
+			registry.Document(
+				"Color:Copy", ApiEntryKind::Method, "Color:Copy() -> Color",
+				"A plain copy, not bound to the field the color was read from.", "local before = light.Color:Copy()");
 			registry.Document(
 				"Color.Lerp", ApiEntryKind::Function, "Color.Lerp(a: Color, b: Color, t: number) -> Color",
 				"Linear interpolation of every channel (t is not clamped).", "local c = Color.Lerp(red, blue, 0.5)");

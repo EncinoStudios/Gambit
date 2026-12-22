@@ -115,3 +115,17 @@ TEST_CASE("Scripting: Math helpers")
 	CHECK(NearlyEqual(*delta.TryGet<double>(), glm::radians(20.0), 1e-12));
 	CHECK(fixture.Eval("return Math.Degrees(Math.Pi)") == ScriptValue(180.0));
 }
+
+TEST_CASE("Scripting: Copy unbinds a math value from its field")
+{
+	ScriptFixture fixture;
+	fixture.Start("");
+	Entity entity = fixture.Scene->CreateEntity("E");
+	entity.AddComponent<TransformComponent>().Translation = glm::vec3(1.0f, 2.0f, 3.0f);
+	CHECK(
+		fixture.Eval("local t = (...):Find('E'):Get('Transform') local bound, copy = t.Translation, "
+	                 "t.Translation:Copy() t.Translation = Vec3(4, 5, 6) copy.x = 9 return { bound, copy, "
+	                 "t.Translation, t.Rotation:Copy() == t.Rotation, Color(1, 0, 0):Copy() == Color(1, 0, 0), "
+	                 "Vec2(1, 2):Copy() == Vec2(1, 2), Vec4(1, 2, 3, 4):Copy() == Vec4(1, 2, 3, 4) }")
+		== fixture.Eval("return { Vec3(4, 5, 6), Vec3(9, 2, 3), Vec3(4, 5, 6), true, true, true, true }"));
+}

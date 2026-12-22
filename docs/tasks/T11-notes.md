@@ -20,11 +20,13 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   WorldBindingsTests, ScriptSystemTests.
 
 - D-091: Lua compiled as C++ (ScriptUnwindTests.cpp).
+- Checkpoint 3 (first part): `Input` + key constants, `Log`, `Debug` (renderer's DebugDrawList), `Copy()` on math
+  values, `StateMachine` library module (D-061). Registry reference slots are reserved per state (see Findings).
 
 ## Remaining
-- Checkpoint 3: rest of the World API (Instantiate, LoadScene, Emit/Events incl. reflected C++ event types), Input, Data,
-  Log/Debug, StateMachine library module, `Copy()` for bound math values, ApiRegistry docs for the component/struct/array
-  proxies (ComponentBindings.cpp documents nothing yet) and the ApiRegistry completeness test.
+- Checkpoint 3 (rest): World `Instantiate`, `LoadScene`, `Emit`/`Events` (also reflected C++ event types), `Data`,
+  ApiRegistry docs for the component/struct/array proxies (ComponentBindings.cpp documents nothing yet) and the
+  ApiRegistry completeness test.
 - Checkpoint 4: EditorContext project-open schema step + unregistering on close, CreateSimulationWorld scripting,
   CreateSimulationWorldFromFile, sim.run scriptErrors/loadedScenes, CLI round-trip test, docs/guides/Scripting.md,
   .claude/skills/add-script-api, 600-tick determinism test (slow), Clang + Release + Dist checks, ROADMAP -> review.
@@ -47,3 +49,6 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 - With C++ Lua, raising through a `noexcept` function ends the process: never bind a `noexcept` function, and never
   call Lua API that can raise from one. sol2 has a few `noexcept` paths of its own (reference copies, nested pushes);
   the memory-limit sweep test (suite `slow`) exercises the bindings for that: extend it with new kinds of bindings.
+- A C++ exception thrown through a `noexcept` frame of sol2 ends the process: `luaL_ref` inside its reference
+  constructors was one (fixed by `ReserveReferences`). If the sweep test aborts again, look for the next such path.
+- `Gambit/Renderer/DebugDraw.h` already has `DebugDrawList`: do not define engine types without searching for them.

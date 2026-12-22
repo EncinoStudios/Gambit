@@ -5,6 +5,8 @@
 #include "Gambit/ECS/World.h"
 #include "Gambit/Input/InputSource.h"
 #include "Gambit/Input/InputState.h"
+#include "Gambit/Renderer/DebugDraw.h"
+#include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 
 #include <limits>
@@ -91,8 +93,23 @@ namespace Gambit
 		return std::numeric_limits<int32_t>::min(); // before every other system: the tick's input comes first
 	}
 
-	void ScriptRuntimeSystem::OnUpdate(World&, TimeStep)
+	void ScriptRuntimeSystem::OnCreate(World& world)
 	{
+		m_LastTick = world.GetTick();
+	}
+
+	void ScriptRuntimeSystem::OnUpdate(World& world, TimeStep timeStep)
+	{
+		// The extraction system ages its own list; without one the engine's list is aged here.
+		if (RenderExtractionSystem::Find(world) == nullptr)
+		{
+			m_Engine->GetDebugDraw().Advance(timeStep.GetSeconds());
+		}
+		if (world.GetTick() == m_LastTick)
+		{
+			return; // an Edit tick: the simulation, and with it the input, stands still
+		}
+		m_LastTick = world.GetTick();
 		InputSource* source = m_Engine->GetInputSource();
 		m_Engine->GetInput().Update(source != nullptr ? source->Sample() : InputFrame{});
 	}

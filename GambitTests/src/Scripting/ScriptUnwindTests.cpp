@@ -119,12 +119,22 @@ end
 	}
 	int failures = 0;
 	int successes = 0;
+	// From well below what the engine holds after loading (garbage included) to well above what the work needs.
+	REQUIRE(baseline > 64 * 1024);
 	for (size_t step = 0; step < 600; ++step)
 	{
 		ScriptFixture fixture;
 		ScriptEngineSpecification specification = fixture.MakeSpecification();
-		specification.Limits.MemoryBytes = baseline + step * 160;
-		ScriptEngine& engine = fixture.Create(std::move(specification));
+		specification.Limits.MemoryBytes = baseline - 64 * 1024 + step * 320;
+		// Creating the engine loads the engine library under the limit, so it can fail too.
+		const Result<Ref<ScriptEngine>> created = ScriptEngine::Create(std::move(specification));
+		if (!created)
+		{
+			REQUIRE_MESSAGE(Contains(created.GetError().Message, "out of memory"), created.GetError().Message);
+			++failures;
+			continue;
+		}
+		ScriptEngine& engine = **created;
 		if (!engine.LoadScript("Scripts/Main.lua", Script))
 		{
 			++failures;

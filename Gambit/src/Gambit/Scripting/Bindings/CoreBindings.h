@@ -35,7 +35,11 @@ namespace Gambit
 		void RegisterEntityApi(ApiRegistry& registry);
 		// World. WorldBindings.cpp.
 		void RegisterWorldApi(ApiRegistry& registry);
-		// SortedPairs and Table, the engine Lua library (Gambit/Lua). LibraryApi.cpp.
+		// Input and the Key, MouseButton, GamepadButton and GamepadAxis constants. InputBindings.cpp.
+		void RegisterInputApi(ApiRegistry& registry);
+		// Log and Debug. DebugBindings.cpp.
+		void RegisterDebugApi(ApiRegistry& registry);
+		// SortedPairs, StateMachine and Table, the engine Lua library (Gambit/Lua). LibraryApi.cpp.
 		void RegisterLibraryApi(ApiRegistry& registry);
 
 		// ---- Plain data (ValueBindings.cpp) ----

@@ -49,8 +49,9 @@ namespace Gambit
 	};
 
 	// The first system of the Input phase of a world with scripts: it owns the world's ScriptEngine (the world's
-	// systems keep it alive, and ScriptEngine::Find finds it here) and at the start of every Play tick samples the
-	// engine's input source into the InputState that Lua's Input functions read.
+	// systems keep it alive, and ScriptEngine::Find finds it here). At the start of every tick it ages the engine's
+	// debug draw list (when the world has no renderer to do it) and, in Play ticks, samples the engine's input source
+	// into the InputState that Lua's Input functions read.
 	class ScriptRuntimeSystem final : public ISystem
 	{
 	public:
@@ -61,12 +62,16 @@ namespace Gambit
 		[[nodiscard]] std::string_view GetName() const override { return Name; }
 		[[nodiscard]] SystemPhase GetPhase() const override { return SystemPhase::Input; }
 		[[nodiscard]] int32_t GetOrder() const override;
+		// Edit ticks draw too (systems with RunInEditMode), so their shapes expire as well.
+		[[nodiscard]] bool RunsInEditMode() const override { return true; }
 
+		void OnCreate(World& world) override;
 		void OnUpdate(World& world, TimeStep timeStep) override;
 
 		[[nodiscard]] ScriptEngine& GetEngine() const noexcept { return *m_Engine; }
 
 	private:
 		Ref<ScriptEngine> m_Engine;
+		uint64_t m_LastTick = 0; // tells Play ticks, which advance the world's tick, from Edit ticks
 	};
 }

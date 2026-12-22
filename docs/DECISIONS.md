@@ -383,4 +383,12 @@ every C++ frame between the error and the protected call (undefined behaviour, l
 failing inside a binding. The `lua` target therefore compiles the Lua sources as C++, so an error is an exception and
 unwinds normally. sol2 is configured to match (C++ Lua; its trampolines translate `std::exception` into Lua errors but
 let Lua's own exception pass, so no `catch (...)` may sit between a binding and the protected call). A test proves that
-a binding's locals are destroyed when a Lua error or the memory cap passes through it.
+a binding's locals are destroyed when a Lua error or the memory cap passes through it. sol2 creates registry references
+in `noexcept` constructors, so each state reserves 4096 reference slots up front: the cap can then never fail there
+(which would end the process).
+
+**D-061 Script core API conventions (T11).** `Input` functions raise for an action or a `Key`/`MouseButton`/
+`GamepadButton`/`GamepadAxis` constant that does not exist (a typo must not read as "never pressed"); gamepads are
+numbered 1 to 4, nil means any. `Debug.Draw*` draws into the world's `RenderExtractionSystem` list, or into a list of
+the script engine when the world has none (headless), which `ScriptRuntime` ages; debug shapes are not simulation state.
+`StateMachine` keeps the current state in a string field of a component.

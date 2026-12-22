@@ -11,6 +11,8 @@
 #include "MaterialData.glsl"
 #include "Shadows.glsl"
 
+layout(set = 2, binding = 5) uniform texture2D u_Occlusion; // r: visibility, at the view's size
+
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
 layout(location = 2) in vec4 v_Tangent;
@@ -113,6 +115,10 @@ void main()
 	}
 
 	float occlusion = mix(1.0, Sample(u_OcclusionTexture, u_OcclusionSampler).r, u_Material.OcclusionStrength);
+	if (u_Frame.AmbientOcclusion != 0u && u_Draw.NormalMatrix[2].w > 0.5)
+	{
+		occlusion *= texelFetch(sampler2D(u_Occlusion, u_ShadowSampler), ivec2(gl_FragCoord.xy), 0).r;
+	}
 	color += EvaluateEnvironment(N, V, NoV, diffuseColor, f0, roughness, table, balance, occlusion);
 	color += u_Material.Emissive.rgb * Sample(u_EmissiveTexture, u_EmissiveSampler).rgb * u_Frame.Exposure;
 

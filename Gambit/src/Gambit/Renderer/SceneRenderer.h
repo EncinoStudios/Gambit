@@ -6,6 +6,7 @@
 #include "Gambit/Math/Math.h"
 #include "Gambit/Renderer/DebugDraw.h"
 #include "Gambit/Renderer/GpuTypes.h"
+#include "Gambit/Renderer/Passes/AmbientOcclusionPass.h"
 #include "Gambit/Renderer/Passes/BloomPass.h"
 #include "Gambit/Renderer/Passes/SceneDrawList.h"
 #include "Gambit/Renderer/Passes/ShadowPass.h"
@@ -49,6 +50,7 @@ namespace Gambit
 		uint32_t Cascades = 0;            // cascades of the sun's shadow drawn
 		uint32_t ShadowDraws = 0;         // draw calls into shadow maps
 		uint32_t ShadowedLocalLights = 0; // point and spot lights that got shadow maps
+		bool AmbientOcclusion = false;    // ambient occlusion was computed
 	};
 
 	// The lights of a scene as the shaders read them (Gpu::Light), with physical intensities converted to
@@ -151,6 +153,7 @@ namespace Gambit
 			// Set 2 of this view, made again when the shadow maps were replaced.
 			nvrhi::BindingSetHandle LightingBindings;
 			uint64_t ShadowGeneration = 0;
+			OcclusionChain Occlusion; // empty until the view first uses ambient occlusion
 		};
 		struct TargetSlot
 		{
@@ -209,11 +212,13 @@ namespace Gambit
 		void PlanLocalShadows(
 			ShadowFrame& frame, const ShadowSettings& settings, const RenderView& view,
 			const PackedLights& lights) const;
+		// Makes the view's occlusion targets when this frame computes occlusion; false when it does not.
+		[[nodiscard]] Result<bool> PrepareOcclusion(TargetSlot& slot, const AmbientOcclusionSettings& settings);
 		[[nodiscard]] Result<void> BindLighting(TargetSlot& slot);
 		[[nodiscard]] Result<uint64_t> Record(
 			const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
 			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, const ShadowFrame& shadows,
-			bool skybox, uint32_t& shadowDraws);
+			const AmbientOcclusionSettings& occlusion, bool skybox, uint32_t& shadowDraws);
 		// Fills the environment's constants and binds its cubemap; true when the skybox is to be drawn.
 		[[nodiscard]] Result<bool> PrepareEnvironment(
 			const RenderScene& scene, const RenderView& view, float exposure, Gpu::FrameConstants& constants);
@@ -239,6 +244,8 @@ namespace Gambit
 		Scope<MeshPipelines> m_Pipelines;
 		Scope<ShadowPass> m_ShadowPass;
 		Scope<DepthPrepass> m_DepthPrepass;
+		Scope<AmbientOcclusionPass> m_OcclusionPass;
+		nvrhi::TextureHandle m_NoOcclusion; // bound where a view has none (never sampled)
 		Scope<ForwardPass> m_ForwardPass;
 		Scope<SkyboxPass> m_SkyboxPass;
 		Scope<AutoExposurePass> m_AutoExposurePass;

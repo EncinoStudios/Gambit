@@ -48,6 +48,8 @@ namespace Gambit
 		static constexpr nvrhi::Format NormalFormat = nvrhi::Format::RG16_FLOAT;
 
 		glm::uvec2 Size{ 0 };
+		// What ambient occlusion the view's last render computed (r: visibility); null when it computed none.
+		nvrhi::TextureHandle AmbientOcclusion;
 		nvrhi::TextureHandle SceneColor;
 		nvrhi::TextureHandle Depth;
 		nvrhi::TextureHandle Normals;

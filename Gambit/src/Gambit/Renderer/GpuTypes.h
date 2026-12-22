@@ -27,8 +27,8 @@ namespace Gambit::Gpu
 		glm::mat4 WorldFromClip{ 1.0f };
 		uint32_t DebugView = 0;
 		uint32_t DebugEncodeSrgb = 0;
+		uint32_t AmbientOcclusion = 0; // 1: the lighting set has the view's ambient occlusion
 		uint32_t Padding2 = 0;
-		uint32_t Padding3 = 0;
 	};
 	static_assert(sizeof(FrameConstants) == 544);
 
@@ -108,6 +108,7 @@ namespace Gambit::Gpu
 	inline constexpr uint32_t CascadeMapsSlot = 2;
 	inline constexpr uint32_t LocalMapsSlot = 3;
 	inline constexpr uint32_t ShadowSamplerSlot = 4;
+	inline constexpr uint32_t OcclusionSlot = 5;
 	inline constexpr uint32_t FrameConstantsSlot = 0;
 	inline constexpr uint32_t LightsSlot = 1;
 	inline constexpr uint32_t DrawConstantsSlot = 2;

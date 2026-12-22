@@ -26,8 +26,8 @@ layout(set = 0, binding = 0) uniform FrameConstants
 	mat4 WorldFromClip;   // the inverse of ViewProjection
 	uint DebugView;       // RenderDebugView
 	uint DebugEncodeSrgb; // the debug view's target is UNORM
+	uint AmbientOcclusion; // 1: u_Occlusion holds the view's ambient occlusion
 	uint FramePadding2;
-	uint FramePadding3;
 } u_Frame;
 
 // One punctual light. Colors carry the intensity in physical units, pre-exposed: lux for directional lights, candela
@@ -63,7 +63,8 @@ layout(push_constant) uniform DrawConstants
 	mat4 Model;
 	// The inverse transpose of the model's 3x3 part, by columns; NormalMatrix[0].w is the sign of the model's
 	// determinant (-1 for mirrored transforms, which flip the bitangent), NormalMatrix[1].w is 1 when the draw
-	// receives shadows.
+	// receives shadows, NormalMatrix[2].w is 1 when ambient occlusion applies (not to blended surfaces, which the
+	// depth prepass does not hold).
 	vec4 NormalMatrix[3];
 } u_Draw;
 

@@ -119,9 +119,10 @@ namespace Gambit
 	enum class RenderDebugView : uint8_t
 	{
 		None,
-		Cascades,  // the sun's cascades in colors, darker where the sun does not reach
-		ShadowMap, // the depth of the cascade maps, four to a picture (bright is near the sun)
-		Normals    // the view-space normals of the depth prepass, as n / 2 + 1 / 2
+		Cascades,        // the sun's cascades in colors, darker where the sun does not reach
+		ShadowMap,       // the depth of the cascade maps, four to a picture (bright is near the sun)
+		Normals,         // the view-space normals of the depth prepass, as n / 2 + 1 / 2
+		AmbientOcclusion // the screen-space occlusion (white: open)
 	};
 
 	// The shadows and ambient occlusion of a scene. One applies per scene: the active entity with the smallest UUID

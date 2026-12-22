@@ -20,6 +20,9 @@ layout(location = 0) out vec4 o_Color;
 const uint ModeCascades = 1u;
 const uint ModeShadowMap = 2u;
 const uint ModeNormals = 3u;
+const uint ModeAmbientOcclusion = 4u;
+
+layout(set = 2, binding = 5) uniform texture2D u_Occlusion;
 
 const vec3 CascadeColors[4] = vec3[](
 	vec3(1.0, 0.3, 0.3), vec3(0.3, 1.0, 0.3), vec3(0.3, 0.3, 1.0), vec3(1.0, 1.0, 0.3));
@@ -84,6 +87,10 @@ void main()
 		else if (u_Frame.DebugView == ModeNormals)
 		{
 			shown = DecodeNormal(texelFetch(u_Normals, texel, 0).rg) * 0.5 + 0.5;
+		}
+		else if (u_Frame.DebugView == ModeAmbientOcclusion)
+		{
+			shown = vec3(u_Frame.AmbientOcclusion != 0u ? texelFetch(u_Occlusion, texel, 0).r : 1.0);
 		}
 	}
 	o_Color = vec4(u_Frame.DebugEncodeSrgb != 0u ? shown : SrgbToLinear(shown), 1.0);

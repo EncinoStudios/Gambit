@@ -15,8 +15,14 @@
 5. Spot/point shadows: 2D array (6 layers per point light, face chosen per tap), budget by brightness / distance².
    `RendererSphereGrid` changed again: its point light now casts, shading the facing rims of neighbouring spheres.
 
+6. GTAO (`Passes/AmbientOcclusionPass`, fragment passes: GTAO, separable bilateral blur, joint bilateral upsample) and
+   the `AmbientOcclusion` debug view; numeric test against the sky a long wall hides. A 0.05 tangent bias removes the
+   false occlusion of pixel-snapped samples (flat surfaces give exactly 1, so the white furnace still passes).
+   `RendererSphereGrid` and `RendererIblSpheres` changed: occlusion is on by default and neighbouring spheres now
+   darken each other's rims.
+
 ## Remaining
-6. GTAO + blur. 7. Timings, docs (guide, D-058, D-059, D-069).
+7. Timings, docs (guide, D-058, D-059, D-069).
 
 ## How to check
 - GCC: `python3 scripts/check.py` (build/Debug). Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`,

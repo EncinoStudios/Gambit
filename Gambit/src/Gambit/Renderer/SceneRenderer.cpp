@@ -63,6 +63,20 @@ namespace Gambit
 			return largest > 0.0f ? glm::vec4(color / largest, 1.0f) : glm::vec4(1.0f);
 		}
 
+		AmbientOcclusionSettings BoundedOcclusionSettings(const AmbientOcclusionSettings& settings)
+		{
+			const AmbientOcclusionSettings defaults;
+			AmbientOcclusionSettings bounded = settings;
+			bounded.Radius = Bounded(settings.Radius, 0.01f, 10.0f, defaults.Radius);
+			bounded.Intensity = Bounded(settings.Intensity, 0.0f, 4.0f, defaults.Intensity);
+			bounded.Falloff = Bounded(settings.Falloff, 0.0f, 1.0f, defaults.Falloff);
+			bounded.Slices = std::clamp(settings.Slices, 1u, 8u);
+			bounded.Steps = std::clamp(settings.Steps, 1u, 16u);
+			bounded.BlurRadius = std::min(settings.BlurRadius, 8u);
+			bounded.BlurTolerance = Bounded(settings.BlurTolerance, 0.001f, 1.0f, defaults.BlurTolerance);
+			return bounded;
+		}
+
 		Gpu::DrawConstants
 		MakeDrawConstants(const glm::mat4& world, const glm::mat3& normalMatrix, float sign, bool receiveShadows)
 		{
@@ -188,7 +202,8 @@ namespace Gambit
 		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot),
 		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::CascadeMapsSlot),
 		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::LocalMapsSlot),
-		          nvrhi::BindingLayoutItem::Sampler(Gpu::ShadowSamplerSlot) }));
+		          nvrhi::BindingLayoutItem::Sampler(Gpu::ShadowSamplerSlot),
+		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::OcclusionSlot) }));
 		GB_CORE_VERIFY(lightingLayout.HasValue(), "{}", lightingLayout.GetError().Message);
 		m_LightingLayout = *lightingLayout;
 		m_ShadowConstants = nvrhiDevice.createBuffer(nvrhi::BufferDesc()
@@ -213,6 +228,15 @@ namespace Gambit
 		m_Pipelines = CreateScope<MeshPipelines>(
 			device, m_FrameLayout, m_Resources->GetMaterialBindingLayout(), m_LightingLayout);
 		m_ShadowPass = CreateScope<ShadowPass>(device, m_Resources->GetMaterialBindingLayout());
+		m_OcclusionPass = CreateScope<AmbientOcclusionPass>(device);
+		m_NoOcclusion = nvrhiDevice.createTexture(nvrhi::TextureDesc()
+		                                              .setWidth(1)
+		                                              .setHeight(1)
+		                                              .setFormat(nvrhi::Format::RG16_FLOAT)
+		                                              .setInitialState(nvrhi::ResourceStates::ShaderResource)
+		                                              .setKeepInitialState(true)
+		                                              .setDebugName("No ambient occlusion"));
+		GB_CORE_VERIFY(m_NoOcclusion != nullptr, "NVRHI could not create the empty occlusion texture");
 		m_DepthPrepass = CreateScope<DepthPrepass>(*m_Pipelines);
 		m_ForwardPass = CreateScope<ForwardPass>(*m_Pipelines);
 		m_SkyboxPass = CreateScope<SkyboxPass>(device, m_FrameLayout);
@@ -694,6 +718,7 @@ namespace Gambit
 			draw.MeshHandle = meshHandle;
 			draw.MaterialHandle = materialHandle;
 			draw.Constants = constants;
+			draw.Constants.NormalMatrix[2].w = material.Alpha != AlphaMode::Blend ? 1.0f : 0.0f;
 			draw.Mirrored = determinant < 0.0f;
 			// The view-space depth of the bounds' center: the sort distance of perspective and orthographic views.
 			draw.Distance = -(view.View * glm::vec4(bounds.GetCenter(), 1.0f)).z;
@@ -875,6 +900,28 @@ namespace Gambit
 		frame.Requirements.LocalResolution = settings.LocalResolution;
 	}
 
+	Result<bool> SceneRenderer::PrepareOcclusion(TargetSlot& slot, const AmbientOcclusionSettings& settings)
+	{
+		if (!settings.Enabled || settings.Intensity <= 0.0f || m_Draws.Opaque.empty())
+		{
+			return false;
+		}
+		OcclusionChain& chain = slot.Post.Occlusion;
+		if (!chain.Raw.Texture || chain.HalfResolution != settings.HalfResolution)
+		{
+			Result<OcclusionChain> created = m_OcclusionPass->CreateChain(
+				slot.Targets.Depth, slot.Targets.Normals, slot.Targets.Size, settings.HalfResolution);
+			if (!created)
+			{
+				return created.GetError();
+			}
+			chain = std::move(*created);
+			// The lighting set names the old result.
+			slot.Post.LightingBindings = nullptr;
+		}
+		return true;
+	}
+
 	Result<void> SceneRenderer::BindLighting(TargetSlot& slot)
 	{
 		if (slot.Post.LightingBindings && slot.Post.ShadowGeneration == m_ShadowPass->GetGeneration())
@@ -887,7 +934,10 @@ namespace Gambit
 		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot, m_ShadowSlices),
 		      nvrhi::BindingSetItem::Texture_SRV(Gpu::CascadeMapsSlot, m_ShadowPass->GetCascadeMaps()),
 		      nvrhi::BindingSetItem::Texture_SRV(Gpu::LocalMapsSlot, m_ShadowPass->GetLocalMaps()),
-		      nvrhi::BindingSetItem::Sampler(Gpu::ShadowSamplerSlot, m_ShadowSampler) });
+		      nvrhi::BindingSetItem::Sampler(Gpu::ShadowSamplerSlot, m_ShadowSampler),
+		      nvrhi::BindingSetItem::Texture_SRV(
+				  Gpu::OcclusionSlot,
+				  slot.Post.Occlusion.Raw.Texture ? slot.Post.Occlusion.GetResult() : m_NoOcclusion.Get()) });
 		if (!set)
 		{
 			return set.GetError();
@@ -964,6 +1014,15 @@ namespace Gambit
 		{
 			return prepared.GetError();
 		}
+		const AmbientOcclusionSettings occlusion = BoundedOcclusionSettings(scene.AmbientOcclusion);
+		Result<bool> occluded = PrepareOcclusion(**slot, occlusion);
+		if (!occluded)
+		{
+			return occluded.GetError();
+		}
+		stats.AmbientOcclusion = *occluded;
+		(*slot)->Targets.AmbientOcclusion = *occluded ? (*slot)->Post.Occlusion.GetResult() : nullptr;
+		constants.AmbientOcclusion = *occluded ? 1u : 0u;
 		if (Result<void> bound = BindLighting(**slot); !bound)
 		{
 			return bound.GetError();
@@ -989,8 +1048,8 @@ namespace Gambit
 		m_Lines.insert(m_Lines.end(), m_ShapeLines.GetLines().begin(), m_ShapeLines.GetLines().end());
 		stats.DebugLines = static_cast<uint32_t>(m_Lines.size());
 
-		Result<uint64_t> triangles =
-			Record(view, **slot, post, target, constants, lights.Lights, shadows, *skybox, stats.ShadowDraws);
+		Result<uint64_t> triangles = Record(
+			view, **slot, post, target, constants, lights.Lights, shadows, occlusion, *skybox, stats.ShadowDraws);
 		if (!triangles)
 		{
 			return triangles.GetError();
@@ -1007,7 +1066,7 @@ namespace Gambit
 	Result<uint64_t> SceneRenderer::Record(
 		const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
 		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, const ShadowFrame& shadows,
-		bool skybox, uint32_t& shadowDraws)
+		const AmbientOcclusionSettings& occlusion, bool skybox, uint32_t& shadowDraws)
 	{
 		const ViewTargets& targets = slot.Targets;
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
@@ -1052,6 +1111,15 @@ namespace Gambit
 			if (Result<uint64_t> depth = m_DepthPrepass->Execute(frame); !depth)
 			{
 				return depth.GetError();
+			}
+			if (constants.AmbientOcclusion != 0)
+			{
+				if (Result<void> computed =
+				        m_OcclusionPass->Execute(commandList, slot.Post.Occlusion, occlusion, view.Projection);
+				    !computed)
+				{
+					return computed.GetError();
+				}
 			}
 			Result<uint64_t> opaque = m_ForwardPass->ExecuteOpaque(frame);
 			if (!opaque)

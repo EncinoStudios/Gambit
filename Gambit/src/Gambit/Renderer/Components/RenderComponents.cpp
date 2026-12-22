@@ -117,7 +117,8 @@ namespace Gambit
 			.Value("None", RenderDebugView::None)
 			.Value("Cascades", RenderDebugView::Cascades)
 			.Value("ShadowMap", RenderDebugView::ShadowMap)
-			.Value("Normals", RenderDebugView::Normals);
+			.Value("Normals", RenderDebugView::Normals)
+			.Value("AmbientOcclusion", RenderDebugView::AmbientOcclusion);
 
 		registry.RegisterComponent<RenderSettingsComponent>("RenderSettings")
 			.Field("Shadows", &RenderSettingsComponent::Shadows)

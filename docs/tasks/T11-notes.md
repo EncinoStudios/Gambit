@@ -20,6 +20,14 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   WorldBindingsTests, ScriptSystemTests.
 
 ## Remaining
+- **First: make CI green again** (commit 5856364 is red; macOS was cancelled, so it is unknown):
+  - Clang Debug and Release: a test dies on `Entity.h:127 using an invalid entity handle` right after the ScriptEngine
+    loading tests. GCC passes, so suspect evaluation order (or a moved-from/destroyed entity); fix the cause and add a
+    regression test that fails with either compiler.
+  - GCC Release: `-Werror=array-bounds` false positives in `sol/stack_field.hpp:218`, inlined into our bindings.
+    Silence that one warning for GCC where sol2 is included (`Scripting/LuaUser.h`), not for the engine.
+  - Windows: `MathBindings.cpp` C1128, needs `/bigobj` for MSVC (engine and tests targets).
+- **Then D-091** (compile Lua as C++) before checkpoint 3; it replaces the memory-cap follow-up below.
 - Checkpoint 3: rest of the World API (Instantiate, LoadScene, Emit/Events incl. reflected C++ event types), Input, Data,
   Log/Debug, StateMachine library module, `Copy()` for bound math values, ApiRegistry docs for the component/struct/array
   proxies (ComponentBindings.cpp documents nothing yet) and the ApiRegistry completeness test.

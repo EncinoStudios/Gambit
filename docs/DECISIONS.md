@@ -376,3 +376,10 @@ at a time on the feature branch; the implementer self-reviews (code-review skill
 at once; the independent review follows on the pushed commits and lands as `<ID> review:` commits. ROADMAP status
 is `review` after implementation and `done` only after the independent review. The feature branch stays green at
 every pushed commit; nothing reaches `main` without the full review.
+
+**D-091 Lua is compiled as C++.** Lua reports errors with `longjmp` when built as C, which skips the destructors of
+every C++ frame between the error and the protected call (undefined behaviour, leaks); that includes the memory cap
+failing inside a binding. The `lua` target therefore compiles the Lua sources as C++, so an error is an exception and
+unwinds normally. sol2 is configured to match (C++ Lua; its trampolines translate `std::exception` into Lua errors but
+let Lua's own exception pass, so no `catch (...)` may sit between a binding and the protected call). A test proves that
+a binding's locals are destroyed when a Lua error or the memory cap passes through it.

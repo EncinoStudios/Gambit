@@ -20,6 +20,7 @@
 #include "Gambit/Scripting/ScriptSystem.h"
 
 #include <cctype>
+#include <cstdarg>
 #include <cstdlib>
 #include <limits>
 #include <utility>
@@ -1418,4 +1419,14 @@ void gb_lua_checkstack(lua_State* L, int size, const char* message)
 {
 	const Gambit::MemoryExemption exemption(Gambit::GetState(L));
 	(luaL_checkstack)(L, size, message);
+}
+
+const char* gb_lua_pushfstring(lua_State* L, const char* format, ...)
+{
+	const Gambit::MemoryExemption exemption(Gambit::GetState(L));
+	std::va_list arguments;
+	va_start(arguments, format);
+	const char* text = lua_pushvfstring(L, format, arguments);
+	va_end(arguments);
+	return text;
 }

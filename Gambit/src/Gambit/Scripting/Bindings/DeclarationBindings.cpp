@@ -38,8 +38,8 @@ namespace Gambit
 		constexpr uint64_t DeclarationWork = 1000;
 		constexpr uint64_t FieldWork = 100;
 
-		// `existing` declarations of the kind are searched for the name.
-		void CheckLoading(ScriptEngine& engine, std::string_view function, size_t existing)
+		// Every declaration and field type comes here first. `existing` declarations are searched for the name.
+		void CheckLoading(ScriptEngine& engine, std::string_view function, size_t existing = 0)
 		{
 			CountScriptWork(engine, DeclarationWork + existing);
 			if (engine.IsLoadingFinished())
@@ -59,6 +59,7 @@ namespace Gambit
 
 		ScriptFieldSpec MakeSpec(ScriptEngine& engine, FieldType type, const sol::object& value, std::string_view name)
 		{
+			CheckLoading(engine, name);
 			ScriptFieldSpec spec;
 			spec.Type = type;
 			spec.Default = value.get_type() == sol::type::lua_nil
@@ -70,6 +71,7 @@ namespace Gambit
 		ScriptFieldSpec MakeColorSpec(ScriptEngine& engine, bool alpha, const sol::variadic_args& args)
 		{
 			const std::string_view name = alpha ? "Color4" : "Color3";
+			CheckLoading(engine, name);
 			const size_t components = alpha ? 4 : 3;
 			if (args.size() != 0 && args.size() != components && !(alpha && args.size() == 3))
 			{
@@ -91,8 +93,9 @@ namespace Gambit
 			return spec;
 		}
 
-		ScriptFieldSpec MakeAssetSpec(std::string_view assetType)
+		ScriptFieldSpec MakeAssetSpec(std::string_view assetType, sol::this_state lua)
 		{
+			CheckLoading(GetScriptEngine(lua), "Asset");
 			if (!ParseAssetType(assetType).has_value())
 			{
 				ThrowScriptError("Asset: '{}' is not an asset type (Texture, Mesh, Material, Prefab, ...)", assetType);
@@ -106,6 +109,8 @@ namespace Gambit
 
 		ScriptFieldSpec MakeEnumSpec(const sol::lua_table& names, sol::object defaultValue)
 		{
+			ScriptEngine& engine = GetScriptEngine(names.lua_state());
+			CheckLoading(engine, "Enum");
 			const std::optional<std::string> defaultName =
 				GetOptionalArgument<std::string>(defaultValue, "Enum: default", "the name of a value");
 			auto info = CreateRef<EnumInfo>();
@@ -114,7 +119,6 @@ namespace Gambit
 			{
 				ThrowScriptError("Enum: expected a list of value names, such as Enum({{\"Idle\", \"Run\"}})");
 			}
-			ScriptEngine& engine = GetScriptEngine(names.lua_state());
 			for (size_t index = 1; index <= count; ++index)
 			{
 				CountScriptWork(engine, index); // the names before it are searched
@@ -199,6 +203,7 @@ namespace Gambit
 		ScriptFieldSpec
 		MakeArraySpec(ScriptEngine& engine, sol::state_view lua, const sol::object& type, const sol::object& values)
 		{
+			CheckLoading(engine, "Array");
 			const ScriptFieldSpec element = ElementSpec(lua, type);
 			ScriptFieldSpec spec;
 			spec.Type = FieldType::Array;
@@ -524,7 +529,8 @@ namespace Gambit
 				"Color3", [&engine](sol::variadic_args args) { return MakeColorSpec(engine, false, args); });
 			lua.set_function(
 				"Color4", [&engine](sol::variadic_args args) { return MakeColorSpec(engine, true, args); });
-			lua.set_function("EntityRef", []() {
+			lua.set_function("EntityRef", [&engine]() {
+				CheckLoading(engine, "EntityRef");
 				ScriptFieldSpec spec;
 				spec.Type = FieldType::Entity;
 				spec.Default = FieldValue(UUID());

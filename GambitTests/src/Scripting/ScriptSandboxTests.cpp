@@ -192,6 +192,25 @@ end
 	CHECK(fixture.Eval("return 1 + 1") == ScriptValue(int64_t{ 2 }));
 }
 
+TEST_CASE("Scripting: queries that a script keeps count against its memory")
+{
+	ScriptFixture fixture;
+	ScriptEngineSpecification specification = fixture.MakeSpecification();
+	specification.Limits.MemoryBytes = size_t{ 4 } << 20;
+	fixture.Create(std::move(specification));
+	for (int index = 0; index < 5000; ++index)
+	{
+		fixture.Scene->CreateEntity("E").AddComponent<HealthComponent>();
+	}
+	// Each holds the UUIDs of 5000 entities; ones that nothing refers to are collected in time.
+	CHECK(
+		fixture.Eval("local n = 0 for i = 1, 500 do for e in (...):Query('Health') do n = n + 1 break end end return n")
+		== ScriptValue(int64_t{ 500 }));
+	CHECK(Contains(
+		fixture.EvalError("local kept = {} while true do kept[#kept + 1] = (...):Query('Health') end"),
+		"ran out of memory"));
+}
+
 TEST_CASE("Scripting: scripts cannot reach or change the insides of the engine's types")
 {
 	ScriptFixture fixture;

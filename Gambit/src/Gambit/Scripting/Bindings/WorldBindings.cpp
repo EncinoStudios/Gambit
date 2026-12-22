@@ -10,6 +10,9 @@
 
 #include <entt/entity/runtime_view.hpp>
 
+#include <memory>
+#include <type_traits>
+
 // World (D-041): what systems receive as `world`. Structural changes from Lua (Spawn, Destroy, Entity:Add/Remove) are
 // immediate; queries iterate a snapshot of the matching entities taken when the loop starts and skip the ones that no
 // longer match (destroyed, disabled, a component removed) when their turn comes, so changing the world while iterating
@@ -106,33 +109,55 @@ namespace Gambit
 			}
 		}
 
+		// A query in progress: this header, the component types and the UUIDs of the snapshot in one block of Lua
+		// memory, so that the memory limit covers it and the garbage collector knows its size.
+		struct QueryState
+		{
+			size_t TypeCount = 0;
+			size_t EntityCount = 0;
+			size_t Next = 0;
+
+			[[nodiscard]] const ComponentInfo** GetTypes() noexcept
+			{
+				return reinterpret_cast<const ComponentInfo**>(this + 1);
+			}
+			[[nodiscard]] UUID* GetEntities() noexcept { return reinterpret_cast<UUID*>(GetTypes() + TypeCount); }
+		};
+		static_assert(alignof(QueryState) == alignof(const ComponentInfo*) && alignof(UUID) <= alignof(QueryState));
+		static_assert(std::is_trivially_copyable_v<UUID> && std::is_trivially_destructible_v<QueryState>);
+
+		// The iterator of a query; its upvalue is the QueryState.
+		int NextMatch(lua_State* lua)
+		{
+			ScriptEngine& engine = GetScriptEngine(lua);
+			World& world = *engine.GetWorld();
+			auto& state = *static_cast<QueryState*>(lua_touserdata(lua, lua_upvalueindex(1)));
+			const std::span<const ComponentInfo* const> types(state.GetTypes(), state.TypeCount);
+			while (state.Next < state.EntityCount)
+			{
+				const UUID id = state.GetEntities()[state.Next++];
+				if (Matches(world, world.TryGetEntity(id), types))
+				{
+					sol::variadic_results results;
+					PushMatch(results, lua, engine, id, types);
+					return sol::stack::push(lua, results);
+				}
+			}
+			return 0;
+		}
+
 		// for entity, a, b in world:Query("A", "B") do ... end
 		sol::object Query(const ScriptWorld& self, sol::variadic_args names, sol::this_state lua)
 		{
-			ScriptEngine& engine = *self.Engine;
-			struct State
-			{
-				std::vector<const ComponentInfo*> Types;
-				std::vector<UUID> Entities;
-				size_t Next = 0;
-			};
-			auto state = CreateRef<State>();
-			state->Types = ComponentTypes(engine, names, "Query");
-			state->Entities = Snapshot(engine, state->Types);
-			return sol::make_object(lua, [state, &engine](sol::this_state inner) {
-				World& world = *engine.GetWorld();
-				sol::variadic_results results;
-				while (state->Next < state->Entities.size())
-				{
-					const UUID id = state->Entities[state->Next++];
-					if (Matches(world, world.TryGetEntity(id), state->Types))
-					{
-						PushMatch(results, inner, engine, id, state->Types);
-						break;
-					}
-				}
-				return results;
-			});
+			const std::vector<const ComponentInfo*> types = ComponentTypes(*self.Engine, names, "Query");
+			const std::vector<UUID> entities = Snapshot(*self.Engine, types);
+			void* block = lua_newuserdatauv(
+				lua, sizeof(QueryState) + types.size() * sizeof(types[0]) + entities.size() * sizeof(UUID), 0);
+			auto* state = new (block) QueryState{ .TypeCount = types.size(), .EntityCount = entities.size() };
+			std::uninitialized_copy(types.begin(), types.end(), state->GetTypes());
+			std::uninitialized_copy(entities.begin(), entities.end(), state->GetEntities());
+			lua_pushcclosure(lua, &NextMatch, 1);
+			return sol::stack::pop<sol::object>(lua);
 		}
 
 		sol::variadic_results QueryFirst(const ScriptWorld& self, sol::variadic_args names, sol::this_state lua)

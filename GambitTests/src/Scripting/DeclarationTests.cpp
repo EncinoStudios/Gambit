@@ -249,7 +249,8 @@ TEST_CASE("Scripting: declarations are only allowed while the scripts load")
 	engine.FinishLoading();
 
 	for (const char* code : { "Component('Late', { X = 1 })", "System('Late', { OnUpdate = function() end })",
-	                          "Test('Late', { Run = function() end })" })
+	                          "Test('Late', { Run = function() end })", "Float()", "String('x')", "Color3()",
+	                          "Array(Float, { 1 })", "Enum({ 'A' })", "Asset('Texture')", "EntityRef()" })
 	{
 		INFO(code);
 		const std::string message = fixture.EvalError(code);

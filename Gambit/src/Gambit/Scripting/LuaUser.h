@@ -47,14 +47,17 @@ void gb_lua_note_collection(lua_State* L);
 /* Throwing and catching a C++ exception, which is how Lua raises errors and yields (D-091), in units of work. */
 #define GB_LUA_THROW_WORK 300
 
-/* What the engine and sol2 call instead of three functions of the Lua API. sol2 takes registry references and stack
-   space in noexcept functions, where the exception of a memory error would end the process: these are exempt from the
-   memory limit. Reading a string counts as work in proportion to its length, for what the reader does with it. */
+/* What the engine and sol2 call instead of four functions of the Lua API. sol2 takes registry references and stack
+   space and words its type errors in noexcept functions, where the exception of a memory error would end the process:
+   these are exempt from the memory limit. Reading a string counts as work in proportion to its length, for what the
+   reader does with it. */
 #if !defined(LUA_CORE) && !defined(LUA_LIB)
 int gb_lua_ref(lua_State* L, int table);
 void gb_lua_checkstack(lua_State* L, int size, const char* message);
+const char* gb_lua_pushfstring(lua_State* L, const char* format, ...);
 const char* gb_lua_tolstring(lua_State* L, int index, size_t* size);
 #	define luaL_ref(L, table) gb_lua_ref((L), (table))
 #	define luaL_checkstack(L, size, message) gb_lua_checkstack((L), (size), (message))
+#	define lua_pushfstring(L, ...) gb_lua_pushfstring((L), __VA_ARGS__)
 #	define lua_tolstring(L, index, size) gb_lua_tolstring((L), (index), (size))
 #endif

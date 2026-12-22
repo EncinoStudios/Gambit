@@ -89,6 +89,30 @@ TEST_CASE("Scripting: the memory limit and the watchdog unwind the bindings they
 	CHECK(fixture.Eval("return 1 + 1") == ScriptValue(int64_t{ 2 }));
 }
 
+// sol2 words its type errors in a noexcept function, which must not fail for lack of memory: one that did would end the
+// process here. Each round leaves a little more memory than the one before.
+TEST_CASE("Scripting: a wrong argument is an error when hardly any memory is left")
+{
+	ScriptFixture fixture;
+	ScriptEngineSpecification specification = fixture.MakeSpecification();
+	specification.Limits.MemoryBytes = size_t{ 1 } << 20;
+	fixture.Create(std::move(specification));
+	CHECK(
+		fixture.Eval(R"lua(
+			local vector, other, dot = Vec3(1, 2, 3), Quat(), Vec3().Dot
+			local hog, errors = nil, 0
+			local function fill() while true do hog = { hog } end end
+			for size = 40, 400, 8 do
+				local spare = string.rep("x", size)
+				pcall(fill)
+				spare = nil
+				if not pcall(dot, vector, other) then errors = errors + 1 end
+				hog = nil
+			end
+			return errors)lua")
+		== ScriptValue(int64_t{ 46 }));
+}
+
 // Lets the memory limit fail at many different allocations of binding-heavy code. An allocation failing inside a
 // noexcept function would end the process here.
 TEST_CASE(

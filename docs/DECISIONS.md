@@ -399,9 +399,10 @@ between runs.
   Lua counts by itself, through a `lua_tolstring` macro).
   `ScriptLimits::InstructionsPerCall` is the budget for all of it. The watchdog also runs inside message handlers and
   `__close` metamethods (Lua turns hooks off while one raises; the patch keeps them on).
-- *The memory cap never fails in a `noexcept` function.* sol2 takes references and stack space in those, so `luaL_ref` and
-  `luaL_checkstack` of engine code are exempt from the cap (macros in `LuaUser.h`). What they add still counts, so the
-  script fails at its next allocation; no number of references is reserved.
+- *The memory cap never fails in a `noexcept` function.* sol2 takes references and stack space and words its type errors
+  in those, so `luaL_ref`, `luaL_checkstack` and `lua_pushfstring` of engine code are exempt from the cap (macros in
+  `LuaUser.h`). What they add still counts, so the script fails at its next allocation; no number of references is
+  reserved.
 - *The engine's types are sealed.* Assigning to a type (`Vec3.Dot = f`) is an error, `getmetatable` of an engine value is
   `false`, and a value whose `__gc` a script called is a "destroyed" value that no function accepts.
 - *Nothing depends on addresses or the collector.* Objects carry a serial number, which hashes them as table keys (so

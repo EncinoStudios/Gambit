@@ -69,9 +69,11 @@ namespace Gambit
 				"SimulationHz must be between 1 and {}, not {}", FixedTimestepClock::MaxSimulationHz,
 				settings.SimulationHz);
 		}
-		if (!std::isfinite(settings.Rendering.Exposure) || settings.Rendering.Exposure <= 0.0f)
+		const float ev100 = settings.Rendering.ExposureEV100;
+		if (!std::isfinite(ev100) || ev100 < MinExposureEV100 || ev100 > MaxExposureEV100)
 		{
-			return Error("Rendering.Exposure must be a positive number");
+			return Error::Format(
+				"Rendering.ExposureEV100 must be between {} and {}", MinExposureEV100, MaxExposureEV100);
 		}
 		if (!settings.Export.OutputName.empty() && !IsValidProjectName(settings.Export.OutputName))
 		{
@@ -107,7 +109,7 @@ namespace Gambit
 	{
 		registry.RegisterEnum<Tonemapper>("Tonemapper")
 			.Value("ACES", Tonemapper::ACES)
-			.Value("PBRNeutral", Tonemapper::PBRNeutral);
+			.Value("KhronosPBRNeutral", Tonemapper::KhronosPBRNeutral);
 
 		registry.RegisterStruct<ProjectDirectories>("ProjectDirectories")
 			.Field("Assets", &ProjectDirectories::Assets, Attr::Tooltip{ "Imported assets with their .meta files" })
@@ -119,7 +121,9 @@ namespace Gambit
 		registry.RegisterStruct<RenderingSettings>("RenderingSettings")
 			.Field("Environment", &RenderingSettings::Environment, Attr::AssetType{ "Environment" })
 			.Field("Tonemapper", &RenderingSettings::Tonemap)
-			.Field("Exposure", &RenderingSettings::Exposure, Attr::Range{ 0.001, 64.0 });
+			.Field(
+				"ExposureEV100", &RenderingSettings::ExposureEV100, Attr::Range{ MinExposureEV100, MaxExposureEV100 },
+				Attr::Tooltip{ "Exposure value at ISO 100: about 15 in sunlight, 7 indoors" });
 
 		registry.RegisterStruct<ExportSettings>("ExportSettings")
 			.Field("OutputName", &ExportSettings::OutputName, Attr::Tooltip{ "Name of the exported game" })

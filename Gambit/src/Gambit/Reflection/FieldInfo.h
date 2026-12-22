@@ -78,8 +78,9 @@ namespace Gambit
 		FieldFlags Flags = FieldFlags::None;
 		std::optional<FieldRange> Range;
 		std::string Tooltip;
-		std::string Category;     // inspector grouping, e.g. "Physics"
-		std::string AssetType;    // AssetHandle fields (and arrays of them): the asset type they accept, e.g. "Texture"
+		std::string Category; // inspector grouping, e.g. "Physics"
+		// AssetHandle fields (and arrays of them): the asset types they accept (D-047), e.g. { "Mesh", "Model" }
+		std::vector<std::string> AssetTypes;
 		Ref<const EnumInfo> Enum; // Enum fields: their values
 		// Struct fields (and arrays of them): the struct they hold. Not owning: the TypeRegistry owns every struct (and
 		// outlives everything that refers to one), which is also what lets a struct hold a vector of itself without
@@ -87,6 +88,11 @@ namespace Gambit
 		const StructInfo* Struct = nullptr;
 
 		[[nodiscard]] bool HasFlag(FieldFlags flag) const noexcept { return Gambit::HasFlag(Flags, flag); }
+
+		// Whether an asset of this type (its name, e.g. "Mesh") may be referenced by the field.
+		[[nodiscard]] bool AcceptsAssetType(std::string_view type) const noexcept;
+		// The accepted types for messages: "Mesh or Model".
+		[[nodiscard]] std::string DescribeAssetTypes() const;
 
 		// Compares the enum by content and the struct by name, not by identity.
 		[[nodiscard]] bool IsEquivalent(const FieldAttributes& other) const noexcept;
@@ -109,10 +115,16 @@ namespace Gambit
 		{
 			std::string_view Name;
 		};
-		// Makes a UUID field (or an array of UUIDs) an AssetHandle field that accepts assets of this type.
+		// Makes a UUID field (or an array of UUIDs) an AssetHandle field that accepts assets of these types (D-047):
+		// Attr::AssetType{ "Texture" }, Attr::AssetType{ "Mesh", "Model" }.
 		struct AssetType
 		{
-			std::string_view Type;
+			template<typename... Names>
+			explicit AssetType(const char* first, Names... others)
+				: Types{ first, others... }
+			{}
+
+			std::vector<std::string_view> Types;
 		};
 		// Makes a glm::vec3 / glm::vec4 field (or an array of them) a Color3 / Color4 field.
 		struct Color

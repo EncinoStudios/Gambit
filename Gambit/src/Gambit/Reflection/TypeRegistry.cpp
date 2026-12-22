@@ -131,12 +131,16 @@ namespace Gambit
 			}
 			if (valueType == FieldType::AssetHandle)
 			{
-				if (!TypeRegistry::IsValidName(attributes.AssetType))
+				const std::vector<std::string>& types = attributes.AssetTypes;
+				const auto invalid = [&](const std::string& type) {
+					return !TypeRegistry::IsValidName(type) || std::ranges::count(types, type) != 1;
+				};
+				if (types.empty() || std::ranges::any_of(types, invalid))
 				{
-					return Error::Format("asset field '{}' needs a valid asset type", field.Name);
+					return Error::Format("asset field '{}' needs distinct, valid asset types", field.Name);
 				}
 			}
-			else if (!attributes.AssetType.empty())
+			else if (!attributes.AssetTypes.empty())
 			{
 				return Error::Format("field '{}' is not an AssetHandle field but has an asset type", field.Name);
 			}
@@ -207,7 +211,7 @@ namespace Gambit
 			GB_CORE_VERIFY(
 				valueType == FieldType::Entity, "field '{}': Attr::AssetType applies to UUID fields only", field.Name);
 			valueType = FieldType::AssetHandle;
-			field.Attributes.AssetType = std::string(assetType.Type);
+			field.Attributes.AssetTypes.assign(assetType.Types.begin(), assetType.Types.end());
 		}
 
 		void ApplyAttribute(FieldInfo& field, const Attr::Color&)

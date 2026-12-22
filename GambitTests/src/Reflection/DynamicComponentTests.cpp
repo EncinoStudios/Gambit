@@ -52,7 +52,7 @@ TEST_CASE("Reflection: script components are registered from a schema")
 	CHECK(info.GetFields()[0].Name == "Speed");
 	CHECK(info.FindField("Tint")->Type == FieldType::Color4);
 	CHECK(info.FindField("Waypoints")->ElementType == FieldType::Vec3);
-	CHECK(info.FindField("Icon")->Attributes.AssetType == "Texture");
+	CHECK(info.FindField("Icon")->Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
 	CHECK(info.FindField("Mode")->Attributes.Enum->FindValue("World") == 1);
 
 	// Listed among the C++ components in name order.
@@ -186,6 +186,13 @@ TEST_CASE("Reflection: invalid script component schemas are rejected with a reas
 	CHECK(
 		RegistrationError(registry, SingleField({ "Icon", FieldType::AssetHandle, FieldType::None, UUID(), {} }))
 			.find("asset type")
+		!= std::string::npos);
+	FieldAttributes twiceTheSame = AssetAttributes("Mesh");
+	twiceTheSame.AssetTypes.emplace_back("Mesh");
+	CHECK(
+		RegistrationError(
+			registry, SingleField({ "Icon", FieldType::AssetHandle, FieldType::None, UUID(), twiceTheSame }))
+			.find("asset types")
 		!= std::string::npos);
 	CHECK(
 		RegistrationError(

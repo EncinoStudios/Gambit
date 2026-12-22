@@ -34,6 +34,7 @@ namespace Gambit
 		view.View = glm::inverse(camera.Transform.Interpolate(alpha));
 		view.Projection = MakeProjection(camera.Camera, aspectRatio);
 		view.ClearColor = camera.Camera.ClearColor;
+		view.ExposureEV100 = camera.ExposureEV100;
 		return view;
 	}
 

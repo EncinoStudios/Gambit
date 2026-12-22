@@ -2,6 +2,9 @@
 
 #include "Gambit/Automation/BulkTable.h"
 
+#include "Gambit/Asset/AssetReferences.h"
+#include "Gambit/Automation/Commands/CommandSupport.h"
+
 #include "Gambit/Asset/DataTable.h"
 #include "Gambit/Automation/UndoOperations.h"
 #include "Gambit/Serialization/FieldSerializer.h"
@@ -676,6 +679,13 @@ namespace Gambit
 				if (field->HasFlag(FieldFlags::ReadOnly))
 				{
 					return Invalid(std::format("{}: the field '{}' is read-only", where, field->Name));
+				}
+				if (const AssetManager* assets = CommandSupport::FindAssets(context); assets != nullptr)
+				{
+					if (Result<void> checked = CheckAssetReferences(*assets, *field, *merged, &now); !checked)
+					{
+						return Invalid(std::format("{}: {}", where, checked.GetError().Message));
+					}
 				}
 				edit.Edits.push_back({ field->Name, std::move(*merged) });
 			}

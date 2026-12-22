@@ -3,6 +3,7 @@
 #include "Gambit/Core/Utf8.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Reflection/TypeRegistry.h"
+#include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
@@ -189,6 +190,18 @@ namespace Gambit
 			entity.GetWorld()->SetEnabled(entity, enabled);
 		}
 
+		void ResetInterpolation(const ScriptEntity& self)
+		{
+			const Entity entity = Resolve(self);
+			CountDescendants(*self.Engine, entity); // the extraction walks them
+			if (RenderExtractionSystem* extraction = RenderExtractionSystem::Find(*entity.GetWorld());
+			    extraction != nullptr)
+			{
+				extraction->Snap(
+					entity.GetUUID()); // presentation state: a world that is not drawn has nothing to reset
+			}
+		}
+
 		ScriptVec3 WorldPosition(const ScriptEntity& self)
 		{
 			const Entity entity = Resolve(self);
@@ -238,6 +251,7 @@ namespace Gambit
 			type["IsValid"] = &IsValid;
 			type["IsEnabled"] = &IsEnabled;
 			type["SetEnabled"] = &SetEnabled;
+			type["ResetInterpolation"] = &ResetInterpolation;
 			type["WorldPosition"] = &WorldPosition;
 			type["WorldRotation"] = &WorldRotation;
 			type[sol::meta_function::equal_to] = EqualTo<ScriptEntity>(
@@ -302,6 +316,11 @@ namespace Gambit
 				"Entity:SetEnabled", ApiEntryKind::Method, "Entity:SetEnabled(enabled: boolean)",
 				"Enables or disables the entity; a disabled entity and its subtree are skipped by systems and queries.",
 				"door:SetEnabled(false)");
+			registry.Document(
+				"Entity:ResetInterpolation", ApiEntryKind::Method, "Entity:ResetInterpolation()",
+				"Draws the entity and its descendants where they are at the end of this tick instead of moving them "
+				"there from their previous place: call it after a teleport or a respawn. Presentation only.",
+				"entity:Get(\"Transform\").Translation = spawnPoint; entity:ResetInterpolation()");
 			registry.Document(
 				"Entity:WorldPosition", ApiEntryKind::Method, "Entity:WorldPosition() -> Vec3",
 				"The position in the world, from the transforms of the entity and its ancestors.",

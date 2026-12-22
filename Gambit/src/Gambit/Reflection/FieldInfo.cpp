@@ -28,13 +28,32 @@ namespace Gambit
 		return {};
 	}
 
+	bool FieldAttributes::AcceptsAssetType(std::string_view type) const noexcept
+	{
+		return std::ranges::find(AssetTypes, type) != AssetTypes.end();
+	}
+
+	std::string FieldAttributes::DescribeAssetTypes() const
+	{
+		std::string names;
+		for (size_t index = 0; index < AssetTypes.size(); ++index)
+		{
+			if (index != 0)
+			{
+				names += index + 1 == AssetTypes.size() ? " or " : ", ";
+			}
+			names += AssetTypes[index];
+		}
+		return names;
+	}
+
 	bool FieldAttributes::IsEquivalent(const FieldAttributes& other) const noexcept
 	{
 		const bool sameEnum = Enum == other.Enum || (Enum != nullptr && other.Enum != nullptr && *Enum == *other.Enum);
 		const bool sameStruct = Struct == other.Struct
 			|| (Struct != nullptr && other.Struct != nullptr && Struct->GetName() == other.Struct->GetName());
 		return Flags == other.Flags && Range == other.Range && Tooltip == other.Tooltip && Category == other.Category
-			&& AssetType == other.AssetType && sameEnum && sameStruct;
+			&& AssetTypes == other.AssetTypes && sameEnum && sameStruct;
 	}
 
 	bool FieldInfo::CanHold(const FieldValue& value) const noexcept

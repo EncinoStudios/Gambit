@@ -22,11 +22,11 @@ namespace Gambit
 	// projects open at once (each its own instance); the running game and the editor use the active project.
 	//
 	// The .gproject file is the reflected struct ProjectSettings as JSON, after "Version":
-	//   { "Version": 1, "Name": "My Game", "StartScene": "Scenes/Main.gscene",
+	//   { "Version": 2, "Name": "My Game", "StartScene": "Scenes/Main.gscene",
 	//     "Directories": { "Assets": "Assets", "Scripts": "Scripts", "Data": "Data", "Scenes": "Scenes",
 	//                      "Comments": "Comments" },
 	//     "SimulationHz": 60, "DefaultSeed": 1, "InputActions": "InputActions.json",
-	//     "Rendering": { "Environment": "0x0000000000000000", "Tonemapper": "ACES", "Exposure": 1.0 },
+	//     "Rendering": { "Environment": "0x0000000000000000", "Tonemapper": "ACES", "ExposureEV100": 15.0 },
 	//     "Export": { "OutputName": "My Game", "Compress": true } }
 	class Project
 	{
@@ -36,7 +36,7 @@ namespace Gambit
 		};
 
 	public:
-		static constexpr uint32_t FormatVersion = 1;
+		static constexpr uint32_t FormatVersion = 2;
 		static constexpr std::string_view FileExtension = ".gproject";
 
 		Project(

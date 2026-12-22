@@ -3,6 +3,8 @@
 #include "Scripting/ScriptTestSupport.h"
 #include "TestSupport.h"
 
+#include "Gambit/ECS/Systems/TransformSystem.h"
+#include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/DebugDraw.h"
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
@@ -64,4 +66,35 @@ System("Drawer", { OnUpdate = function(world, dt) Debug.DrawLine(Vec3(), Vec3(wo
 	// The extraction took the line of the latest tick, once.
 	REQUIRE(extraction->GetRenderScene().DebugLines.size() == 1);
 	CHECK(extraction->GetRenderScene().DebugLines[0].End.x == 2.0f);
+}
+
+TEST_CASE("Scripting: Entity:ResetInterpolation shows a teleported entity without motion")
+{
+	ScriptFixture fixture;
+	REQUIRE(fixture.Scene->GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+	REQUIRE(fixture.Scene->GetScheduler().AddSystem(CreateScope<RenderExtractionSystem>()).HasValue());
+	fixture.Start(R"lua(
+System("Teleport", { OnUpdate = function(world, dt)
+	for _, name in ipairs({ "Jumper", "Walker" }) do
+		local entity = world:Find(name)
+		entity:Get("Transform").Translation = Vec3(world.Tick * 10, 0, 0)
+		if name == "Jumper" then entity:ResetInterpolation() end
+	end
+end })
+)lua");
+	for (const char* name : { "Jumper", "Walker" })
+	{
+		Entity entity = fixture.Scene->CreateEntity(name);
+		entity.AddComponent<TransformComponent>();
+		entity.AddComponent<PointLightComponent>();
+	}
+	fixture.Tick(2);
+	const RenderScene& scene = RenderExtractionSystem::Find(*fixture.Scene)->GetRenderScene();
+	REQUIRE(scene.PointLights.size() == 2);
+	for (const RenderPointLight& light : scene.PointLights)
+	{
+		const bool jumper = fixture.Scene->TryGetEntity(light.Entity).GetName() == "Jumper";
+		CHECK(light.Transform.Current[3].x == 20.0f);
+		CHECK(light.Transform.Previous[3].x == (jumper ? 20.0f : 10.0f));
+	}
 }

@@ -123,7 +123,7 @@ TEST_CASE("Renderer: the Material struct is reflected for the inspector and tool
 	const FieldInfo* texture = info->FindField("NormalTexture");
 	REQUIRE(texture != nullptr);
 	CHECK(texture->Type == FieldType::AssetHandle);
-	CHECK(texture->Attributes.AssetType == "Texture");
+	CHECK(texture->Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
 	const FieldInfo* alpha = info->FindField("AlphaMode");
 	REQUIRE(alpha != nullptr);
 	CHECK(alpha->Type == FieldType::Enum);

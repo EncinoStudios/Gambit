@@ -445,7 +445,7 @@ TEST_CASE("Renderer: render components are reflected and round-trip through scen
 	REQUIRE(overrides != nullptr);
 	CHECK(overrides->Type == FieldType::Array);
 	CHECK(overrides->ElementType == FieldType::AssetHandle);
-	CHECK(overrides->Attributes.AssetType == "Material");
+	CHECK(overrides->Attributes.AssetTypes == std::vector<std::string>{ "Material" });
 
 	// Every field through SetValue / GetValue on components added by reflection.
 	World reflected(types.Registry);
@@ -537,4 +537,49 @@ TEST_CASE("Renderer: render components are reflected and round-trip through scen
 	const Result<std::string> resaved = SceneSerializer::Serialize(loaded, {});
 	REQUIRE(resaved.HasValue());
 	CHECK(*resaved == *text);
+}
+
+TEST_CASE("Renderer: a snapped entity takes its subtree along and a reset starts a new history epoch")
+{
+	ExtractionWorld world;
+	Entity parent = world.Add("Parent", glm::vec3(0.0f));
+	Entity child = world.Add("Child", glm::vec3(0.0f, 1.0f, 0.0f));
+	child.AddComponent<MeshRendererComponent>().Mesh = MeshFactory::GetHandle(PrimitiveMesh::Cube);
+	REQUIRE(world.Scene.SetParent(child, parent).HasValue());
+	world.Scene.Tick(Tick60);
+	const RenderScene& scene = world.Extraction->GetRenderScene();
+	const uint64_t epoch = scene.HistoryEpoch;
+	CHECK(epoch != 0);
+
+	parent.GetComponent<TransformComponent>().Translation = glm::vec3(50.0f, 0.0f, 0.0f);
+	world.Extraction->Snap(parent.GetUUID());
+	world.Extraction->Snap(UUID(12345)); // an entity that is gone is no error
+	world.Scene.Tick(Tick60);
+	REQUIRE(scene.DrawItems.size() == 1);
+	CHECK(glm::vec3(scene.DrawItems[0].Transform.Previous[3]) == glm::vec3(50.0f, 1.0f, 0.0f));
+	CHECK(scene.HistoryEpoch == epoch); // a teleport keeps what renderers accumulated
+
+	world.Extraction->ResetHistory();
+	world.Scene.Tick(Tick60);
+	CHECK(scene.HistoryEpoch != epoch);
+	ExtractionWorld other;
+	other.Scene.Tick(Tick60);
+	CHECK(other.Extraction->GetRenderScene().HistoryEpoch != scene.HistoryEpoch);
+}
+
+TEST_CASE("Renderer: extraction gives cameras the project's exposure")
+{
+	ExtractionWorld world;
+	world.Add("Camera", glm::vec3(0.0f)).AddComponent<CameraComponent>();
+	world.Scene.Tick(Tick60);
+	const RenderScene& scene = world.Extraction->GetRenderScene();
+	REQUIRE(scene.Cameras.size() == 1);
+	CHECK(RenderView::FromCamera(scene.Cameras[0], 1.0f, 1.0f).ExposureEV100 == 15.0f);
+
+	RenderingSettings settings;
+	settings.ExposureEV100 = 9.5f;
+	world.Extraction->SetRenderingSettings(settings);
+	world.Scene.Tick(Tick60);
+	CHECK(scene.Rendering.ExposureEV100 == 9.5f);
+	CHECK(RenderView::FromCamera(scene.Cameras[0], 1.0f, 1.0f).ExposureEV100 == 9.5f);
 }

@@ -3,6 +3,7 @@
 #include "Gambit/Asset/AssetType.h"
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Math/Math.h"
+#include "Gambit/Project/ProjectSettings.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/DebugDraw.h"
 
@@ -29,6 +30,7 @@ namespace Gambit
 		UUID Entity;
 		RenderTransform Transform; // camera to world
 		CameraComponent Camera;
+		float ExposureEV100 = 15.0f; // what this camera is exposed with (D-046)
 	};
 
 	struct RenderDrawItem
@@ -85,6 +87,11 @@ namespace Gambit
 		uint64_t Tick = 0;         // the world's tick when it was extracted
 		double Time = 0.0;         // the world's simulated seconds when it was extracted
 		double PreviousTime = 0.0; // and at the extraction before (Time again for the first one)
+		// Changes when the history the scene came from was reset (a scene load): renderers then forget what they
+		// accumulated over earlier frames (auto-exposure). Unique across extraction systems.
+		uint64_t HistoryEpoch = 0;
+		// The project's rendering defaults, for views that are not made from a scene camera (the editor's).
+		RenderingSettings Rendering;
 
 		// The primary camera with the smallest UUID; null when there is none.
 		[[nodiscard]] const RenderCamera* FindPrimaryCamera() const;

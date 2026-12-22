@@ -62,6 +62,9 @@ namespace Gambit::CommandSupport
 
 	// ---- Components ----
 
+	// The assets of the open project; null when no project is open.
+	[[nodiscard]] const AssetManager* FindAssets(const EditorContext& context);
+
 	// The component type `name`, or the error that lists the available ones.
 	[[nodiscard]] Result<const ComponentInfo*> FindComponentType(const TypeRegistry& types, std::string_view name);
 	// The type for a command that changes the component of entities: it must not be engine-managed.
@@ -69,10 +72,10 @@ namespace Gambit::CommandSupport
 	FindEditableComponentType(const TypeRegistry& types, std::string_view name);
 	// Reads the partial object `values` as edits of the fields of `info`, starting from the fields of `current` (the
 	// component on an entity) or from the defaults when it is null. Struct values merge (unspecified members keep their
-	// values). Unknown, read-only and runtime-only fields, wrong types and unknown members of struct values are errors
-	// that name the field.
+	// values). Unknown, read-only and runtime-only fields, wrong types, unknown members of struct values and handles of
+	// assets of a type the field does not accept (D-047; `assets` may be null) are errors that name the field.
 	[[nodiscard]] Result<std::vector<FieldData>>
-	DecodeFieldEdits(const ComponentInfo& info, const void* current, const Json& values);
+	DecodeFieldEdits(const ComponentInfo& info, const void* current, const Json& values, const AssetManager* assets);
 	// The fields of a component as JSON (ComponentToJson of a live component).
 	[[nodiscard]] Result<Json> ComponentJson(const ComponentInfo& info, const void* component);
 

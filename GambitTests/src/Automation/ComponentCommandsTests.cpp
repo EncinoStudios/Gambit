@@ -2,6 +2,10 @@
 
 #include "AutomationFixture.h"
 
+#include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/Texture.h"
+
 #include <map>
 
 using namespace Gambit;
@@ -399,7 +403,7 @@ TEST_CASE("Automation: component.types describes every component the tools can e
 	CHECK(fields.at("Mode").at("default") == "Slow");
 	CHECK(fields.at("Color3").at("type") == "Color3");
 	CHECK(fields.at("Texture").at("type") == "AssetHandle");
-	CHECK(fields.at("Texture").at("assetType") == "Texture");
+	CHECK(fields.at("Texture").at("assetTypes") == Json::array({ "Texture" }));
 	CHECK(fields.at("Floats").at("type") == "Array");
 	CHECK(fields.at("Floats").at("elementType") == "Float");
 	CHECK(fields.at("Textures").at("readOnly") == true);
@@ -480,4 +484,42 @@ TEST_CASE("Automation: read-only members of structs cannot be changed by compone
 	const Entity entity = fixture.Scene().FindEntityByName("Vault");
 	CHECK(entity.GetComponent<SealedComponent>().Stats.Level == 5);
 	CHECK(entity.GetComponent<SealedComponent>().Stats.Serial == 7);
+}
+
+TEST_CASE("Automation: asset fields refuse handles of a type they do not accept")
+{
+	Subject subject;
+	AutomationFixture& fixture = subject.Fixture;
+	const std::string cube = MeshFactory::GetHandle(PrimitiveMesh::Cube).ToString();
+	const std::string white = GetDefaultTextureHandle(DefaultTexture::White).ToString();
+	const auto set = [&](std::string_view component, const std::string& field, const Json& value) {
+		Json arguments = subject.Arguments(component);
+		arguments["values"] = Json{ { field, value } };
+		return arguments;
+	};
+
+	const CommandResult added =
+		fixture.Reject("component.add", set("MeshRenderer", "Mesh", white), CommandErrorCode::InvalidArguments);
+	CHECK(added.Message.find("'Mesh' takes a Mesh or Model asset") != std::string::npos);
+	CHECK(added.Message.find("is a Texture") != std::string::npos);
+
+	fixture.Succeed("component.add", set("MeshRenderer", "Mesh", cube));
+	const uint64_t before = fixture.Hash();
+	fixture.Reject("component.set", set("MeshRenderer", "Mesh", white), CommandErrorCode::InvalidArguments);
+	const CommandResult element = fixture.Reject(
+		"component.set", set("MeshRenderer", "MaterialOverrides", Json::array({ "0x0000000000000000", cube })),
+		CommandErrorCode::InvalidArguments);
+	CHECK(element.Message.find("MaterialOverrides[1]") != std::string::npos);
+	CHECK(fixture.Hash() == before);
+
+	// A handle nobody knows stays allowed: the asset may arrive later.
+	fixture.Succeed("component.set", set("MeshRenderer", "Mesh", "0x00000000DEADBEEF"));
+
+	// The bulk editor checks what it changes too.
+	Json table = Json::object();
+	table["columns"] = Json::array({ "Mesh" });
+	table["rows"] = Json::array({ Json{ { "entity", subject.Uuid }, { "values", Json::array({ white }) } } });
+	const CommandResult bulk = fixture.Reject(
+		"bulk.set", Json{ { "component", "MeshRenderer" }, { "table", table } }, CommandErrorCode::InvalidArguments);
+	CHECK(bulk.Message.find("Mesh or Model") != std::string::npos);
 }

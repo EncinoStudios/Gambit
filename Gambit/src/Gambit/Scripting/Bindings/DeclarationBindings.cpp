@@ -93,17 +93,35 @@ namespace Gambit
 			return spec;
 		}
 
-		ScriptFieldSpec MakeAssetSpec(std::string_view assetType, sol::this_state lua)
+		ScriptFieldSpec MakeAssetSpec(sol::variadic_args types)
 		{
-			CheckLoading(GetScriptEngine(lua), "Asset");
-			if (!ParseAssetType(assetType).has_value())
-			{
-				ThrowScriptError("Asset: '{}' is not an asset type (Texture, Mesh, Material, Prefab, ...)", assetType);
-			}
+			ScriptEngine& engine = GetScriptEngine(types.lua_state());
+			CheckLoading(engine, "Asset");
 			ScriptFieldSpec spec;
 			spec.Type = FieldType::AssetHandle;
 			spec.Default = FieldValue(UUID());
-			spec.Attributes.AssetType = std::string(assetType);
+			for (size_t index = 0; index < types.size(); ++index)
+			{
+				CountScriptWork(engine, index); // the types before it are searched
+				const sol::object type = types[index];
+				if (type.get_type() != sol::type::string || !ParseAssetType(type.as<std::string_view>()).has_value())
+				{
+					ThrowScriptError(
+						"Asset: {} is not an asset type (Texture, Mesh, Material, Prefab, ...)",
+						type.get_type() == sol::type::string ? std::format("'{}'", type.as<std::string_view>())
+															 : std::format("argument {}", index + 1));
+				}
+				const std::string name = type.as<std::string>();
+				if (spec.Attributes.AcceptsAssetType(name))
+				{
+					ThrowScriptError("Asset: the type '{}' is listed twice", name);
+				}
+				spec.Attributes.AssetTypes.push_back(name);
+			}
+			if (spec.Attributes.AssetTypes.empty())
+			{
+				ThrowScriptError("Asset: name at least one asset type, such as Asset(\"Texture\")");
+			}
 			return spec;
 		}
 
@@ -208,7 +226,7 @@ namespace Gambit
 			ScriptFieldSpec spec;
 			spec.Type = FieldType::Array;
 			spec.ElementType = element.Type;
-			spec.Attributes.AssetType = element.Attributes.AssetType;
+			spec.Attributes.AssetTypes = element.Attributes.AssetTypes;
 			spec.Default = values.get_type() == sol::type::lua_nil
 				? MakeZeroValue(FieldType::Array, element.Type)
 				: ConvertToField(engine, values, FieldType::Array, element.Type, spec.Attributes, "Array");
@@ -605,10 +623,9 @@ namespace Gambit
 				"A reference to an entity (default nil); copies and prefab instances remap it.",
 				"Target = EntityRef()");
 			registry.Document(
-				"Asset", ApiEntryKind::Function, "Asset(type: string) -> FieldSpec",
-				"A reference to an asset of the type (Texture, Mesh, Material, Prefab, ...); the value is the handle "
-				"as "
-				"\"0x...\", nil for none.",
+				"Asset", ApiEntryKind::Function, "Asset(type: string, ...: string) -> FieldSpec",
+				"A reference to an asset of one of the types (Texture, Mesh, Material, Prefab, ...); the value is the "
+				"handle as \"0x...\", nil for none. A handle of an asset of another type is refused.",
 				"Icon = Asset(\"Texture\")");
 			registry.Document(
 				"Enum", ApiEntryKind::Function, "Enum(names: string[], default?: string) -> FieldSpec",

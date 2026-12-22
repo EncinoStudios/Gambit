@@ -90,7 +90,8 @@ namespace Gambit::Commands
 					{
 						return Fail(info.GetError());
 					}
-					Result<std::vector<FieldData>> fields = DecodeFieldEdits(**info, nullptr, values);
+					Result<std::vector<FieldData>> fields =
+						DecodeFieldEdits(**info, nullptr, values, FindAssets(context));
 					if (!fields)
 					{
 						return Fail(fields.GetError());

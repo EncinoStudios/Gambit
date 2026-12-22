@@ -85,7 +85,7 @@ TEST_CASE("Project: the project file is stable JSON")
 	const Ref<Project> project = *Project::New(directory.GetPath() / "P", "Demo");
 	const std::string text = ReadTextFile(project->GetFilePath());
 	CHECK(text == R"({
-  "Version": 1,
+  "Version": 2,
   "Name": "Demo",
   "StartScene": "Scenes/Main.gscene",
   "Directories": {
@@ -101,7 +101,7 @@ TEST_CASE("Project: the project file is stable JSON")
   "Rendering": {
     "Environment": "0x0000000000000000",
     "Tonemapper": "ACES",
-    "Exposure": 1.0
+    "ExposureEV100": 15.0
   },
   "Export": {
     "OutputName": "Demo",
@@ -127,8 +127,8 @@ TEST_CASE("Project: a project loads from its file or its directory")
 		ProjectSettings settings = created->GetSettings();
 		settings.SimulationHz = 120;
 		settings.DefaultSeed = 99;
-		settings.Rendering.Tonemap = Tonemapper::PBRNeutral;
-		settings.Rendering.Exposure = 1.5f;
+		settings.Rendering.Tonemap = Tonemapper::KhronosPBRNeutral;
+		settings.Rendering.ExposureEV100 = 12.5f;
 		settings.Rendering.Environment = UUID(0xFEED);
 		settings.Export.Compress = false;
 		settings.Directories.Data = "Tables";
@@ -144,8 +144,8 @@ TEST_CASE("Project: a project loads from its file or its directory")
 		CHECK(settings.Name == "Demo");
 		CHECK(settings.SimulationHz == 120);
 		CHECK(settings.DefaultSeed == 99);
-		CHECK(settings.Rendering.Tonemap == Tonemapper::PBRNeutral);
-		CHECK(settings.Rendering.Exposure == 1.5f);
+		CHECK(settings.Rendering.Tonemap == Tonemapper::KhronosPBRNeutral);
+		CHECK(settings.Rendering.ExposureEV100 == 12.5f);
 		CHECK(settings.Rendering.Environment == UUID(0xFEED));
 		CHECK_FALSE(settings.Export.Compress);
 		CHECK(settings.Directories.Data == "Tables");
@@ -189,9 +189,29 @@ TEST_CASE("Project: unknown settings are warnings and missing ones take defaults
 	CHECK(settings.SimulationHz == 60);
 	CHECK(settings.StartScene.empty());
 	CHECK(settings.Directories.Assets == "Assets");
-	CHECK(settings.Rendering.Exposure == 1.0f);
+	CHECK(settings.Rendering.ExposureEV100 == 15.0f);
 	CHECK(log.Contains(LogLevel::Warn, "/Nonsense: unknown field"));
 	CHECK(log.Contains(LogLevel::Warn, "/Rendering/Bloom: unknown field"));
+}
+
+TEST_CASE("Project: a version 1 project file is upgraded")
+{
+	const TypeRegistry& types = TypeRegistry::Get();
+	const auto parse = [&](const char* rendering) {
+		LoadReport report;
+		const Result<ProjectSettings> settings = Project::ParseSettings(
+			types, std::format(R"({{"Version": 1, "Name": "Old", "Rendering": {}}})", rendering), "old.gproject",
+			report);
+		REQUIRE(settings.HasValue());
+		CHECK(report.IsEmpty());
+		return settings->Rendering;
+	};
+	// Version 1 wrote a linear multiplier: 1 is the default exposure and every doubling one stop brighter.
+	CHECK(parse(R"({"Exposure": 1.0, "Tonemapper": "ACES"})").ExposureEV100 == 15.0f);
+	CHECK(parse(R"({"Exposure": 4.0})").ExposureEV100 == 13.0f);
+	CHECK(parse(R"({"Exposure": 0.5})").ExposureEV100 == 16.0f);
+	CHECK(parse(R"({})").ExposureEV100 == 15.0f);
+	CHECK(parse(R"({"Tonemapper": "PBRNeutral"})").Tonemap == Tonemapper::KhronosPBRNeutral);
 }
 
 TEST_CASE("Project: invalid project files are refused with a reason")
@@ -208,7 +228,7 @@ TEST_CASE("Project: invalid project files are refused with a reason")
 	CHECK(parseError("{").find("bad.gproject: parse error") == 0);
 	CHECK(parseError("[]").find("must be a JSON object") != std::string::npos);
 	CHECK(parseError("{}").find("no \"Version\"") != std::string::npos);
-	CHECK(parseError(R"({"Version": 2, "Name": "X"})").find("newer Gambit") != std::string::npos);
+	CHECK(parseError(R"({"Version": 3, "Name": "X"})").find("newer Gambit") != std::string::npos);
 	CHECK(parseError(R"({"Version": 1})").find("not a valid project name") != std::string::npos);
 	CHECK(parseError(R"({"Version": 1, "Name": 7})") == "bad.gproject: /Name: expected a string, found a number");
 	CHECK(
@@ -227,6 +247,10 @@ TEST_CASE("Project: invalid project files are refused with a reason")
 	CHECK(
 		parseError(R"({"Version": 1, "Name": "X", "Rendering": {"Exposure": -1}})")
 			.find("Exposure must be a positive number")
+		!= std::string::npos);
+	CHECK(
+		parseError(R"({"Version": 2, "Name": "X", "Rendering": {"ExposureEV100": 99}})")
+			.find("ExposureEV100 must be between")
 		!= std::string::npos);
 	CHECK(
 		parseError(R"({"Version": 1, "Name": "X", "Directories": {"Assets": "../Elsewhere"}})")
@@ -313,7 +337,7 @@ TEST_CASE("Project: settings are validated before they are taken")
 	settings.SimulationHz = 1001;
 	CHECK(ValidationError(settings).find("SimulationHz") != std::string::npos);
 	settings = ValidSettings();
-	settings.Rendering.Exposure = std::numeric_limits<float>::quiet_NaN();
+	settings.Rendering.ExposureEV100 = std::numeric_limits<float>::quiet_NaN();
 	CHECK(ValidationError(settings).find("Exposure") != std::string::npos);
 	settings = ValidSettings();
 	settings.Export.OutputName = "what?";

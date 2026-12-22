@@ -23,9 +23,12 @@ TEST_CASE("Asset: every asset handle field of the engine's types names a known a
 		if (valueType == FieldType::AssetHandle)
 		{
 			++assetFields;
-			CHECK_MESSAGE(
-				ParseAssetType(field.Attributes.AssetType).has_value(),
-				owner << "." << field.Name << " accepts '" << field.Attributes.AssetType << "'");
+			CHECK_MESSAGE(!field.Attributes.AssetTypes.empty(), owner << "." << field.Name);
+			for (const std::string& type : field.Attributes.AssetTypes)
+			{
+				CHECK_MESSAGE(
+					ParseAssetType(type).has_value(), owner << "." << field.Name << " accepts '" << type << "'");
+			}
 		}
 	};
 	for (const ComponentInfo* component : registry.GetComponents())
@@ -51,14 +54,14 @@ TEST_CASE("Asset: the engine registers the asset components")
 	const ComponentInfo& instance = registry.GetComponent<PrefabInstanceComponent>();
 	CHECK(instance.GetName() == "PrefabInstance");
 	CHECK(instance.FindField("Prefab")->Type == FieldType::AssetHandle);
-	CHECK(instance.FindField("Prefab")->Attributes.AssetType == "Prefab");
+	CHECK(instance.FindField("Prefab")->Attributes.AssetTypes == std::vector<std::string>{ "Prefab" });
 	CHECK(instance.FindField("SourceEntity")->Type == FieldType::UUID);
 	CHECK(instance.FindField("SourceEntity")->HasFlag(FieldFlags::ReadOnly));
 	CHECK(instance.HasFlag(ComponentFlags::Serializable));
 
 	const ComponentInfo& ref = registry.GetComponent<DataRefComponent>();
 	CHECK(ref.GetName() == "DataRef");
-	CHECK(ref.FindField("Table")->Attributes.AssetType == "DataTable");
+	CHECK(ref.FindField("Table")->Attributes.AssetTypes == std::vector<std::string>{ "DataTable" });
 	CHECK(ref.FindField("RowId")->Type == FieldType::String);
 }
 

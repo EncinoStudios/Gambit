@@ -230,11 +230,11 @@ TEST_CASE("Reflection: field attributes and enums")
 	REQUIRE(info.FindField("Int32")->Attributes.Range.has_value());
 	CHECK(info.FindField("Int32")->Attributes.Range->Min == -100.0);
 	CHECK(info.FindField("Float")->Attributes.Range->Max == 10.0);
-	CHECK(info.FindField("Texture")->Attributes.AssetType == "Texture");
-	CHECK(info.FindField("Textures")->Attributes.AssetType == "Texture");
+	CHECK(info.FindField("Texture")->Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
+	CHECK(info.FindField("Textures")->Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
 	CHECK(info.FindField("Textures")->HasFlag(FieldFlags::ReadOnly));
 	CHECK(info.FindField("Targets")->HasFlag(FieldFlags::Hidden));
-	CHECK(info.FindField("Targets")->Attributes.AssetType.empty());
+	CHECK(info.FindField("Targets")->Attributes.AssetTypes.empty());
 	CHECK(info.FindField("Cache")->HasFlag(FieldFlags::NotHashed));
 	CHECK(info.FindField("Cache")->HasFlag(FieldFlags::NotSerialized));
 	CHECK_FALSE(info.FindField("Cache")->HasFlag(FieldFlags::Hidden));

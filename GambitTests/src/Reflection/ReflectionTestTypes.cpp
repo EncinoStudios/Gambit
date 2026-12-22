@@ -129,7 +129,7 @@ namespace Gambit::Tests
 	FieldAttributes AssetAttributes(std::string assetType)
 	{
 		FieldAttributes attributes;
-		attributes.AssetType = std::move(assetType);
+		attributes.AssetTypes = { std::move(assetType) };
 		return attributes;
 	}
 

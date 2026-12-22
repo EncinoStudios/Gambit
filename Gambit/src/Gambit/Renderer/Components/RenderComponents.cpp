@@ -14,7 +14,7 @@ namespace Gambit
 
 		registry.RegisterComponent<MeshRendererComponent>("MeshRenderer")
 			.Field(
-				"Mesh", &MeshRendererComponent::Mesh, Attr::AssetType{ "Mesh" },
+				"Mesh", &MeshRendererComponent::Mesh, Attr::AssetType{ "Mesh", "Model" },
 				Attr::Tooltip{ "A mesh, or a model whose meshes are all drawn" })
 			.Field(
 				"SubmeshIndex", &MeshRendererComponent::SubmeshIndex, Attr::Range{ -1.0, 1024.0 },

@@ -75,6 +75,37 @@ namespace Gambit
 			return absolute.lexically_normal();
 		}
 
+		// Version 1 had Rendering.Exposure, a linear multiplier that defaulted to 1, and called the Khronos tonemapper
+		// "PBRNeutral". Version 2 has Rendering.ExposureEV100 (D-046): the multiplier scales the default exposure, so
+		// every doubling is one stop less.
+		Result<void> UpgradeFromVersion1(Json& document)
+		{
+			const auto rendering = document.find("Rendering");
+			if (rendering == document.end() || !rendering->is_object())
+			{
+				return {}; // a missing member takes its default; another type is refused by the reader
+			}
+			if (const auto exposure = rendering->find("Exposure"); exposure != rendering->end())
+			{
+				const double multiplier = exposure->is_number() ? exposure->get<double>() : 0.0;
+				if (!std::isfinite(multiplier) || multiplier <= 0.0)
+				{
+					return Error("Rendering.Exposure must be a positive number");
+				}
+				const double ev100 = std::clamp(
+					static_cast<double>(RenderingSettings{}.ExposureEV100) - std::log2(multiplier),
+					static_cast<double>(MinExposureEV100), static_cast<double>(MaxExposureEV100));
+				rendering->erase("Exposure");
+				(*rendering)["ExposureEV100"] = ev100;
+			}
+			if (const auto tonemapper = rendering->find("Tonemapper");
+			    tonemapper != rendering->end() && *tonemapper == "PBRNeutral")
+			{
+				*tonemapper = "KhronosPBRNeutral";
+			}
+			return {};
+		}
+
 		// The input mapping a new project starts with: WASD and the left stick move, the mouse and the right stick
 		// look.
 		InputActions MakeDefaultInputActions()
@@ -147,7 +178,12 @@ namespace Gambit
 
 	const MigrationTable& Project::GetMigrations()
 	{
-		return GetNoMigrations();
+		static const MigrationTable migrations = [] {
+			MigrationTable table;
+			table.Add(1, &UpgradeFromVersion1);
+			return table;
+		}();
+		return migrations;
 	}
 
 	Result<ProjectSettings> Project::ParseSettings(

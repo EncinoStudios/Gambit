@@ -1,5 +1,6 @@
 #include "gbpch.h"
 
+#include "Gambit/Asset/AssetManager.h"
 #include "Gambit/Core/Utf8.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Reflection/TypeRegistry.h"
@@ -43,6 +44,24 @@ namespace Gambit
 			const FieldAttributes* Attributes = nullptr;
 			std::string Name;
 		};
+
+		// D-047: a handle of an asset of a type the field does not accept is refused. Handles the project does not
+		// know pass, as they do in scene files.
+		void CheckAssetType(const ScriptEngine& engine, const ValueType& type, UUID id)
+		{
+			const AssetManager* assets = engine.GetSpecification().Assets;
+			if (assets == nullptr || !id.IsValid())
+			{
+				return;
+			}
+			const AssetType actual = assets->GetType(AssetHandle(id));
+			if (actual != AssetType::None && !type.Attributes->AcceptsAssetType(ToString(actual)))
+			{
+				ThrowScriptError(
+					"{}: {} is a {}, not a {}", type.Name, id.ToString(), ToString(actual),
+					type.Attributes->DescribeAssetTypes());
+			}
+		}
 
 		ValueType TypeOfField(const FieldInfo& field, std::string_view owner)
 		{
@@ -603,6 +622,7 @@ namespace Gambit
 					return FieldValue(object.as<ScriptEntity&>().Id);
 				case FieldType::AssetHandle:
 				case FieldType::UUID:
+				{
 					if (kind == sol::type::lua_nil)
 					{
 						return FieldValue(UUID());
@@ -611,7 +631,13 @@ namespace Gambit
 					{
 						ThrowMismatch(type, "a UUID string (\"0x...\") or nil", object);
 					}
-					return FieldValue(ParseUUIDText(type, object.as<std::string>()));
+					const UUID id = ParseUUIDText(type, object.as<std::string>());
+					if (type.Type == FieldType::AssetHandle)
+					{
+						CheckAssetType(engine, type, id);
+					}
+					return FieldValue(id);
+				}
 				case FieldType::Enum:
 				{
 					const EnumInfo& info = *type.Attributes->Enum;

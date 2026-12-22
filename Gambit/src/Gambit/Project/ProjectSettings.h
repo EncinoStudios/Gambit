@@ -15,8 +15,12 @@ namespace Gambit
 	enum class Tonemapper : uint8_t
 	{
 		ACES,
-		PBRNeutral
+		KhronosPBRNeutral
 	};
+
+	// The range of exposure values (EV100) that settings and components accept.
+	inline constexpr float MinExposureEV100 = -16.0f;
+	inline constexpr float MaxExposureEV100 = 32.0f;
 
 	// The folders of a project, relative to its root (D-014). Scenes, Data and Scripts hold assets next to Assets;
 	// Comments holds the comment threads (D-052).
@@ -34,7 +38,8 @@ namespace Gambit
 	{
 		UUID Environment; // the HDRI (an Environment asset); null for the default sky
 		Tonemapper Tonemap = Tonemapper::ACES;
-		float Exposure = 1.0f;
+		// The exposure (EV100) of every camera that does not set its own (D-046).
+		float ExposureEV100 = 15.0f;
 	};
 
 	// What `gambit export` needs to know (D-070).

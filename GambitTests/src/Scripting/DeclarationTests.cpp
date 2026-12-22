@@ -145,7 +145,7 @@ Component("Marker", {})
 	CHECK(Field(*info, "Target").Type == FieldType::Entity);
 	CHECK(Field(*info, "Target").Default == FieldValue(UUID()));
 	CHECK(Field(*info, "Icon").Type == FieldType::AssetHandle);
-	CHECK(Field(*info, "Icon").Attributes.AssetType == "Texture");
+	CHECK(Field(*info, "Icon").Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
 
 	const FieldInfo& mode = Field(*info, "Mode");
 	CHECK(mode.Type == FieldType::Enum);
@@ -163,7 +163,7 @@ Component("Marker", {})
 	CHECK(Field(*info, "Names").ElementType == FieldType::String);
 	CHECK(Field(*info, "Names").Default == FieldValue(std::vector<std::string>{}));
 	CHECK(Field(*info, "Icons").ElementType == FieldType::AssetHandle);
-	CHECK(Field(*info, "Icons").Attributes.AssetType == "Texture");
+	CHECK(Field(*info, "Icons").Attributes.AssetTypes == std::vector<std::string>{ "Texture" });
 	CHECK(Field(*info, "Ids").ElementType == FieldType::Int32);
 	CHECK(Field(*info, "Ids").Default == FieldValue(std::vector<int32_t>{ 1, 2 }));
 	CHECK(Field(*info, "Tints").ElementType == FieldType::Color4);

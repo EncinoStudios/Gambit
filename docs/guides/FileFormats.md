@@ -106,20 +106,22 @@ The reflected struct `ProjectSettings` after `"Version"`. A new project has thes
 
 ```json
 {
-  "Version": 1,
+  "Version": 2,
   "Name": "Demo",
   "StartScene": "Scenes/Main.gscene",
   "Directories": { "Assets": "Assets", "Scripts": "Scripts", "Data": "Data", "Scenes": "Scenes", "Comments": "Comments" },
   "SimulationHz": 60,
   "DefaultSeed": 1,
   "InputActions": "InputActions.json",
-  "Rendering": { "Environment": "0x0000000000000000", "Tonemapper": "ACES", "Exposure": 1.0 },
+  "Rendering": { "Environment": "0x0000000000000000", "Tonemapper": "ACES", "ExposureEV100": 15.0 },
   "Export": { "OutputName": "Demo", "Compress": true }
 }
 ```
 
 Paths are relative to the project directory, with forward slashes; the five directories are distinct. `SimulationHz`
-is 1 to 1000. `Tonemapper` is `ACES` or `PBRNeutral`. The file is named `<Name>.gproject`; tools accept the file or the
+is 1 to 1000. `Tonemapper` is `ACES` or `KhronosPBRNeutral`; `ExposureEV100` is the exposure of every camera that does
+not set its own (D-046). Version 1 files had a linear `Exposure` multiplier (and called the Khronos tonemapper
+`PBRNeutral`); they load with `ExposureEV100 = 15 - log2(Exposure)` and are written as version 2 when saved. The file is named `<Name>.gproject`; tools accept the file or the
 directory that holds exactly one. `Project::New` also creates the folders, a default `InputActions.json` and an empty
 `Scenes/Main.gscene`, and never overwrites files that exist.
 

@@ -2,6 +2,9 @@
 
 #include "Gambit/Automation/Commands/CommandSupport.h"
 
+#include "Gambit/Asset/AssetReferences.h"
+#include "Gambit/Project/Project.h"
+
 #include "Gambit/Serialization/FieldSerializer.h"
 
 #include <cctype>
@@ -314,7 +317,13 @@ namespace Gambit::CommandSupport
 		return info;
 	}
 
-	Result<std::vector<FieldData>> DecodeFieldEdits(const ComponentInfo& info, const void* current, const Json& values)
+	const AssetManager* FindAssets(const EditorContext& context)
+	{
+		return context.GetProject() != nullptr ? &context.GetProject()->GetAssets() : nullptr;
+	}
+
+	Result<std::vector<FieldData>>
+	DecodeFieldEdits(const ComponentInfo& info, const void* current, const Json& values, const AssetManager* assets)
 	{
 		if (!values.is_object())
 		{
@@ -365,6 +374,15 @@ namespace Gambit::CommandSupport
 			if (!merged)
 			{
 				return MakeCommandError(CommandErrorCode::InvalidArguments, merged.GetError().Message);
+			}
+			if (assets != nullptr)
+			{
+				if (Result<void> checked = CheckAssetReferences(*assets, *field, *merged, &start); !checked)
+				{
+					return MakeCommandError(
+						CommandErrorCode::InvalidArguments,
+						std::format("{}: {}", info.GetName(), checked.GetError().Message));
+				}
 			}
 			edits.push_back({ name, std::move(*merged) });
 		}

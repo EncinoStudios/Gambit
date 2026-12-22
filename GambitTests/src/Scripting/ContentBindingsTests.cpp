@@ -7,6 +7,8 @@
 #include "Gambit/Asset/Prefab.h"
 #include "Gambit/ECS/EventReflection.h"
 #include "Gambit/ECS/Systems/TransformSystem.h"
+#include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/Texture.h"
 #include "Gambit/Scripting/ScriptSystem.h"
 #include "Gambit/Serialization/SceneSerializer.h"
 
@@ -391,4 +393,46 @@ System("Director", {
 	const std::vector<uint64_t> first = run(99);
 	CHECK(first == run(99));
 	CHECK(first != run(100));
+}
+
+TEST_CASE("Scripting: asset fields of components accept the listed types only")
+{
+	ContentFixture fixture;
+	fixture.Start(R"lua(
+Component("Look", { Shape = Asset("Mesh", "Model"), Skins = Array(Asset("Texture")) })
+)lua");
+	const std::string cube = MeshFactory::GetHandle(PrimitiveMesh::Cube).ToString();
+	const std::string white = GetDefaultTextureHandle(DefaultTexture::White).ToString();
+	const ComponentInfo* look = fixture.Types.FindComponent("Look");
+	REQUIRE(look != nullptr);
+	CHECK(look->FindField("Shape")->Attributes.AssetTypes == std::vector<std::string>{ "Mesh", "Model" });
+	const auto run = [](const std::string& code) {
+		return "local world = ... local e = world:Find('Looker') or world:Spawn('Looker', { Look = {} }) " + code;
+	};
+
+	CHECK(fixture.Eval(run("e:Get('Look').Shape = '" + cube + "' return e:Get('Look').Shape")) == ScriptValue(cube));
+	CHECK(Contains(
+		fixture.EvalError(run("e:Get('Look').Shape = '" + white + "'")),
+		"Look.Shape: " + white + " is a Texture, not a Mesh or Model"));
+	CHECK(Contains(fixture.EvalError(run("e:Get('Look').Skins = { '" + cube + "' }")), "is a Mesh, not a Texture"));
+	CHECK(Contains(
+		fixture.EvalError(run("world:Spawn('Other', { Look = { Shape = '" + white + "' } })")), "not a Mesh or Model"));
+	// A handle nobody knows passes, as in a scene file.
+	fixture.Eval(run("e:Get('Look').Shape = '0x00000000DEADBEEF'"));
+}
+
+TEST_CASE("Scripting: Asset() names one or more distinct asset types")
+{
+	ScriptFixture fixture;
+	ScriptEngine& engine = fixture.Create();
+	const ScopedLogCapture capture;
+	const auto error = [&](std::string_view source) {
+		const Result<void> loaded = engine.LoadScript("Scripts/Bad.lua", source);
+		REQUIRE_FALSE(loaded.HasValue());
+		return loaded.GetError().Message;
+	};
+	CHECK(Contains(error("local a = Asset()"), "name at least one asset type"));
+	CHECK(Contains(error("local a = Asset('Mesh', 'Mesh')"), "listed twice"));
+	CHECK(Contains(error("local a = Asset('Mesh', 'Nothing')"), "'Nothing' is not an asset type"));
+	CHECK(Contains(error("local a = Asset(5)"), "argument 1 is not an asset type"));
 }

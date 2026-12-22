@@ -5,6 +5,8 @@
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
 
+#include <atomic>
+
 namespace Gambit
 {
 	namespace
@@ -14,10 +16,41 @@ namespace Gambit
 		{
 			std::ranges::sort(items, [](const Item& a, const Item& b) { return a.Entity < b.Entity; });
 		}
+
+		// Unique across extraction systems, so a renderer that moves to another world notices. Presentation state.
+		uint64_t NextHistoryEpoch() noexcept
+		{
+			static std::atomic<uint64_t> s_Epoch = 0;
+			return ++s_Epoch;
+		}
 	}
+
+	RenderExtractionSystem::RenderExtractionSystem()
+		: m_HistoryEpoch(NextHistoryEpoch())
+	{}
 
 	void RenderExtractionSystem::OnUpdate(World& world, TimeStep timeStep)
 	{
+		// A snapped entity takes its subtree with it: their world transforms jumped together.
+		for (const UUID id : m_Snaps)
+		{
+			const Entity root = world.TryGetEntity(id);
+			if (!root)
+			{
+				continue;
+			}
+			std::vector<Entity> pending = { root };
+			while (!pending.empty())
+			{
+				const Entity entity = pending.back();
+				pending.pop_back();
+				const std::vector<Entity> children = world.GetChildren(entity);
+				pending.insert(pending.end(), children.begin(), children.end());
+				m_PreviousTransforms.erase(entity.GetUUID());
+			}
+		}
+		m_Snaps.clear();
+
 		std::unordered_map<UUID, glm::mat4> current;
 		// An entity seen for the first time has no previous transform: it does not move during its first tick.
 		const auto makeTransform = [&](UUID entity, const glm::mat4& matrix) {
@@ -31,11 +64,14 @@ namespace Gambit
 		m_Scene.Time = world.GetTime();
 		m_Scene.PreviousTime = m_PreviousTime.value_or(m_Scene.Time);
 		m_Scene.Environment = m_Environment;
+		m_Scene.HistoryEpoch = m_HistoryEpoch;
+		m_Scene.Rendering = m_Rendering;
 
 		for (auto [handle, id, transform, camera] :
 		     world.View<IDComponent, WorldTransformComponent, CameraComponent>().each())
 		{
-			m_Scene.Cameras.push_back({ id.ID, makeTransform(id.ID, transform.Matrix), camera });
+			m_Scene.Cameras.push_back(
+				{ id.ID, makeTransform(id.ID, transform.Matrix), camera, m_Rendering.ExposureEV100 });
 		}
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())
@@ -86,6 +122,8 @@ namespace Gambit
 	{
 		m_PreviousTransforms.clear();
 		m_PreviousTime.reset();
+		m_Snaps.clear();
+		m_HistoryEpoch = NextHistoryEpoch();
 	}
 
 	RenderExtractionSystem* RenderExtractionSystem::Find(World& world)

@@ -299,7 +299,8 @@ namespace Gambit::Commands
 			if (Has(arguments, "transform"))
 			{
 				const ComponentInfo& info = world.GetTypeRegistry().GetComponent<TransformComponent>();
-				Result<std::vector<FieldData>> edits = DecodeFieldEdits(info, nullptr, arguments.at("transform"));
+				Result<std::vector<FieldData>> edits =
+					DecodeFieldEdits(info, nullptr, arguments.at("transform"), FindAssets(context));
 				if (!edits)
 				{
 					return Fail(edits.GetError());

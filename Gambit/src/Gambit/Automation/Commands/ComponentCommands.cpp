@@ -84,7 +84,8 @@ namespace Gambit::Commands
 						target->Subject.GetName(), target->Component->GetName()));
 			}
 			Result<std::vector<FieldData>> fields = DecodeFieldEdits(
-				*target->Component, nullptr, Has(arguments, "values") ? arguments.at("values") : Json::object());
+				*target->Component, nullptr, Has(arguments, "values") ? arguments.at("values") : Json::object(),
+				FindAssets(context));
 			if (!fields)
 			{
 				return Fail(fields.GetError());
@@ -172,7 +173,8 @@ namespace Gambit::Commands
 			{
 				return Fail(CommandErrorCode::InvalidArguments, "'values' is empty: name the fields to set");
 			}
-			Result<std::vector<FieldData>> edits = DecodeFieldEdits(*target->Component, current, values);
+			Result<std::vector<FieldData>> edits =
+				DecodeFieldEdits(*target->Component, current, values, FindAssets(context));
 			if (!edits)
 			{
 				return Fail(edits.GetError());
@@ -240,9 +242,9 @@ namespace Gambit::Commands
 				}
 				json["enum"] = std::move(values);
 			}
-			if (!attributes.AssetType.empty())
+			if (!attributes.AssetTypes.empty())
 			{
-				json["assetType"] = attributes.AssetType;
+				json["assetTypes"] = attributes.AssetTypes;
 			}
 			if (const Result<Json> value = FieldValueToJson(field, field.Default); value)
 			{
@@ -413,7 +415,7 @@ namespace Gambit::Commands
 		                           .WithDefault(false) },
 				.ResultDescription =
 					"{ count, components: [{ name, dynamic, tag, flags, fields: [{ name, type, default, "
-					"range, description, enum, struct, assetType, readOnly }] }], structs: [...] }",
+					"range, description, enum, struct, assetTypes, readOnly }] }], structs: [...] }",
 				.Flags = CommandFlags::None,
 			},
 			ComponentTypes);

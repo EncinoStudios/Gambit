@@ -22,7 +22,7 @@ A task is `done` only when it builds warning-free, all tests pass, it passed cod
 | T07 | GraphicsDevice (NVRHI/Vulkan windowed+headless), glslang shader pipeline, readback, first golden test | done |
 | T08 | Mesh/Texture/Material assets, glTF import, forward PBR, camera, lights, debug lines | done |
 | T09 | IBL (HDR→cube, irradiance, prefilter, BRDF LUT), skybox, HDR + tonemapping + bloom | done |
-| T10 | Cascaded soft shadow maps (PCF/PCSS), SSAO (GTAO + bilateral blur) | todo |
+| T10 | Cascaded soft shadow maps (PCF/PCSS), SSAO (GTAO + bilateral blur) | review |
 
 ## M5 — Scripting
 | T11 | Lua 5.4 + sol2 runtime, deterministic sandbox, Component/System declarations, core API | done |

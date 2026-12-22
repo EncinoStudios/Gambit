@@ -88,7 +88,8 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 ```
 
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
-`DepthPrepass` (opaque and masked draws → D32 depth, cleared to 0) → `ForwardPass` (opaque/masked against the prepass's
+`ShadowPass` (casters → cascade and local shadow maps) → `DepthPrepass` (opaque and masked draws → D32 depth, cleared
+to 0, and `RG16F` view normals) → `AmbientOcclusionPass` → `ForwardPass` (opaque/masked against the prepass's
 depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed, coverage in alpha) → `SkyboxPass` (the environment where the depth is
 still empty) → `ForwardPass` again (blended draws back to front) → the post chain (below) → `DebugLinePass` (depth-tested lines, then
 overlay lines, into the target with the view's depth). Each view id has view targets of its own (HDR scene color and
@@ -106,7 +107,8 @@ point lights whose range sphere touches the frustum, at most `MaxLights` (256), 
 **GPU data** (`Renderer/GpuTypes.h` mirrors `Shaders/Include/SceneData.glsl`): set 0 = frame constants (binding 0),
 lights (1), draw push constants (2: model matrix, normal matrix columns with the determinant's sign in `[0].w`); set 1 =
 material constants (0) and five texture/sampler pairs (1..10: base color, metallic-roughness, normal, occlusion,
-emissive). Vertex streams: positions alone (stream 0), then normal, tangent, UV0, UV1, color interleaved (stream 1).
+emissive; `MaterialData.glsl`); set 2 (forward pass and debug view) = shadow constants (0), shadow slices (1), cascade
+maps (2), local shadow maps (3), a nearest sampler (4) and the view's ambient occlusion (5). Vertex streams: positions alone (stream 0), then normal, tangent, UV0, UV1, color interleaved (stream 1).
 
 **Shading** (`PBR.frag`, `Include/PBR.glsl`): glTF metallic-roughness, GGX + height-correlated Smith + Schlick +
 Lambert (Filament's formulation, roughness clamped to 0.045); normal maps in MikkTSpace (D-037) with `NormalScale` (the
@@ -118,6 +120,28 @@ else). Alpha: `Opaque` ignores alpha, `Mask` discards below `AlphaCutoff` in bot
 what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided materials
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
+
+## Shadows and ambient occlusion (D-058, D-059, D-069)
+
+- **Settings.** The project's `Rendering.Shadows` / `Rendering.AmbientOcclusion`, or a `RenderSettings` component that
+  replaces both and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
+  1 logarithmic), `Distance` (from the camera's near plane), `DistanceFade`, `CascadeBlend` (shares of the range),
+  `Resolution` (1024..4096), `DepthFormat` (`D16`, `D32`), `ConstantBias`, `SlopeBias`, `NormalBias` (texels),
+  `FilterSamples`, `BlockerSamples` (1..64), `LocalResolution` (256..1024), `MaxLocalLights` (0..8).
+  `AmbientOcclusionSettings`: `Enabled`, `HalfResolution`, `Radius` (world), `Intensity` (exponent; 0 = off),
+  `Falloff` (share of the radius over which samples fade), `Slices` (1..8), `Steps` (1..16 per side), `BlurRadius`
+  (0..8), `BlurTolerance` (relative depth difference).
+- **Lights.** `CastShadows`, `ShadowFilter` (`PCF`: `ShadowSoftness` is the filter's radius; `PCSS`: the penumbra
+  follows `LightAngularDiameter` of the sun or `SourceRadius` of a lamp). `MeshRenderer.CastShadows` /
+  `ReceiveShadows` per draw; blended materials cast nothing.
+- **Tuning.** Acne: raise `SlopeBias` or `NormalBias`. Shadows detached from their casters: lower them. Blocky or
+  noisy soft shadows: more samples, or a shorter `Distance` (finer texels). Softness is capped at 1/32 of a cascade's
+  side in texels, so very soft shadows get narrower in the near cascades.
+- **Limits.** One sun casts; occlusion is screen-space (what is off screen or hidden behind something does not
+  occlude).
+- **Cost** (lavapipe, software, 1280×720): the sphere grid takes 23 ms per frame without shadows and occlusion, 64 ms
+  with occlusion alone (40 ms at half resolution), 122 ms with shadows alone; the slow test "every shadow and
+  occlusion" (PCSS sun, four cascades, two point and two spot lights, sky, bloom) about 0.4 s per frame.
 
 ## Post-processing (D-049)
 
@@ -161,7 +185,7 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
   0, 0.2, ... 1. One BRDF table (256², `RG16F`) serves every environment.
 - **Shading** (`Include/Environment.glsl`): split sum, with the energy that bounces between microfacets given back
   as for all lights (`BalanceEnergy`, D-065: a white surface in a white sky returns it all); material occlusion dims the diffuse part, and a specular occlusion
-  term derived from it the reflection. Screen-space occlusion (T10) multiplies into the same `ambientOcclusion`.
+  term derived from it the reflection. Screen-space occlusion (D-069) multiplies into the same `ambientOcclusion`.
 - **Adding HDRIs**: `python3 scripts/fetch_hdri.py <polyhaven_name> [--res 1k|2k|4k]`; two come with the repository in
   `Projects/Shared/Environments/` (`ATTRIBUTION.md`).
 
@@ -187,5 +211,7 @@ what a scene uses stays on the GPU while it is out of view. Built-in assets have
 Golden tests of the renderer (`GambitTests/src/Renderer/SceneRendererTests.cpp`): a metallic × roughness sphere grid,
 a textured glTF model rendered through a World, alpha mask/blend ordering, debug lines; numeric tests check the BRDF
 luminance of a lit plane (directional, point and spot lights, the metallic-roughness texture), emissive output, normal
-maps at any draw scale, mip filtering, float targets and mirrored winding. Test models come from
+maps at any draw scale, mip filtering, float targets and mirrored winding. `ShadowRenderTests.cpp` checks shadow
+positions, bias (no acne, attached contact) and penumbra profiles against a disk light; `OcclusionRenderTests.cpp`
+the occlusion beside a wall against the sky the wall hides. Test models come from
 `tools/gen_test_gltf.py` (output committed under `GambitTests/Assets/Models/`).

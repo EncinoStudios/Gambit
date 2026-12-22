@@ -21,8 +21,16 @@
    `RendererSphereGrid` and `RendererIblSpheres` changed: occlusion is on by default and neighbouring spheres now
    darken each other's rims.
 
-## Remaining
-7. Timings, docs (guide, D-058, D-059, D-069).
+7. Frame-time test, guide, D-058, D-059, D-069. Implementation complete; ROADMAP `review`.
+
+## For the review
+- Frame time (lavapipe, Release, 1280x720): everything on about 0.4 s (stairs scene, 75 shadow draws); sphere grid
+  23 ms plain, 64 ms with AO (40 ms half), 122 ms with shadows, 166 ms with both. Not optimized for software rendering.
+- The GPU and slow suites are clean with synchronization validation
+  (`VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`).
+- Not verified: any hardware GPU, MoltenVK.
+- Choices to confirm: D-058 (component replaces the project settings as a whole; on by default), D-059, D-069.
+- Very soft PCSS shadows are capped at 1/32 of the cascade side in texels (narrower in near cascades).
 
 ## How to check
 - GCC: `python3 scripts/check.py` (build/Debug). Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`,

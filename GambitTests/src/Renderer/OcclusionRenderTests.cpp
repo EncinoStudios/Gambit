@@ -4,7 +4,9 @@
 #include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
 
+#include <chrono>
 #include <cmath>
+#include <format>
 #include <limits>
 
 using namespace Gambit;
@@ -247,4 +249,50 @@ TEST_CASE("Renderer: the occlusion of a corner with stairs matches its golden im
 	view.DebugView = RenderDebugView::AmbientOcclusion;
 	fixture.Render(scene, view);
 	CheckGoldenTexture(device, fixture.Target, "OcclusionStairs");
+}
+
+TEST_CASE(
+	"Renderer: a scene with every shadow and occlusion renders at 1280x720 (frame time)" * doctest::test_suite("slow"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, 1280, 720);
+	// The stairs under a soft sun with contact hardening, two point and two spot lights that all cast, a sky,
+	// occlusion at full resolution, auto exposure and bloom: every pass of the renderer.
+	RenderScene scene = Stairs(fixture);
+	scene.DirectionalLights.push_back(MakeSun(glm::vec3(-0.4f, -1.0f, -0.3f), 2.0f));
+	scene.DirectionalLights[0].Light.Filter = ShadowFilter::PCSS;
+	for (const float x : { -1.0f, 1.5f })
+	{
+		RenderPointLight point;
+		point.Light.Intensity = 40.0f;
+		point.Transform.Previous = point.Transform.Current = Place(glm::vec3(x, 2.0f, 1.0f));
+		scene.PointLights.push_back(point);
+		RenderSpotLight spot;
+		spot.Light.Intensity = 40.0f;
+		spot.Light.OuterConeAngle = 45.0f;
+		spot.Transform.Previous = spot.Transform.Current =
+			Facing(glm::vec3(x, 3.0f, -0.5f), glm::vec3(0.0f, -1.0f, 0.0f));
+		scene.SpotLights.push_back(spot);
+	}
+	RenderView view = StairsView();
+	view.Post.emplace();
+	view.Post->Exposure = ExposureMode::Auto;
+	view.Post->BloomIntensity = 0.05f;
+	const SceneRenderStats stats = fixture.Render(scene, view); // creates the pipelines, targets and GPU copies
+	CHECK(stats.Cascades == 4);
+	CHECK(stats.ShadowedLocalLights == 4);
+	CHECK(stats.AmbientOcclusion);
+	device.WaitIdle();
+
+	constexpr int Frames = 5;
+	const auto start = std::chrono::steady_clock::now();
+	for (int frame = 0; frame < Frames; ++frame)
+	{
+		fixture.Render(scene, view);
+		device.WaitIdle(); // CPU and GPU time of a frame, as nothing overlaps
+	}
+	const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+	MESSAGE(std::format(
+		"everything on at 1280x720 on '{}': {:.1f} ms per frame, {} shadow draws", device.GetInfo().Name,
+		elapsed.count() / Frames, stats.ShadowDraws));
 }

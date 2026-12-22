@@ -403,6 +403,31 @@ target divided by the exposure in effect, and pixels that show it are left out o
 sky is light and is metered. Two limits of T09 are accepted: rough half-metals lose up to 16 % (D-065; such texels are
 mostly filtered edges), and the `EXPOSURE` line of `.hdr` files is ignored (`Environment.Intensity` sets the scale).
 
+**D-058 Shadow and occlusion settings (T10, extends D-032).** `Rendering.Shadows` and `Rendering.AmbientOcclusion` in
+the project are the defaults of every scene. A `RenderSettings` component (the active entity with the smallest UUID)
+replaces them as a whole, not field by field, and adds a debug view (`Cascades`, `ShadowMap`, `Normals`,
+`AmbientOcclusion`), which `RenderView::DebugView` may override. Shadows and occlusion are on by default. The renderer
+bounds every value, so no content can make it allocate without limit or divide by zero.
+
+**D-059 Shadow maps (T10).** One sun casts: the brightest directional light with `CastShadows`, `ShadowFilter` PCF
+(radius `ShadowSoftness` in world units) or PCSS (`LightAngularDiameter`, degrees). It has 1 to 4 cascades (practical
+split scheme), each a square around the bounding sphere of its slice of the view, so that its texel size does not change
+when the camera turns, and its centre moves in whole texels. Point and spot lights use perspective maps with reversed
+depth `near / distance` in one `D32` array, one layer for a spot and six for a point light; the budget
+(`MaxLocalLights`, at most 8) goes by brightness / squared distance to the camera (ties: spot lights before point
+lights, each by UUID), and a light
+with nothing to cast within reach takes none. Casters are opaque and masked draws with `CastShadows`, two-sided. There
+is no hardware depth bias and no comparison sampler (NVRHI fixes its comparison to `Less`): shaders compare gathered
+texels, biases are in texels (constant, slope-scaled, normal offset), and each filter sample follows the receiver's
+plane. Filters are a Vogel disk turned by interleaved gradient noise of the pixel (no history), at most 1/32 of a
+cascade's side (32 texels for local maps).
+
+**D-069 Ambient occlusion (T10).** GTAO as fullscreen fragment passes over the depth prepass, whose view normals are
+those of the mesh (not of the normal map), at full or half resolution, then a separable depth-aware blur (and a joint
+bilateral upsample). It has no history. Samples less than about 3 degrees above the surface's tangent plane do not
+occlude, so that flat surfaces give exactly 1. It dims the image-based diffuse and specular light of opaque and masked
+surfaces (multiplied into the material's occlusion); direct light and blended surfaces take none.
+
 **D-060 Lua runtime and sandbox (T11).** Lua 5.4 is compiled from source as C++ (D-091; `lua::lua`: the core and the
 base, coroutine, math, string, table and utf8 libraries; no io, os, debug, package or `linit.c`).
 `Gambit/Scripting/LuaUser.h`, included by `lua.h` through `LUA_USER_H` everywhere, fixes the string hash seed (`luai_makeseed`) and the `table.sort` pivot

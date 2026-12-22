@@ -164,8 +164,9 @@ endforeach()
 set_target_properties(glslang-standalone PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools")
 
 # Lua 5.4 (D-041): the core and the standard libraries the script sandbox opens (base, coroutine, math, string, table,
-# utf8), compiled as C. The io, os, debug and package libraries, linit.c (luaL_openlibs) and the stand-alone programs
-# are left out: scripts never get them. Gambit's configuration of the VM (a fixed string hash seed and table.sort pivot,
+# utf8), compiled as C++ (D-091): Lua then raises errors by throwing, so that the C++ frames between an error and its
+# protected call are unwound (built as C it would longjmp over their destructors). The io, os, debug and package
+# libraries, linit.c (luaL_openlibs) and the stand-alone programs are left out: scripts never get them. Gambit's configuration of the VM (a fixed string hash seed and table.sort pivot,
 # DMath behind the `^` operator) is the header Gambit/Scripting/LuaUser.h, which lua.h includes through LUA_USER_H in
 # every translation unit that uses Lua, so the library and the engine agree on it.
 gambit_require_submodule(lua lua.h)
@@ -174,8 +175,10 @@ set(GB_LUA_SOURCES
     lmem.c lobject.c lopcodes.c lparser.c lstate.c lstring.c lstrlib.c ltable.c ltablib.c ltm.c lundump.c lutf8lib.c
     lvm.c lzio.c)
 list(TRANSFORM GB_LUA_SOURCES PREPEND "${GB_THIRDPARTY_DIR}/lua/")
+set_source_files_properties(${GB_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(gb_lua STATIC ${GB_LUA_SOURCES})
-set_target_properties(gb_lua PROPERTIES LINKER_LANGUAGE C)
+set_target_properties(gb_lua PROPERTIES LINKER_LANGUAGE CXX)
+target_compile_features(gb_lua PRIVATE cxx_std_20)
 target_include_directories(gb_lua SYSTEM PUBLIC "${GB_THIRDPARTY_DIR}/lua")
 # LuaUser.h lives with the engine; consumers of Lua find it through the engine's own include directory.
 target_include_directories(gb_lua PRIVATE "${PROJECT_SOURCE_DIR}/Gambit/src")
@@ -186,8 +189,9 @@ target_compile_definitions(gb_lua PUBLIC
 gambit_silence_warnings(gb_lua)
 add_library(lua::lua ALIAS gb_lua)
 
-# sol2 v3.5 (header-only) on top of gb_lua, which is C: Lua errors are longjmps, so sol2 catches C++ exceptions at its
-# trampolines and turns them into Lua errors (D-041). Debug and Release check everything (SOL_ALL_SAFETIES_ON). Dist
+# sol2 v3.5 (header-only) on top of gb_lua, which is C++ (SOL_USING_CXX_LUA: the Lua headers without extern "C", and no
+# catch-all in its trampolines, which would swallow Lua's own exception). sol2 catches std::exception where Lua calls
+# into C++ and turns it into a Lua error (D-041). Debug and Release check everything (SOL_ALL_SAFETIES_ON). Dist
 # keeps the checks that stop a bad script from crashing the player (argument and userdata types, references, proxies)
 # and drops the expensive debugging ones (stack and number precision checks). sol2 never prints: the engine reports
 # script errors itself.
@@ -195,7 +199,7 @@ gambit_header_only_library(gb_sol2 sol2::sol2 sol2 include include/sol/sol.hpp)
 target_link_libraries(gb_sol2 INTERFACE gb_lua)
 target_compile_definitions(gb_sol2 INTERFACE
     SOL_LUA_VERSION=504
-    SOL_USING_CXX_LUA=0
+    SOL_USING_CXX_LUA=1
     SOL_PRINT_ERRORS=0
     $<$<NOT:$<CONFIG:Dist>>:SOL_ALL_SAFETIES_ON=1>
     $<$<CONFIG:Dist>:SOL_SAFE_USERTYPE=1>

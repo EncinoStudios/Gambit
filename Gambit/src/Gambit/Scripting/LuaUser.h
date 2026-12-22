@@ -1,21 +1,12 @@
 #pragma once
 
 /* Gambit's configuration of the Lua VM (D-041). lua.h includes this header through LUA_USER_H in every translation unit
-   that uses Lua, the Lua library itself included, so all of them agree. It is plain C: the Lua library is compiled as
-   C. Each setting removes a source of non-determinism from the VM (D-011). */
+   that uses Lua, the Lua library itself included (it is compiled as C++, D-091), so all of them agree. Each setting
+   removes a source of non-determinism from the VM (D-011). */
 
-#ifdef __cplusplus
-extern "C"
-{
-#endif
-
-	/* The float exponentiation of the `^` operator. The platform's pow differs in the last bit between C libraries, so
-	   the engine implements this with DMath::Pow (Scripting/Bindings/MathLibrary.cpp). */
-	double gb_lua_pow(double base, double exponent);
-
-#ifdef __cplusplus
-}
-#endif
+/* The float exponentiation of the `^` operator. The platform's pow differs in the last bit between C libraries, so the
+   engine implements this with DMath::Pow (Scripting/Bindings/MathLibrary.cpp). */
+double gb_lua_pow(double base, double exponent);
 
 /* The VM calls luai_numpow for every float `^`. */
 #define luai_numpow(L, a, b) ((void)(L), gb_lua_pow((a), (b)))

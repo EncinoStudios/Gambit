@@ -19,17 +19,15 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   `FieldBinding` with bound vectors, `GetOptionalArgument`. Tests: DeclarationTests, ComponentProxyTests,
   WorldBindingsTests, ScriptSystemTests.
 
+- D-091: Lua compiled as C++ (ScriptUnwindTests.cpp).
+
 ## Remaining
-- **D-091** (compile Lua as C++) before checkpoint 3; it replaces the memory-cap follow-up below.
 - Checkpoint 3: rest of the World API (Instantiate, LoadScene, Emit/Events incl. reflected C++ event types), Input, Data,
   Log/Debug, StateMachine library module, `Copy()` for bound math values, ApiRegistry docs for the component/struct/array
   proxies (ComponentBindings.cpp documents nothing yet) and the ApiRegistry completeness test.
 - Checkpoint 4: EditorContext project-open schema step + unregistering on close, CreateSimulationWorld scripting,
   CreateSimulationWorldFromFile, sim.run scriptErrors/loadedScenes, CLI round-trip test, docs/guides/Scripting.md,
   .claude/skills/add-script-api, 600-tick determinism test (slow), Clang + Release + Dist checks, ROADMAP -> review.
-- Follow-up to consider: the memory cap fails allocations inside C++ bindings too, where Lua's error longjmps over C++
-  frames (leaks, skipped catch blocks). Safer: a soft limit checked by the watchdog hook (a normal Lua error at a safe
-  point) plus a hard ceiling in the allocator for single huge allocations.
 
 ## Findings
 - A separate Clang Debug dir: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang` (then `cmake --build`,
@@ -46,3 +44,6 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 - sol2's `is<int64_t>()` checks number precision only with `SOL_ALL_SAFETIES_ON` (not in Dist): binding code that must
   tell integers from floats uses `lua_isinteger` / `lua_tointegerx` itself (ComponentBindings.cpp `ToInteger`).
 - Floats print NaN as `-nan` on x86: format non-finite numbers by hand in messages (`DescribeNonFinite`).
+- With C++ Lua, raising through a `noexcept` function ends the process: never bind a `noexcept` function, and never
+  call Lua API that can raise from one. sol2 has a few `noexcept` paths of its own (reference copies, nested pushes);
+  the memory-limit sweep test (suite `slow`) exercises the bindings for that: extend it with new kinds of bindings.

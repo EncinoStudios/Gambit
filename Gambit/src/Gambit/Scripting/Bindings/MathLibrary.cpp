@@ -9,7 +9,7 @@
 #include <limits>
 
 // The `^` operator of every Lua state (LuaUser.h). Lua keeps its own exact shortcut for squares.
-extern "C" double gb_lua_pow(double base, double exponent)
+double gb_lua_pow(double base, double exponent)
 {
 	return exponent == 2.0 ? base * base : Gambit::DMath::Pow(base, exponent);
 }

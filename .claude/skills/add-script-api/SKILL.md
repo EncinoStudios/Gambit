@@ -1,0 +1,45 @@
+---
+name: add-script-api
+description: Add or change a function, type, constant or event of Gambit's Lua scripting API (bindings, ApiRegistry documentation, tests). Use whenever a module (physics, audio, animation, UI, particles, ...) gets something scripts can call or read, adds a world event, or changes the behaviour of an existing Lua function.
+---
+
+# Add to the Lua API
+
+Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-091.
+
+## 1. Bind it
+
+- A module has its own file (`<Module>/LuaBindings.cpp` or `Scripting/Bindings/<Name>Bindings.cpp`) that includes
+  `Gambit/Scripting/LuaBindings.h`, the only header that includes sol2 (it compiles slowly: keep it out of headers).
+- Export one `Register<Module>ScriptApi(ApiRegistry&)` that calls `registry.RegisterBinder(name, fn)` and documents
+  every name; call it from `RegisterEngineScriptApi` (`Scripting/EngineScriptApi.cpp`), after what it depends on.
+- The binder runs once per Lua state: capture the `ScriptEngine*`, never a `World` or entity pointer.
+
+Rules that keep scripts safe (each has bitten us):
+
+- Report bad input with `ThrowScriptError(...)` (the message gets the script line). Name the function and argument.
+- **Never `noexcept`** on a bound function or anything that calls the Lua API: Lua errors are C++ exceptions (D-091)
+  and would end the process. No `catch (...)` that swallows between a binding and Lua.
+- Optional arguments are `sol::object` parameters read with `GetOptionalArgument<T>` (sol2's `optional<T>` takes a wrong
+  type for a missing one). Integers: `Bindings::ToInteger`, not `is<int64_t>()`.
+- Reject NaN/infinity and invalid UTF-8 before they reach components.
+- Return live data as handles or proxies that re-validate (`ScriptEntity`, `FieldBinding`), never as pointers.
+- Determinism (D-011): no clocks, no `std::sin` and friends (use `DMath`), no unordered iteration that scripts see,
+  randomness only from `engine.GetRandom()`.
+- Raw `lua_CFunction`s may use `luaL_*` only; C++ code that pushes recursively calls `luaL_checkstack`.
+
+## 2. Events
+
+A C++ event that scripts read: a plain struct with `HashEvent`, registered with `TypeRegistry::RegisterStruct`, then
+`RegisterWorldEvent<E>(registry)` (`ECS/EventReflection.h`). `world:Events("<struct name>")` then works with no
+binding code.
+
+## 3. Document and test
+
+- `registry.Document(name, kind, signature, description, example)` for every name: `"Table.Function"`,
+  `"Type:Method"`, `"Type.Property"`. `ApiCompletenessTests.cpp` fails for anything undocumented or documented and
+  missing; add new usertype objects to its walk.
+- Test from Lua with `ScriptFixture` (`GambitTests/src/Scripting/ScriptTestSupport.h`): the success path, every error
+  message with `(evaluate):1:`, stale handles, and a determinism test when it changes the simulation.
+- Extend the memory-limit sweep (`ScriptUnwindTests.cpp`) when a binding creates Lua values in a new way.
+- Update `docs/guides/Scripting.md` when the model changes.

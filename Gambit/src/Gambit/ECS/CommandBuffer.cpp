@@ -98,6 +98,10 @@ namespace Gambit
 						return false; // an entity created outside the buffer took the reserved UUID first
 					}
 					const Entity entity = world.CreateEntityWithUUID(data.EntityId, data.Name);
+					if (!entity)
+					{
+						return false; // the world is full
+					}
 					if (const Entity parent = world.TryGetEntity(data.Parent))
 					{
 						static_cast<void>(world.SetParent(entity, parent)); // a new entity cannot form a cycle

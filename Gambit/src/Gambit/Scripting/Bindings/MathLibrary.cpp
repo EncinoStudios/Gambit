@@ -6,6 +6,7 @@
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
+#include <cmath>
 #include <limits>
 
 // The `^` operator of every Lua state (LuaUser.h). Lua keeps its own exact shortcut for squares.
@@ -128,8 +129,15 @@ namespace Gambit::Bindings
 				return luaL_error(
 					lua, "math.randomseed needs a seed: a random seed from the clock would not be deterministic");
 			}
-			const lua_Integer seed =
-				lua_isinteger(lua, 1) != 0 ? lua_tointeger(lua, 1) : static_cast<lua_Integer>(luaL_checknumber(lua, 1));
+			lua_Integer seed = 0;
+			if (lua_isinteger(lua, 1) != 0)
+			{
+				seed = lua_tointeger(lua, 1);
+			}
+			else if (!lua_numbertointeger(std::trunc(luaL_checknumber(lua, 1)), &seed))
+			{
+				return luaL_error(lua, "math.randomseed: the seed is not in the range of an integer");
+			}
 			GetRandom(lua).Seed(static_cast<uint64_t>(seed));
 			return 0;
 		}

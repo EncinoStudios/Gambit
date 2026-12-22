@@ -93,8 +93,10 @@ script:
 
 A Lua error carries file and line, is logged and recorded (`sim.run` returns `scriptErrors`, `project.info` those of
 loading). A system whose callback raises is disabled for the session; the engine never crashes. A script that fails to
-load fails the simulation start. Each call into Lua has an instruction limit (an endless loop is reported) and the state
-has a memory limit (`ScriptLimits`).
+load fails the simulation start. Each call into Lua has a work limit and the state has a memory limit (`ScriptLimits`,
+D-064). Work is counted in VM instructions, and what library and engine functions do counts too, in proportion to its
+size: an endless loop is reported wherever it runs, and so is one call that takes too long. A world holds at most a
+million entities; spawning into a full world is an error.
 
 ## Testing
 

@@ -325,6 +325,8 @@ return {
 	CHECK(fixture.Scene->GetRandom().NextFloat01() == expected.NextFloat01());
 
 	CHECK(Contains(fixture.EvalError("(...).Random:Range(2, 1)"), "Random:Range: min (2) is greater than max (1)"));
+	CHECK(Contains(fixture.EvalError("(...).Random:Range(-1/0, 1/0)"), "is not a range of finite floats"));
+	CHECK(Contains(fixture.EvalError("(...).Random:Range(-3e38, 3e38)"), "is not a range of finite floats"));
 	CHECK(Contains(fixture.EvalError("(...).Random:Int(2, 1)"), "Random:Int: min (2) is greater than max (1)"));
 	CHECK(Contains(
 		fixture.EvalError("(...).Random:Bool('often')"),

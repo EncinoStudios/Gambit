@@ -56,9 +56,13 @@ namespace Gambit
 
 		// ---- Entities ----
 
-		// UUID from GenerateUUID. An empty name becomes "Entity".
+		// How many entities a world can hold (EnTT has 20 bits for the index of an entity).
+		static constexpr size_t MaxEntities = 1'000'000;
+
+		// UUID from GenerateUUID. An empty name becomes "Entity". Fails (returns a null Entity, logs an error) when the
+		// world is full.
 		Entity CreateEntity(std::string_view name = {});
-		// Fails (returns a null Entity, logs an error) for the null UUID or one that is taken.
+		// Fails like CreateEntity, and for the null UUID or one that is taken.
 		[[nodiscard]] Entity CreateEntityWithUUID(UUID uuid, std::string_view name = {});
 		// Destroys the entity and all its descendants and detaches it from its parent.
 		void DestroyEntity(Entity entity);
@@ -70,6 +74,11 @@ namespace Gambit
 		// history). A null Entity when none has it.
 		[[nodiscard]] Entity FindEntityByName(std::string_view name);
 		[[nodiscard]] size_t GetEntityCount() const noexcept { return m_EntityMap.size(); }
+		// How many more entities can be created.
+		[[nodiscard]] size_t GetFreeEntityCount() const noexcept;
+		// Lowers how many entities the world can hold (at most MaxEntities); the ones it has stay. Copied by Copy.
+		void SetEntityLimit(size_t limit) noexcept;
+		[[nodiscard]] size_t GetEntityLimit() const noexcept { return m_EntityLimit; }
 		// Every entity's UUID, ascending.
 		[[nodiscard]] std::vector<UUID> GetEntityUUIDs() const;
 
@@ -194,6 +203,7 @@ namespace Gambit
 
 		Random m_Random;
 		uint64_t m_Seed = 0;
+		size_t m_EntityLimit = MaxEntities;
 		uint64_t m_Tick = 0;
 		double m_Time = 0.0;
 		float m_DeltaTime = 0.0f;

@@ -764,4 +764,12 @@ TEST_CASE("Renderer: ModelUtils::Instantiate turns a model's nodes into entities
 	World other(project.Types.Registry);
 	Entity stranger = other.CreateEntity("Stranger");
 	CHECK_FALSE(ModelUtils::Instantiate(world, *model, stranger).HasValue());
+
+	// All of the nodes and the root must fit.
+	const size_t before = world.GetEntityCount();
+	world.SetEntityLimit(before + model->GetNodes().size());
+	CHECK_FALSE(ModelUtils::Instantiate(world, *model).HasValue());
+	CHECK(world.GetEntityCount() == before);
+	world.SetEntityLimit(before + model->GetNodes().size() + 1);
+	CHECK(ModelUtils::Instantiate(world, *model).HasValue());
 }

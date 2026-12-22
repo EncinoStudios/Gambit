@@ -404,6 +404,11 @@ TEST_CASE("Serialization: spawning invalid data fails without changing the world
 	foreign.Parent = Hierarchy().Root;
 	CHECK(spawnError({ entity(1) }, foreign).find("not a valid entity") != std::string::npos);
 
+	// All of the entities must fit.
+	world.SetEntityLimit(2);
+	CHECK(spawnError({ entity(1), entity(2) }).find("the world is full") != std::string::npos);
+	world.SetEntityLimit(World::MaxEntities);
+
 	// Hierarchy checks work without a world, too.
 	CHECK(ValidateEntityHierarchy(std::vector<EntityData>{ entity(1), entity(2, 1) }).HasValue());
 	CHECK_FALSE(ValidateEntityHierarchy(std::vector<EntityData>{ entity(1), entity(2, 7) }).HasValue());

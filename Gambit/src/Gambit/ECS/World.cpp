@@ -54,6 +54,7 @@ namespace Gambit
 		World& destination = *copy;
 		destination.m_Random = source.m_Random;
 		destination.m_Seed = source.m_Seed;
+		destination.m_EntityLimit = source.m_EntityLimit;
 		destination.m_Tick = source.m_Tick;
 		destination.m_Time = source.m_Time;
 		destination.m_DeltaTime = source.m_DeltaTime;
@@ -119,6 +120,11 @@ namespace Gambit
 			GB_CORE_ERROR("World: UUID {} is already used by another entity", uuid.ToString());
 			return {};
 		}
+		if (GetFreeEntityCount() == 0)
+		{
+			GB_CORE_ERROR("World: the world is full ({} entities)", GetEntityCount());
+			return {};
+		}
 
 		const entt::entity handle = m_Registry.create();
 		m_Registry.emplace<IDComponent>(handle, uuid);
@@ -151,6 +157,17 @@ namespace Gambit
 			m_Registry.destroy(*handle);
 		}
 		m_SuspendInactiveUpdates = false;
+	}
+
+	size_t World::GetFreeEntityCount() const noexcept
+	{
+		return m_EntityLimit - std::min(m_EntityLimit, GetEntityCount());
+	}
+
+	void World::SetEntityLimit(size_t limit) noexcept
+	{
+		static_assert(MaxEntities <= entt::entt_traits<entt::entity>::entity_mask);
+		m_EntityLimit = std::min(limit, MaxEntities);
 	}
 
 	Entity World::TryGetEntity(UUID uuid)

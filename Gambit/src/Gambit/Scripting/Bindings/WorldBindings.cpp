@@ -198,6 +198,10 @@ namespace Gambit
 			ScriptEngine& engine = *self.Engine;
 			World& world = GetWorld(self);
 			CountScriptWork(engine, SpawnWork);
+			if (world.GetFreeEntityCount() == 0)
+			{
+				ThrowScriptError("World:Spawn: the world is full ({} entities)", world.GetEntityCount());
+			}
 			if (args.size() > 2)
 			{
 				ThrowScriptError(
@@ -298,8 +302,13 @@ namespace Gambit
 			{
 				ThrowScriptError("Random:Range: min ({}) is greater than max ({})", minimum, maximum);
 			}
-			return static_cast<double>(
-				GetRandom(self).RangeFloat(static_cast<float>(minimum), static_cast<float>(maximum)));
+			const auto low = static_cast<float>(minimum);
+			const auto high = static_cast<float>(maximum);
+			if (!std::isfinite(high - low))
+			{
+				ThrowScriptError("Random:Range: {} to {} is not a range of finite floats", minimum, maximum);
+			}
+			return static_cast<double>(GetRandom(self).RangeFloat(low, high));
 		}
 
 		int64_t RandomInt(const ScriptRandom& self, int64_t minimum, int64_t maximum)

@@ -192,6 +192,16 @@ end
 	CHECK(fixture.Eval("return 1 + 1") == ScriptValue(int64_t{ 2 }));
 }
 
+TEST_CASE("Scripting: a script that keeps spawning gets an error when the world is full")
+{
+	ScriptFixture fixture;
+	fixture.Create();
+	fixture.Scene->SetEntityLimit(100);
+	CHECK(Contains(
+		fixture.EvalError("while true do (...):Spawn('Leak') end"), "World:Spawn: the world is full (100 entities)"));
+	CHECK(fixture.Scene->GetEntityCount() == 100);
+}
+
 TEST_CASE("Scripting: queries that a script keeps count against its memory")
 {
 	ScriptFixture fixture;

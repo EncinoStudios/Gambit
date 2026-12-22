@@ -38,6 +38,12 @@ namespace Gambit::ModelUtils
 		{
 			return Error("the parent entity does not exist in this world");
 		}
+		if (model.GetNodes().size() >= world.GetFreeEntityCount())
+		{
+			return Error::Format(
+				"the world is full: the {} nodes of the model and their root do not fit (it can hold {} entities)",
+				model.GetNodes().size(), world.GetEntityLimit());
+		}
 		const auto create = [&](std::string_view entityName) {
 			return options.Ids == UUIDMode::Random ? world.CreateEntityWithUUID(UUID::Generate(), entityName)
 												   : world.CreateEntity(entityName);

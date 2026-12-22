@@ -403,6 +403,9 @@ between runs.
   in those, so `luaL_ref`, `luaL_checkstack` and `lua_pushfstring` of engine code are exempt from the cap (macros in
   `LuaUser.h`). What they add still counts, so the script fails at its next allocation; no number of references is
   reserved.
+- *A world can be full.* It holds `World::MaxEntities` (one million) entities, because EnTT ends the process when its 20-bit
+  index runs out. Creating more is an error, which `World:Spawn` and `World:Instantiate` raise. The memory cap covers the
+  Lua state only: what a script stores in components is bounded per call by its work, and over time by nothing else.
 - *The engine's types are sealed.* Assigning to a type (`Vec3.Dot = f`) is an error, `getmetatable` of an engine value is
   `false`, and a value whose `__gc` a script called is a "destroyed" value that no function accepts.
 - *Nothing depends on addresses or the collector.* Objects carry a serial number, which hashes them as table keys (so

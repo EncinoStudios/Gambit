@@ -140,6 +140,38 @@ TEST_CASE("ECS: entities with given UUIDs")
 	CheckConsistent(world);
 }
 
+TEST_CASE("ECS: a full world refuses more entities")
+{
+	TypeRegistry registry;
+	RegisterTestTypes(registry);
+	World world(registry);
+	CHECK(world.GetFreeEntityCount() == World::MaxEntities);
+	world.SetEntityLimit(World::MaxEntities + 1);
+	CHECK(world.GetEntityLimit() == World::MaxEntities);
+
+	Entity first = world.CreateEntity("First");
+	world.SetEntityLimit(2);
+	CHECK(world.GetFreeEntityCount() == 1);
+	CHECK(world.CreateEntity("Second").IsValid());
+
+	const Tests::ScopedLogCapture log;
+	const UUID deferred = world.GetCommandBuffer().CreateEntity("Deferred");
+	CHECK(world.GetCommandBuffer().Flush().Skipped == 1);
+	CHECK_FALSE(world.ContainsEntity(deferred));
+	CHECK_FALSE(world.CreateEntity("Third").IsValid());
+	CHECK(log.Contains(LogLevel::Error, "the world is full (2 entities)"));
+	CHECK(World::Copy(world)->GetEntityLimit() == 2);
+
+	// Lowering the limit keeps the entities; destroying them makes room again.
+	world.SetEntityLimit(1);
+	CHECK(world.GetEntityCount() == 2);
+	CHECK(world.GetFreeEntityCount() == 0);
+	world.SetEntityLimit(2);
+	world.DestroyEntity(first);
+	CHECK(world.CreateEntity("Third").IsValid());
+	CheckConsistent(world);
+}
+
 TEST_CASE("ECS: components are added, read and removed through the entity")
 {
 	TypeRegistry registry;

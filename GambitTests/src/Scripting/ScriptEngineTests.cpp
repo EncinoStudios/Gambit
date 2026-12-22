@@ -239,6 +239,11 @@ TEST_CASE("Scripting: math.random draws from the world's random generator")
 	fixture.Eval("math.randomseed(7)");
 	CHECK(fixture.Scene->GetRandom().GetState() == Random(7).GetState());
 	CHECK(Contains(fixture.EvalError("math.randomseed()"), "needs a seed"));
+	// Converting these to an integer would give different seeds on different processors.
+	for (const char* seed : { "1e300", "-1/0", "0/0" })
+	{
+		CHECK(Contains(fixture.EvalError(std::format("math.randomseed({})", seed)), "not in the range of an integer"));
+	}
 	CHECK(Contains(fixture.EvalError("return math.random(3, 1)"), "interval is empty"));
 }
 

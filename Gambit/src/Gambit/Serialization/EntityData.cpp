@@ -571,6 +571,12 @@ namespace Gambit
 		{
 			return Error("SpawnEntities: the parent is not a valid entity of this world");
 		}
+		if (count > world.GetFreeEntityCount())
+		{
+			return Error::Format(
+				"the world is full: {} entities do not fit (it has {} and can hold {})", count, world.GetEntityCount(),
+				world.GetEntityLimit());
+		}
 		Result<Hierarchy> structure = ResolveHierarchy(&world, entities, options.Ids == UUIDMode::Keep);
 		if (!structure)
 		{

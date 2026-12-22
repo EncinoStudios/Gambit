@@ -45,7 +45,7 @@ namespace Gambit::Gpu
 		glm::vec4 PositionType{ 0.0f };
 		glm::vec4 DirectionRange{ 0.0f };
 		glm::vec4 Color{ 0.0f };
-		glm::vec4 Spot{ 0.0f };
+		glm::vec4 Spot{ 0.0f };                      // x, y: the cone; z: how much of its shadow shows
 		glm::vec4 Shadow{ -1.0f, 0.0f, 0.0f, 0.0f }; // x: its shadow maps (-1: none), y: filter, z, w: sizes
 	};
 	static_assert(sizeof(Light) == 80);
@@ -74,8 +74,9 @@ namespace Gambit::Gpu
 	struct ShadowSlice
 	{
 		glm::mat4 WorldToShadow{ 1.0f };
-		glm::vec4 Params{ 0.0f }; // cascades: x texel size, y depth range, z far view depth; local: x texel size per
-		                          // unit of distance
+		// Cascades: x texel size, y depth range, z far view depth, w the smallest difference of depth the map holds.
+		// Local lights: x texel size per unit of distance, y the distance of the nearest caster along the face's axis.
+		glm::vec4 Params{ 0.0f };
 	};
 	static_assert(sizeof(ShadowSlice) == 80);
 

@@ -9,15 +9,14 @@ const uint ShadowFilterPcss = 1u;
 const float GoldenAngle = 2.39996323;
 // The steepest slope that the slope-scaled bias grows with.
 const float MaxBiasSlope = 5.0;
-// The steepest slope (as a tangent) of the receiver that a filter follows with its reference depth.
-const float MaxReceiverSlope = 20.0;
 // The widest filter of a cascade, as a share of the map (ShadowFilterCap): the margin the maps have around the view.
 const float CascadeFilterCap = 1.0 / 32.0;
 
 struct ShadowSlice
 {
 	mat4 WorldToShadow;
-	vec4 Params; // cascades: x texel size, y depth range, z far view depth
+	vec4 Params; // cascades: x texel size, y depth range, z far view depth, w smallest difference of depth;
+	             // local lights: x texel size per unit of distance, y distance of the nearest caster
 };
 
 layout(set = 2, binding = 0) uniform ShadowConstants
@@ -39,8 +38,8 @@ layout(set = 2, binding = 3) uniform texture2DArray u_LocalMaps;
 layout(set = 2, binding = 4) uniform sampler u_ShadowSampler; // nearest, clamped
 
 const uint MaxCascadeSlices = 4u; // the slices of local lights start here
-// The widest filter and blocker search of a local light's map, in texels.
-const float LocalFilterCap = 32.0;
+// The widest filter and blocker search of a local light's map, as a share of the map's side.
+const float LocalFilterCap = 1.0 / 16.0;
 
 // A rotation per pixel without patterns that the eye picks up (interleaved gradient noise, Jimenez 2014). It does not
 // change over time, so a picture is a function of the scene alone.
@@ -65,7 +64,8 @@ void Basis(vec3 normal, out vec3 tangent, out vec3 bitangent)
 	bitangent = cross(normal, tangent);
 }
 
-// How much of the bilinear footprint at `uv` lies at least as near the light as what the map holds there.
+// How much of the bilinear footprint at `uv` lies at least as near the light as what the map holds there. Below the
+// depths the map can hold (a filter's sample can lie there) only what it holds counts, not the empty texels.
 float GatherLit(texture2DArray maps, vec2 uv, float layer, float reference)
 {
 	vec2 size = vec2(textureSize(sampler2DArray(maps, u_ShadowSampler), 0).xy);
@@ -74,7 +74,7 @@ float GatherLit(texture2DArray maps, vec2 uv, float layer, float reference)
 	vec2 f = texel - base;
 	// Gathered at the corner the four texels share, so that the hardware picks exactly these.
 	vec4 lit = vec4(lessThanEqual(
-		textureGather(sampler2DArray(maps, u_ShadowSampler), vec3((base + 1.0) / size, layer), 0), vec4(reference)));
+		textureGather(sampler2DArray(maps, u_ShadowSampler), vec3((base + 1.0) / size, layer), 0), vec4(max(reference, 0.0))));
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
@@ -99,8 +99,7 @@ float PlaneShift(vec3 offset, vec3 normal, float NoL)
 	{
 		return 0.0;
 	}
-	float limit = MaxReceiverSlope * length(offset);
-	return clamp(-dot(offset, normal) / max(NoL, 1e-4), -limit, limit);
+	return -dot(offset, normal) / max(NoL, 1e-4);
 }
 
 // The share of the sun that cascade `index` lets through to `position` on a surface with the normal `normal`.
@@ -115,7 +114,7 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 	float sine = sqrt(1.0 - cosine * cosine);
 	float slope = min(sine / max(cosine, 1e-3), MaxBiasSlope);
 	vec3 origin = position + normal * (u_Shadow.Bias.z * texel * sine);
-	float bias = texel * (u_Shadow.Bias.x + u_Shadow.Bias.y * slope) / range;
+	float bias = texel * (u_Shadow.Bias.x + u_Shadow.Bias.y * slope) / range + slice.Params.w;
 
 	vec3 tangent;
 	vec3 bitangent;
@@ -145,7 +144,7 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 				continue;
 			}
 			float stored = textureLod(sampler2DArray(u_CascadeMaps, u_ShadowSampler), vec3(at.xy, layer), 0.0).r;
-			if (stored > at.z + bias)
+			if (stored > max(at.z + bias, 0.0))
 			{
 				distanceSum += (stored - at.z) * range;
 				blockers += 1.0;
@@ -159,16 +158,22 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 		radius = clamp(spread * distanceSum / blockers, 0.5 * texel, cap);
 	}
 
+	// What lies beside the map says nothing about the light.
 	uint count = u_Shadow.Samples.x;
 	float lit = 0.0;
+	float taps = 0.0;
 	for (uint i = 0u; i < count; ++i)
 	{
 		vec2 disk = VogelDisk(i, count, rotation) * radius;
 		vec3 offset = tangent * disk.x + bitangent * disk.y;
 		vec3 at = ProjectShadow(slice.WorldToShadow, origin + offset + toSun * PlaneShift(offset, normal, NoL));
-		lit += InsideMap(at.xy) ? GatherLit(u_CascadeMaps, at.xy, layer, at.z + bias) : 1.0;
+		if (InsideMap(at.xy))
+		{
+			lit += GatherLit(u_CascadeMaps, at.xy, layer, at.z + bias);
+			taps += 1.0;
+		}
 	}
-	return lit / float(count);
+	return taps > 0.0 ? lit / taps : 1.0;
 }
 
 // The cascade of a view depth; the number of cascades beyond the last one.
@@ -290,7 +295,7 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 	vec3 tangent;
 	vec3 bitangent;
 	Basis(toLight, tangent, bitangent);
-	float cap = LocalFilterCap * texel;
+	float cap = LocalFilterCap * float(textureSize(sampler2DArray(u_LocalMaps, u_ShadowSampler), 0).x) * texel;
 	float radius = min(shadow.z, cap);
 	float rotation = 2.0 * 3.14159265 * InterleavedGradientNoise(pixel);
 
@@ -298,7 +303,10 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 	// shadow.w * (d - b) / b at the receiver.
 	if (uint(shadow.y) == ShadowFilterPcss)
 	{
-		float search = clamp(shadow.w * (centre.Along - centre.Near) / centre.Along, texel, cap);
+		// The nearest caster makes the widest penumbra. Half way at the most: around the light may be casters whose
+		// distance is not known, and a search over all that they could shade would miss the thin ones.
+		float nearest = min(u_Slices.Slices[centre.Slice].Params.y, 0.5 * centre.Along);
+		float search = clamp(shadow.w * max(centre.Along - nearest, 0.0) / nearest, texel, cap);
 		uint searches = u_Shadow.Samples.y;
 		float distanceSum = 0.0;
 		float blockers = 0.0;
@@ -328,19 +336,23 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 		radius = clamp(shadow.w * (centre.Along - blocker) / blocker, 0.5 * texel, cap);
 	}
 
+	// A spot light's map ends at its cone: counting what lies beyond as lit would light the shadows at the cone's edge.
 	uint count = u_Shadow.Samples.x;
 	float lit = 0.0;
+	float taps = 0.0;
 	for (uint i = 0u; i < count; ++i)
 	{
 		vec2 disk = VogelDisk(i, count, rotation) * radius;
 		vec3 through = origin + tangent * disk.x + bitangent * disk.y;
 		LocalSample tap =
 			ProjectLocal(base, spot, lightPosition, OnReceiver(lightPosition, origin, normal, through), biasInTexels);
-		lit += tap.Along > tap.Near && InsideMap(tap.At.xy)
-			? GatherLit(u_LocalMaps, tap.At.xy, float(tap.Slice - MaxCascadeSlices), tap.At.z)
-			: 1.0;
+		if (tap.Along > tap.Near && InsideMap(tap.At.xy))
+		{
+			lit += GatherLit(u_LocalMaps, tap.At.xy, float(tap.Slice - MaxCascadeSlices), tap.At.z);
+			taps += 1.0;
+		}
 	}
-	return lit / float(count);
+	return taps > 0.0 ? lit / taps : 1.0;
 }
 
 #endif

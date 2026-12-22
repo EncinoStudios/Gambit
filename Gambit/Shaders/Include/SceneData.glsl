@@ -37,7 +37,7 @@ struct GpuLight
 	vec4 PositionType;   // xyz: world position (point, spot); w: light type
 	vec4 DirectionRange; // xyz: unit direction the light travels (directional, spot); w: range (0: unlimited)
 	vec4 Color;          // rgb: color times intensity times exposure
-	vec4 Spot;           // x: cos(outer angle), y: 1 / max(cos(inner) - cos(outer), 1e-4)
+	vec4 Spot;           // x: cos(outer angle), y: 1 / max(cos(inner) - cos(outer), 1e-4), z: how much of its shadow shows
 	vec4 Shadow;         // x: its shadow maps (-1: none), y: filter, z: PCF radius, w: source size (Shadows.glsl)
 };
 

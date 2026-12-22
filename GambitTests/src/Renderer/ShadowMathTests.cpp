@@ -143,8 +143,33 @@ TEST_CASE("Renderer: cascades take the casters that can shade them and reach up 
 	REQUIRE(cascades.size() == 1);
 	CHECK(cascades[0].Casters == std::vector<uint32_t>{ 0, 1 });
 	const float above = (cascades[0].WorldToShadow * glm::vec4(0.0f, 501.0f, -10.0f, 1.0f)).z;
-	CHECK(above == doctest::Approx(1.0f));
+	CHECK(above == doctest::Approx(1.0f).epsilon(0.001)); // a texel to spare
 	CHECK(cascades[0].DepthRange > 500.0f);
+}
+
+TEST_CASE("Renderer: a ground far larger than the view does not stretch the cascades' depths")
+{
+	ShadowSettings settings;
+	settings.CascadeCount = 1;
+	settings.Distance = 20.0f;
+	const glm::vec3 sun = glm::normalize(glm::vec3(1.0f, -1.0f, 0.0f));
+	const glm::mat4 view = LookAt(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, 5.0f, -10.0f));
+	// 200 km across: its far end reaches 70 km further towards the slanted sun than the part below the view.
+	const AABB ground{ glm::vec3(-1e5f, -0.5f, -1e5f), glm::vec3(1e5f, 0.0f, 1e5f) };
+	const std::vector<ShadowCascade> alone = ComputeCascades(view, Projection(), sun, settings, {});
+	const std::vector<ShadowCascade> on = ComputeCascades(view, Projection(), sun, settings, std::array{ ground });
+	REQUIRE(alone.size() == 1);
+	REQUIRE(on.size() == 1);
+	CHECK(on[0].Casters == std::vector<uint32_t>{ 0 });
+	CHECK(on[0].DepthRange < 2.0f * alone[0].DepthRange);
+	// A caster that crosses the map's edge counts with its part above the map: a bar rising to the left, of which
+	// only the end reaches over the view, is as high as that end.
+	const AABB bar{ glm::vec3(-1000.0f, 90.0f, -11.0f), glm::vec3(-95.0f, 91.0f, -9.0f) };
+	const std::vector<ShadowCascade> under = ComputeCascades(view, Projection(), sun, settings, std::array{ bar });
+	REQUIRE(under[0].Casters.size() == 1);
+	const float top = (under[0].WorldToShadow * glm::vec4(-95.0f, 91.0f, -10.0f, 1.0f)).z;
+	CHECK(top > 0.5f);
+	CHECK(top < 1.0f);
 }
 
 TEST_CASE("Renderer: shadow settings are kept within their ranges")
@@ -194,7 +219,7 @@ TEST_CASE("Renderer: the six maps of a point light cover every direction and tak
 	casters.push_back(box(light + glm::vec3(20.0f, 0.0f, 0.0f))); // out of range
 	const LocalShadow shadow = ComputePointShadow(light, 10.0f, 512, casters);
 	REQUIRE(shadow.Faces.size() == 6);
-	CHECK(shadow.Near == doctest::Approx(0.02f));
+	CHECK(shadow.Near == 0.001f);
 	// 90 degrees and two texels on either side.
 	CHECK(shadow.TexelPerDistance == doctest::Approx(2.0f * (1.0f + 4.0f / 512.0f) / 512.0f));
 	for (uint32_t face = 0; face < 6; ++face)
@@ -210,8 +235,27 @@ TEST_CASE("Renderer: the six maps of a point light cover every direction and tak
 		CHECK(clip.w == doctest::Approx(5.0f));
 		CHECK(std::abs(clip.x / clip.w) < 1.0f);
 		CHECK(std::abs(clip.y / clip.w) < 1.0f);
-		CHECK(clip.z / clip.w == doctest::Approx(0.02f / 5.0f));
+		CHECK(clip.z / clip.w == doctest::Approx(0.001f / 5.0f));
+		// The box starts 2.9 away along the axis; in the map's corners less of a ray's length counts along the axis.
+		CHECK(shadow.Faces[face].NearestCaster <= 2.9f);
+		CHECK(shadow.Faces[face].NearestCaster > 2.9f / 1.8f);
 	}
+	// A room around the light says nothing about how near its walls are; the box within it still counts.
+	const AABB room{ light - glm::vec3(5.0f), light + glm::vec3(5.0f) };
+	const LocalShadow inside = ComputePointShadow(light, 0.0f, 512, std::array{ room, casters[0] });
+	CHECK(inside.Faces[0].Casters.size() == 2);
+	CHECK(inside.Faces[0].NearestCaster == shadow.Faces[0].NearestCaster);
+	CHECK(inside.Faces[1].Casters.size() == 1);
+	CHECK(inside.Faces[1].NearestCaster == std::numeric_limits<float>::max());
+}
+
+TEST_CASE("Renderer: a local light's shadow fades as another light draws level with it")
+{
+	CHECK(LocalShadowStrength(1.0f, 0.0f) == 1.0f);
+	CHECK(LocalShadowStrength(5.0f, 1.0f) == 1.0f);
+	CHECK(LocalShadowStrength(1.0f, 1.0f) == 0.0f);
+	CHECK(LocalShadowStrength(1.1f, 1.0f) == doctest::Approx(0.5f));
+	CHECK(LocalShadowStrength(1.0001f, 1.0f) < 0.001f);
 }
 
 TEST_CASE("Renderer: a spot light's map covers its cone")

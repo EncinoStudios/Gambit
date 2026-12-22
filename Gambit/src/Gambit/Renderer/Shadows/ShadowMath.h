@@ -44,7 +44,8 @@ namespace Gambit
 		float SplitFar = 0.0f;
 		float TexelSize = 0.0f;  // world units per texel
 		float DepthRange = 0.0f; // world units from depth 0 to depth 1
-		// The casters that can throw a shadow into the map (indices into the bounds given).
+		// The casters that can throw a shadow into the map (indices into the bounds given), as high as DepthRange
+		// reaches.
 		std::vector<uint32_t> Casters;
 	};
 
@@ -62,6 +63,9 @@ namespace Gambit
 	{
 		glm::mat4 WorldToShadow{ 1.0f };
 		std::vector<uint32_t> Casters; // indices of the casters in this face and within the light's range
+		// No caster of the map is nearer than this along the face's axis, but for those whose bounds hold the light (a
+		// room, a lamp's shade): bounds say nothing about those. The largest float when no other is left.
+		float NearestCaster = 0.0f;
 	};
 
 	struct LocalShadow
@@ -77,4 +81,9 @@ namespace Gambit
 		std::span<const AABB> casters);
 	[[nodiscard]] LocalShadow
 	ComputePointShadow(const glm::vec3& position, float range, uint32_t resolution, std::span<const AABB> casters);
+
+	// How much of a point or spot light's shadow shows (0..1) when the budget has no room for a light that matters
+	// `leftOut` (0: every light has room) while this one matters `score`. Shadows fade out as the two draw level, so
+	// that none appears or vanishes at once when lights trade places; lights that tie for the last place show none.
+	[[nodiscard]] float LocalShadowStrength(float score, float leftOut) noexcept;
 }

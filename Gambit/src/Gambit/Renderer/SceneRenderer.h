@@ -72,6 +72,7 @@ namespace Gambit
 			glm::vec3 Position{ 0.0f };
 			glm::vec3 Direction{ 0.0f, 0.0f, -1.0f };
 			float Range = 0.0f;
+			float Presence = 1.0f;   // how far its sphere reaches into the view: 0 at the edge, 1 when it is in view
 			float OuterAngle = 0.0f; // radians
 			float Strength = 0.0f;   // pre-exposed luminance of the light's intensity
 			ShadowFilter Filter = ShadowFilter::PCF;
@@ -204,7 +205,13 @@ namespace Gambit
 			std::vector<Gpu::ShadowSlice> Slices;
 			std::vector<ShadowMapDraw> Maps;
 			std::vector<LocalShadow> Locals;
-			std::vector<std::pair<uint32_t, glm::vec4>> LightShadows; // (light, its Gpu::Light::Shadow)
+			struct LightShadow
+			{
+				uint32_t Light = 0; // into PackedLights::Lights
+				glm::vec4 Shadow{ 0.0f };
+				float Strength = 1.0f;
+			};
+			std::vector<LightShadow> LightShadows;
 		};
 		[[nodiscard]] ShadowFrame PlanShadows(
 			const RenderScene& scene, const RenderView& view, float alpha, const PackedLights& lights,

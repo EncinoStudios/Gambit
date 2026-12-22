@@ -520,13 +520,24 @@ namespace Gambit
 			}
 			packed.Lights.push_back(light);
 		};
-		const auto visible = [&](const glm::vec3& position, float range) {
-			if (frustum != nullptr && range > 0.0f && !frustum->Intersects(position, range))
+		// How far a light's sphere reaches into the view, as a share of its range: 1 when the light itself is in view,
+		// 0 at the edge of the view; negative when the light is culled.
+		const auto presenceOf = [&](const glm::vec3& position, float range) {
+			if (frustum == nullptr || range <= 0.0f)
+			{
+				return 1.0f;
+			}
+			if (!frustum->Intersects(position, range))
 			{
 				++packed.Culled;
-				return false;
+				return -1.0f;
 			}
-			return true;
+			float inside = range;
+			for (const glm::vec4& plane : frustum->Planes)
+			{
+				inside = std::min(inside, glm::dot(glm::vec3(plane), position) + plane.w + range);
+			}
+			return std::max(inside, 0.0f) / range;
 		};
 		const auto addLocal = [&](PackedLights::LocalCaster caster) {
 			caster.Strength =
@@ -559,7 +570,8 @@ namespace Gambit
 		{
 			const glm::mat4 transform = spot.Transform.Interpolate(alpha);
 			const float range = std::max(spot.Light.Range, 0.0f);
-			if (!visible(GetPosition(transform), range))
+			const float presence = presenceOf(GetPosition(transform), range);
+			if (presence < 0.0f)
 			{
 				continue;
 			}
@@ -583,6 +595,7 @@ namespace Gambit
 				           .Position = GetPosition(transform),
 				           .Direction = GetForward(transform),
 				           .Range = range,
+				           .Presence = presence,
 				           .OuterAngle = outer,
 				           .Filter = spot.Light.Filter,
 				           .Softness = spot.Light.ShadowSoftness,
@@ -593,7 +606,8 @@ namespace Gambit
 		{
 			const glm::mat4 transform = point.Transform.Interpolate(alpha);
 			const float range = std::max(point.Light.Range, 0.0f);
-			if (!visible(GetPosition(transform), range))
+			const float presence = presenceOf(GetPosition(transform), range);
+			if (presence < 0.0f)
 			{
 				continue;
 			}
@@ -609,6 +623,7 @@ namespace Gambit
 				addLocal({ .Index = static_cast<uint32_t>(before),
 				           .Position = GetPosition(transform),
 				           .Range = range,
+				           .Presence = presence,
 				           .Filter = point.Light.Filter,
 				           .Softness = point.Light.ShadowSoftness,
 				           .SourceRadius = point.Light.SourceRadius });
@@ -832,14 +847,16 @@ namespace Gambit
 			frame.Requirements.CascadeResolution = settings.Resolution;
 			frame.Requirements.CascadeFormat =
 				settings.DepthFormat == ShadowDepthFormat::D16 ? nvrhi::Format::D16 : nvrhi::Format::D32;
+			const float depthStep = settings.DepthFormat == ShadowDepthFormat::D16 ? 1.0f / 65535.0f : 0.0f;
 			for (uint32_t index = 0; index < frame.Cascades.size(); ++index)
 			{
 				const ShadowCascade& cascade = frame.Cascades[index];
-				frame.Slices.push_back({ cascade.WorldToShadow,
-				                         glm::vec4(cascade.TexelSize, cascade.DepthRange, cascade.SplitFar, 0.0f) });
+				frame.Slices.push_back(
+					{ cascade.WorldToShadow,
+				      glm::vec4(cascade.TexelSize, cascade.DepthRange, cascade.SplitFar, depthStep) });
 				frame.Maps.push_back({ false, index, cascade.WorldToShadow, cascade.Casters });
 			}
-			frame.LightShadows.emplace_back(lights.SunIndex, glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
+			frame.LightShadows.push_back({ lights.SunIndex, glm::vec4(0.0f), 1.0f });
 		}
 		PlanLocalShadows(frame, settings, view, lights);
 		return frame;
@@ -852,25 +869,22 @@ namespace Gambit
 		{
 			return;
 		}
-		// The budget goes to the lights that matter most to this view: bright and near the camera.
-		const glm::vec3 eye = glm::vec3(glm::inverse(view.View)[3]);
+		// The budget goes to the lights that matter most to this view: bright, near the camera and well within the
+		// view.
+		const glm::vec3 eye = view.GetPosition();
 		std::vector<std::pair<float, const PackedLights::LocalCaster*>> ranked;
 		for (const PackedLights::LocalCaster& light : lights.LocalCasters)
 		{
 			const glm::vec3 away = light.Position - eye;
-			ranked.emplace_back(light.Strength / std::max(glm::dot(away, away), 1.0f), &light);
+			ranked.emplace_back(light.Strength * light.Presence / std::max(glm::dot(away, away), 1.0f), &light);
 		}
 		std::ranges::stable_sort(ranked, std::ranges::greater{}, [](const auto& entry) { return entry.first; });
 
-		uint32_t shadowed = 0;
-		uint32_t layers = 0;
-		frame.Slices.resize(MaxCascades);
+		// One more than the budget: how much of a shadow shows depends on the best light left out.
+		std::vector<std::tuple<float, const PackedLights::LocalCaster*, LocalShadow>> kept;
+		float leftOut = 0.0f;
 		for (const auto& [score, light] : ranked)
 		{
-			if (shadowed == settings.MaxLocalLights)
-			{
-				break;
-			}
 			LocalShadow shadow = light->Spot
 				? ComputeSpotShadow(
 					  light->Position, light->Direction, light->OuterAngle, light->Range, settings.LocalResolution,
@@ -881,20 +895,38 @@ namespace Gambit
 			{
 				continue;
 			}
-			frame.Locals.push_back(std::move(shadow));
-			const LocalShadow& kept = frame.Locals.back();
-			frame.LightShadows.emplace_back(
-				light->Index,
-				glm::vec4(
-					static_cast<float>(MaxCascades + layers), static_cast<float>(light->Filter),
-					Bounded(light->Softness, 0.0f, 10.0f, PointLightComponent{}.ShadowSoftness),
-					Bounded(light->SourceRadius, 0.0f, 10.0f, PointLightComponent{}.SourceRadius)));
-			for (const LocalShadowFace& face : kept.Faces)
+			if (kept.size() == settings.MaxLocalLights)
 			{
-				frame.Slices.push_back({ face.WorldToShadow, glm::vec4(kept.TexelPerDistance, 0.0f, 0.0f, 0.0f) });
+				leftOut = score;
+				break;
+			}
+			kept.emplace_back(score, light, std::move(shadow));
+		}
+
+		uint32_t layers = 0;
+		frame.Slices.resize(MaxCascades);
+		for (auto& [score, light, shadow] : kept)
+		{
+			const float strength = LocalShadowStrength(score, leftOut);
+			if (strength <= 0.0f)
+			{
+				continue;
+			}
+			frame.LightShadows.push_back(
+				{ light->Index,
+			      glm::vec4(
+					  static_cast<float>(MaxCascades + layers), static_cast<float>(light->Filter),
+					  Bounded(light->Softness, 0.0f, 10.0f, PointLightComponent{}.ShadowSoftness),
+					  Bounded(light->SourceRadius, 0.0f, 10.0f, PointLightComponent{}.SourceRadius)),
+			      strength });
+			frame.Locals.push_back(std::move(shadow));
+			const LocalShadow& drawn = frame.Locals.back();
+			for (const LocalShadowFace& face : drawn.Faces)
+			{
+				frame.Slices.push_back(
+					{ face.WorldToShadow, glm::vec4(drawn.TexelPerDistance, face.NearestCaster, 0.0f, 0.0f) });
 				frame.Maps.push_back({ true, layers++, face.WorldToShadow, face.Casters });
 			}
-			++shadowed;
 		}
 		frame.Requirements.LocalLayers = layers;
 		frame.Requirements.LocalResolution = settings.LocalResolution;
@@ -1004,9 +1036,10 @@ namespace Gambit
 		constants.DebugEncodeSrgb = TonemapPass::NeedsSrgbEncoding(targetInfo.colorFormats[0]) ? 1u : 0u;
 
 		const ShadowFrame shadows = PlanShadows(scene, view, alpha, lights, post.DebugView);
-		for (const auto& [light, shadow] : shadows.LightShadows)
+		for (const ShadowFrame::LightShadow& shadow : shadows.LightShadows)
 		{
-			lights.Lights[light].Shadow = shadow;
+			lights.Lights[shadow.Light].Shadow = shadow.Shadow;
+			lights.Lights[shadow.Light].Spot.z = shadow.Strength;
 		}
 		stats.ShadowedLocalLights = static_cast<uint32_t>(shadows.Locals.size());
 		stats.Cascades = static_cast<uint32_t>(shadows.Cascades.size());

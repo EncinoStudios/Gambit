@@ -199,6 +199,52 @@ TEST_CASE("Renderer: lit surfaces do not shadow themselves at any angle of the s
 	}
 }
 
+TEST_CASE("Renderer: a wide filter follows the ground under a grazing sun" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	ground.AddSun(glm::vec3(0.0f, -1.0f, 0.0f));
+	ground.Scene.DirectionalLights[0].Light.ShadowSoftness = 0.3f;
+	ground.Scene.DirectionalLights[0].Light.LightAngularDiameter = 5.0f;
+	for (const float elevation : { 5.0f, 2.0f })
+	{
+		const float angle = glm::radians(elevation);
+		const glm::mat4 facing = Facing(glm::vec3(0.0f), glm::vec3(std::cos(angle), -std::sin(angle), 0.2f));
+		ground.Scene.DirectionalLights[0].Transform.Previous = facing;
+		ground.Scene.DirectionalLights[0].Transform.Current = facing;
+		const Image open = ground.RenderUnshadowed();
+		for (const ShadowFilter filter : { ShadowFilter::PCF, ShadowFilter::PCSS })
+		{
+			CAPTURE(elevation);
+			CAPTURE(static_cast<int>(filter));
+			ground.Scene.DirectionalLights[0].Light.Filter = filter;
+			CHECK(LargestDifference(ground.Render(), open) < 0.01f);
+		}
+	}
+}
+
+TEST_CASE(
+	"Renderer: a ground of many kilometres neither shadows itself nor blurs its shadows" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	ground.Scene.DrawItems[0] =
+		MakeDraw(MeshFactory::GetHandle(PrimitiveMesh::Plane), Place(glm::vec3(0.0f), 50000.0f), { ground.White });
+	ground.AddSun(glm::vec3(1.0f, -0.5f, 0.3f));
+	ground.Scene.DirectionalLights[0].Light.Filter = ShadowFilter::PCSS;
+	ground.Scene.Shadows.DepthFormat = ShadowDepthFormat::D16;
+	const Image open = ground.RenderUnshadowed();
+	CHECK(LargestDifference(ground.Render(), open) < 0.005f);
+	// A unit box floating one unit up: the middle of its shadow, two units along the sun per unit of height.
+	ground.Add(PrimitiveMesh::Cube, Place(glm::vec3(-3.0f, 1.5f, 0.0f)));
+	const Image shadowed = ground.Render();
+	for (float z = 0.6f; z < 1.3f; z += 0.0625f)
+	{
+		CAPTURE(z);
+		CHECK(Visibility(shadowed, open, 0.0f, z) == 0.0f);
+	}
+}
+
 TEST_CASE("Renderer: cascades join without seams over the depth of a view" * doctest::test_suite("gpu"))
 {
 	GB_GPU_TEST(device);
@@ -315,6 +361,12 @@ TEST_CASE("Renderer: the cascade view colors what each cascade shades" * doctest
 	const glm::vec4 nearest = image.GetPixel(96, 127);
 	CHECK(nearest.r == doctest::Approx(1.0f).epsilon(0.01));
 	CHECK(nearest.g == doctest::Approx(0.3f).epsilon(0.02));
+	// The front of the second box is turned away from the sun: as dark as shadow up to its top edge.
+	for (const uint32_t y : { 88u, 92u, 100u })
+	{
+		CAPTURE(y);
+		CHECK(image.GetPixel(144, y).r == doctest::Approx(0.3f).epsilon(0.02));
+	}
 	CheckGoldenTexture(device, fixture.Target, "ShadowCascades");
 
 	view.DebugView = RenderDebugView::ShadowMap;
@@ -440,18 +492,57 @@ TEST_CASE("Renderer: point and spot lights do not shadow the surfaces they light
 TEST_CASE("Renderer: PCSS penumbrae of a spot light grow with its source" * doctest::test_suite("gpu"))
 {
 	GB_GPU_TEST(device);
-	for (const float source : { 0.15f, 0.3f })
+	// The size of the source, and how far down from it to the ground the plate hangs.
+	for (const auto& [source, share] : { std::pair{ 0.15f, 0.5f }, std::pair{ 0.3f, 0.5f }, std::pair{ 0.1f, 0.25f } })
 	{
 		CAPTURE(source);
+		CAPTURE(share);
 		GroundScene ground(device);
-		ground.Add(PrimitiveMesh::Plane, Place(glm::vec3(-1.0f, 2.0f, 0.0f)));
+		ground.Add(
+			PrimitiveMesh::Plane, Place(glm::vec3(-2.0f + 2.0f * share, 4.0f - 4.0f * share, 0.0f), 2.0f * share));
 		ground.Scene.SpotLights.push_back(MakeSpot(glm::vec3(-2.0f, 4.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)));
 		ground.Scene.SpotLights[0].Light.Filter = ShadowFilter::PCSS;
 		ground.Scene.SpotLights[0].Light.SourceRadius = source;
 		ground.Scene.Shadows.FilterSamples = 64;
 		ground.Scene.Shadows.BlockerSamples = 64;
-		// The blocker is halfway: the penumbra on the ground is as large as the source.
-		CheckPenumbra(ground, source);
+		// Half way down the penumbra on the ground is as large as the source; a quarter down three times as large.
+		CheckPenumbra(ground, source * (1.0f - share) / share);
+	}
+}
+
+TEST_CASE("Renderer: no light leaks into a shadow at the edge of a spot light's cone" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	// A plate across the whole cone, close to the light: nothing of the ground beside it (x > -2) is lit.
+	const glm::vec3 light(-3.0f, 2.0f, 0.0f);
+	const glm::vec3 direction = glm::normalize(glm::vec3(1.0f, -1.0f, 0.0f));
+	ground.Add(
+		PrimitiveMesh::Plane,
+		glm::rotate(Facing(light + 0.3f * direction, direction), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+	ground.Scene.SpotLights.push_back(MakeSpot(light, direction));
+	SpotLightComponent& spot = ground.Scene.SpotLights[0].Light;
+	spot.InnerConeAngle = 40.0f;
+	spot.OuterConeAngle = 40.0f;
+	spot.ShadowSoftness = 0.2f;
+	spot.SourceRadius = 0.1f;
+	const auto brightest = [](const Image& image) {
+		float value = 0.0f;
+		for (uint32_t y = 0; y < image.GetHeight(); ++y)
+		{
+			for (uint32_t x = GroundScene::PixelOf(-2.0f, 0.0f).x; x < image.GetWidth(); ++x)
+			{
+				value = std::max(value, image.GetPixel(x, y).g);
+			}
+		}
+		return value;
+	};
+	CHECK(brightest(ground.RenderUnshadowed()) > 0.1f);
+	for (const ShadowFilter filter : { ShadowFilter::PCF, ShadowFilter::PCSS })
+	{
+		CAPTURE(static_cast<int>(filter));
+		spot.Filter = filter;
+		CHECK(brightest(ground.Render()) == 0.0f);
 	}
 }
 
@@ -482,6 +573,27 @@ TEST_CASE("Renderer: the shadow budget goes to the lights that matter most" * do
 	CHECK(render(0).ShadowDraws == 0);
 	ground.Scene.PointLights[1].Light.CastShadows = false;
 	CHECK(render(8).ShadowedLocalLights == 1);
+}
+
+TEST_CASE("Renderer: shadows do not pop when lights trade places in the budget" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	ground.Add(PrimitiveMesh::Cube, Place(glm::vec3(0.0f, 0.5f, 0.0f)));
+	ground.Scene.PointLights.push_back(MakeBulb(glm::vec3(-2.0f, 2.0f, 0.0f), 100.0f));
+	ground.Scene.PointLights.push_back(MakeBulb(glm::vec3(2.0f, 2.0f, 0.0f), 100.0f));
+	ground.Scene.Shadows.MaxLocalLights = 1;
+	const auto render = [&](float lead) {
+		ground.Scene.PointLights[0].Light.Intensity = 100.0f * lead;
+		return ground.Render();
+	};
+	// The left light a hair dimmer, level and a hair brighter than the right one: the picture hardly changes.
+	const Image level = render(1.0f);
+	CHECK(LargestDifference(render(0.999f), level) < 0.01f);
+	CHECK(LargestDifference(render(1.001f), level) < 0.01f);
+	// Clearly ahead, it casts its whole shadow (towards +x).
+	const Image ahead = render(1.5f);
+	CHECK(Visibility(ahead, ground.RenderUnshadowed(), 0.8f, 0.0f) < 0.75f);
 }
 
 TEST_CASE("Renderer: spot and point light shadows match their golden images" * doctest::test_suite("gpu"))

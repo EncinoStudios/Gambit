@@ -420,7 +420,7 @@ with nothing to cast within reach takes none. Casters are opaque and masked draw
 is no hardware depth bias and no comparison sampler (NVRHI fixes its comparison to `Less`): shaders compare gathered
 texels, biases are in texels (constant, slope-scaled, normal offset), and each filter sample follows the receiver's
 plane. Filters are a Vogel disk turned by interleaved gradient noise of the pixel (no history), at most 1/32 of a
-cascade's side (32 texels for local maps).
+cascade's side and 1/16 of a local map's (D-092 has the details of the filters and of the budget).
 
 **D-069 Ambient occlusion (T10).** GTAO as fullscreen fragment passes over the depth prepass, whose view normals are
 those of the mesh (not of the normal map), at full or half resolution, then a separable depth-aware blur (and a joint
@@ -524,3 +524,14 @@ the previous tick's events (D-017) as fresh plain tables; a C++ event type is re
 a world event (`RegisterWorldEvent`), and scripts cannot emit under its name; an emit without payload carries an empty
 table. Lua reaches assets (`Instantiate`, `LoadScene`, `Data`) by project path or handle through the engine's
 `AssetManager`.
+
+**D-092 Shadow filters and the budget's edge (T10 review, extends D-059).** (a) A cascade's depths reach up to the part of
+each caster that lies above its map, not to the caster's whole bounds: a ground of kilometres would otherwise take the
+precision of `D16` maps and the aim of the PCSS blocker search. `D16` maps add one step of depth to the bias. (b) A
+filter follows the receiver's plane without limit, down to grazing light; samples beside a map are left out of the
+average instead of counting as lit, which would light the shadows at a spot light's cone. (c) The blocker search of a
+point or spot light is as wide as the penumbra of its nearest caster (from the bounds; at least that of a caster half
+way), so penumbrae of casters near the light are not cut off. Local maps start 1 mm from the light at any range. (d) A
+light's rank in the budget also counts how far its sphere reaches into the view, and its shadow shows by how much it
+leads the best light left out: none when level, all of it from 1.2 times on. So no shadow appears or vanishes at once,
+without any state from frame to frame; the price is that lights that tie for the last place all go without.

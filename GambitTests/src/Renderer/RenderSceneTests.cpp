@@ -320,6 +320,22 @@ TEST_CASE("Renderer: lights are packed in physical units, culled by range and ca
 	CHECK(point.Color.r == doctest::Approx(50.0f));
 	CHECK(point.DirectionRange.w == 5.0f);
 
+	// How well within the view the lights that cast shadows are: the spot light has no range and always counts in full,
+	// the point light is in view. Half way out of it, it counts half; as it leaves, not at all.
+	REQUIRE(packed.LocalCasters.size() == 2);
+	CHECK(packed.LocalCasters[0].Presence == 1.0f);
+	CHECK(packed.LocalCasters[1].Presence == 1.0f);
+	RenderScene leaving;
+	leaving.PointLights.push_back(bulb);
+	for (const float behind : { 2.5f, 4.99f })
+	{
+		glm::mat4& current = leaving.PointLights[0].Transform.Current;
+		current = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -0.1f + behind)); // the near plane is at 0.1
+		const PackedLights at = SceneRenderer::PackLights(leaving, 1.0f, 1.0f, &frustum);
+		REQUIRE(at.LocalCasters.size() == 1);
+		CHECK(at.LocalCasters[0].Presence == doctest::Approx(1.0f - behind / 5.0f).epsilon(0.01));
+	}
+
 	// Without a frustum nothing is culled; beyond MaxLights lights are dropped.
 	RenderScene crowded;
 	crowded.PointLights.assign(SceneRenderer::MaxLights + 3, bulb);

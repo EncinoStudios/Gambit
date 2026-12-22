@@ -20,11 +20,9 @@ namespace Gambit
 			return nearPoint + (farPoint - nearPoint) * t;
 		}
 
-		// The nearest distance a local light's map holds: casters closer to the light than this are clipped away.
-		float LocalNear(float range)
-		{
-			return std::max(range * 0.001f, 0.02f);
-		}
+		// The nearest distance a local light's map holds: casters closer to the light than this are clipped away. Depth
+		// near / distance in floats is equally precise at every distance, however small this is.
+		constexpr float LocalNear = 0.001f;
 
 		LocalShadowFace MakeFace(
 			const glm::vec3& position, const glm::vec3& forward, float tangent, float nearDistance, float range,
@@ -42,16 +40,103 @@ namespace Gambit
 			LocalShadowFace face;
 			face.WorldToShadow = projection * view;
 			const Frustum frustum = Frustum::FromViewProjection(face.WorldToShadow);
+			// The longest a ray of the map is per unit of distance along the axis: to its corners.
+			const float cornerLength = std::sqrt(1.0f + 2.0f * tangent * tangent);
+			float nearest = std::numeric_limits<float>::max();
 			for (uint32_t caster = 0; caster < casters.size(); ++caster)
 			{
 				const AABB& box = casters[caster];
-				const glm::vec3 nearest = glm::clamp(position, box.Min, box.Max);
-				if (frustum.Intersects(box) && (range <= 0.0f || glm::distance(position, nearest) <= range))
+				const float distance = glm::distance(position, glm::clamp(position, box.Min, box.Max));
+				if (frustum.Intersects(box) && (range <= 0.0f || distance <= range))
 				{
 					face.Casters.push_back(caster);
+					if (distance > 0.0f)
+					{
+						nearest = std::min(nearest, distance / cornerLength);
+					}
 				}
 			}
+			face.NearestCaster = std::max(nearest, nearDistance);
 			return face;
+		}
+
+		// The square column above a cascade's map: |x - Center.x| and |y - Center.y| at most HalfExtent in the sun's
+		// frame.
+		struct ShadowColumn
+		{
+			glm::dvec3 AxisX;
+			glm::dvec3 AxisY;
+			glm::dvec3 TowardsSun;
+			glm::dvec2 Center;
+			double HalfExtent = 0.0;
+		};
+
+		// How far towards the sun the part of the box within the column reaches; nothing when the box misses it. A
+		// ground of kilometres reaches far above a view of metres, but not over it: with the whole box, D16 maps would
+		// lose their precision and the blocker search its aim. (In doubles, for the same ground.)
+		std::optional<double> TopWithin(const AABB& box, const ShadowColumn& column)
+		{
+			const glm::dvec3 center = 0.5 * (glm::dvec3(box.Min) + glm::dvec3(box.Max));
+			const glm::dvec3 half = 0.5 * (glm::dvec3(box.Max) - glm::dvec3(box.Min));
+			// The box in the sun's frame: x and y from the column's axis, z the height.
+			const auto toColumn = [&](const glm::dvec3& vector) {
+				return glm::dvec3(
+					glm::dot(vector, column.AxisX), glm::dot(vector, column.AxisY),
+					glm::dot(vector, column.TowardsSun));
+			};
+			const glm::dvec3 middle = toColumn(center) - glm::dvec3(column.Center, 0.0);
+			const std::array<glm::dvec3, 3> edges = { toColumn({ half.x, 0.0, 0.0 }), toColumn({ 0.0, half.y, 0.0 }),
+				                                      toColumn({ 0.0, 0.0, half.z }) };
+			const glm::dvec3 reach = glm::abs(edges[0]) + glm::abs(edges[1]) + glm::abs(edges[2]);
+			if (!(std::abs(middle.x) <= column.HalfExtent + reach.x
+			      && std::abs(middle.y) <= column.HalfExtent + reach.y))
+			{
+				return std::nullopt;
+			}
+			if (std::abs(middle.x) + reach.x <= column.HalfExtent && std::abs(middle.y) + reach.y <= column.HalfExtent)
+			{
+				return middle.z + reach.z;
+			}
+			// The highest point lies on a face of the box, within the column: each face clipped by the column's sides.
+			std::optional<double> top;
+			std::vector<glm::dvec3> polygon;
+			std::vector<glm::dvec3> clipped;
+			for (size_t axis = 0; axis < 3; ++axis)
+			{
+				const glm::dvec3& u = edges[(axis + 1) % 3];
+				const glm::dvec3& v = edges[(axis + 2) % 3];
+				for (const double side : { -1.0, 1.0 })
+				{
+					const glm::dvec3 face = middle + side * edges[axis];
+					polygon = { face - u - v, face + u - v, face + u + v, face - u + v };
+					for (const glm::dvec2& outward :
+					     { glm::dvec2(1.0, 0.0), glm::dvec2(-1.0, 0.0), glm::dvec2(0.0, 1.0), glm::dvec2(0.0, -1.0) })
+					{
+						clipped.clear();
+						for (size_t i = 0; i < polygon.size(); ++i)
+						{
+							const glm::dvec3& a = polygon[i];
+							const glm::dvec3& b = polygon[(i + 1) % polygon.size()];
+							const double outsideA = glm::dot(glm::dvec2(a), outward) - column.HalfExtent;
+							const double outsideB = glm::dot(glm::dvec2(b), outward) - column.HalfExtent;
+							if (outsideA <= 0.0)
+							{
+								clipped.push_back(a);
+							}
+							if ((outsideA <= 0.0) != (outsideB <= 0.0))
+							{
+								clipped.push_back(a + (b - a) * (outsideA / (outsideA - outsideB)));
+							}
+						}
+						std::swap(polygon, clipped);
+					}
+					for (const glm::dvec3& corner : polygon)
+					{
+						top = std::max(top.value_or(corner.z), corner.z);
+					}
+				}
+			}
+			return top;
 		}
 
 		// A sphere around the frustum between two view depths, centred on the frustum's axis where its near and far
@@ -198,18 +283,15 @@ namespace Gambit
 			const float centerHeight = glm::dot(center, towardsSun);
 			const float low = centerHeight - radius;
 			float high = centerHeight + radius;
+			const ShadowColumn column{ axisX, axisY, towardsSun, { centerX, centerY }, halfExtent };
 			for (uint32_t caster = 0; caster < casters.size(); ++caster)
 			{
-				const glm::vec3 middle = casters[caster].GetCenter();
-				const glm::vec3 half = casters[caster].GetExtents();
-				const auto reach = [&](const glm::vec3& axis) { return glm::dot(glm::abs(axis), half); };
-				const float x = glm::dot(middle, axisX) - centerX;
-				const float y = glm::dot(middle, axisY) - centerY;
-				const float top = glm::dot(middle, towardsSun) + reach(towardsSun);
-				if (std::abs(x) <= halfExtent + reach(axisX) && std::abs(y) <= halfExtent + reach(axisY) && top >= low)
+				const std::optional<double> top = TopWithin(casters[caster], column);
+				if (top && *top >= low)
 				{
 					cascade.Casters.push_back(caster);
-					high = std::max(high, top);
+					// A texel to spare: rounding must not push a caster out of the map's depths.
+					high = std::max(high, static_cast<float>(*top) + cascade.TexelSize);
 				}
 			}
 			cascade.DepthRange = high - low;
@@ -234,7 +316,7 @@ namespace Gambit
 			return {};
 		}
 		LocalShadow shadow;
-		shadow.Near = LocalNear(range);
+		shadow.Near = LocalNear;
 		// Two texels beyond the cone on every side, for the bilinear comparison at its edge.
 		const float widen = 1.0f + 4.0f / static_cast<float>(resolution);
 		const float tangent = std::max(std::tan(std::clamp(outerAngle, 0.0f, glm::radians(89.0f))), 0.01f) * widen;
@@ -251,7 +333,7 @@ namespace Gambit
 			return {};
 		}
 		LocalShadow shadow;
-		shadow.Near = LocalNear(range);
+		shadow.Near = LocalNear;
 		const float tangent = 1.0f + 4.0f / static_cast<float>(resolution);
 		shadow.TexelPerDistance = 2.0f * tangent / static_cast<float>(resolution);
 		for (const glm::vec3& axis : { glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0),
@@ -260,5 +342,12 @@ namespace Gambit
 			shadow.Faces.push_back(MakeFace(position, axis, tangent, shadow.Near, range, casters));
 		}
 		return shadow;
+	}
+
+	float LocalShadowStrength(float score, float leftOut) noexcept
+	{
+		// Full from this much more brightness at the camera on: a tenth of the distance.
+		constexpr float FullLead = 0.2f;
+		return leftOut > 0.0f ? std::clamp((score / leftOut - 1.0f) / FullLead, 0.0f, 1.0f) : 1.0f;
 	}
 }

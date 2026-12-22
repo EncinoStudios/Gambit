@@ -53,7 +53,10 @@ vec3 ShowCascades(float depth, ivec2 texel)
 	}
 	// The surface's normal in the world: the view's normals turned back (the view matrix is a rotation).
 	vec3 normal = transpose(mat3(u_Frame.View)) * DecodeNormal(texelFetch(u_Normals, texel, 0).rg);
-	return color * (0.3 + 0.7 * SunVisibility(position, normal, gl_FragCoord.xy));
+	// No sun reaches a surface that is turned away from it; the maps only say so beyond their bias.
+	float visibility =
+		dot(normal, u_Shadow.SunDirection.xyz) > 0.0 ? SunVisibility(position, normal, gl_FragCoord.xy) : 0.0;
+	return color * (0.3 + 0.7 * visibility);
 }
 
 // The four cascade maps as tiles of the picture.

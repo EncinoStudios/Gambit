@@ -121,7 +121,7 @@ what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided m
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
 
-## Shadows and ambient occlusion (D-058, D-059, D-069)
+## Shadows and ambient occlusion (D-058, D-059, D-069, D-092)
 
 - **Settings.** The project's `Rendering.Shadows` / `Rendering.AmbientOcclusion`, or a `RenderSettings` component that
   replaces both and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
@@ -133,12 +133,16 @@ zero at `Range`; spot cones fade between the inner and outer angle.
   (0..8), `BlurTolerance` (relative depth difference).
 - **Lights.** `CastShadows`, `ShadowFilter` (`PCF`: `ShadowSoftness` is the filter's radius; `PCSS`: the penumbra
   follows `LightAngularDiameter` of the sun or `SourceRadius` of a lamp). `MeshRenderer.CastShadows` /
-  `ReceiveShadows` per draw; blended materials cast nothing.
+  `ReceiveShadows` per draw; blended materials cast nothing. `MaxLocalLights` goes to the point and spot lights that are
+  brightest at the camera and well within the view; the shadows of those at the budget's edge fade, so that none pops.
 - **Tuning.** Acne: raise `SlopeBias` or `NormalBias`. Shadows detached from their casters: lower them. Blocky or
   noisy soft shadows: more samples, or a shorter `Distance` (finer texels). Softness is capped at 1/32 of a cascade's
-  side in texels, so very soft shadows get narrower in the near cascades.
+  side (1/16 of a local map's), so very soft shadows get narrower in the near cascades. PCF has one width everywhere, so
+  it also darkens a lit crease (a wall that faces the sun and the ground before it) by up to half within
+  `ShadowSoftness` of the corner; PCSS does not.
 - **Limits.** One sun casts; occlusion is screen-space (what is off screen or hidden behind something does not
-  occlude).
+  occlude). World positions are floats: more than about 10 km from the origin they are coarser than the texels of the
+  nearest cascade, and shadow edges crawl again when the camera moves.
 - **Cost** (lavapipe, software, 1280×720): the sphere grid takes 23 ms per frame without shadows and occlusion, 64 ms
   with occlusion alone (40 ms at half resolution), 122 ms with shadows alone; the slow test "every shadow and
   occlusion" (PCSS sun, four cascades, two point and two spot lights, sky, bloom) about 0.4 s per frame.

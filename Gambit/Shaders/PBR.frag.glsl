@@ -29,7 +29,8 @@ void main()
 	{
 		discard;
 	}
-	float alpha = u_Material.AlphaMode == AlphaModeBlend ? baseColor.a : 1.0;
+	// The scene color's alpha is the coverage of the pixel, so it stays within 0..1.
+	float alpha = u_Material.AlphaMode == AlphaModeBlend ? clamp(baseColor.a, 0.0, 1.0) : 1.0;
 
 	vec4 metallicRoughness = Sample(u_MetallicRoughnessTexture, u_MetallicRoughnessSampler);
 	float metallic = clamp(u_Material.Metallic * metallicRoughness.b, 0.0, 1.0);

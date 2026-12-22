@@ -7,6 +7,7 @@
 #include "Gambit/RHI/PipelineUtils.h"
 #include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/Passes/AutoExposurePass.h"
+#include "Gambit/Renderer/Passes/BackgroundPass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
 #include "Gambit/Renderer/Passes/DepthPrepass.h"
 #include "Gambit/Renderer/Passes/ForwardPass.h"
@@ -185,6 +186,7 @@ namespace Gambit
 		m_ForwardPass = CreateScope<ForwardPass>(*m_Pipelines);
 		m_SkyboxPass = CreateScope<SkyboxPass>(device, m_FrameLayout);
 		m_AutoExposurePass = CreateScope<AutoExposurePass>(device);
+		m_BackgroundPass = CreateScope<BackgroundPass>(device);
 		m_BloomPass = CreateScope<BloomPass>(device);
 		m_TonemapPass = CreateScope<TonemapPass>(device);
 		m_DebugLinePass = CreateScope<DebugLinePass>(device);
@@ -300,7 +302,9 @@ namespace Gambit
 		targets.DepthFramebuffer = device.createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(targets.Depth));
 		targets.SceneFramebuffer = device.createFramebuffer(
 			nvrhi::FramebufferDesc().addColorAttachment(targets.SceneColor).setDepthAttachment(targets.Depth));
-		if (!targets.DepthFramebuffer || !targets.SceneFramebuffer)
+		targets.SceneColorFramebuffer =
+			device.createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(targets.SceneColor));
+		if (!targets.DepthFramebuffer || !targets.SceneFramebuffer || !targets.SceneColorFramebuffer)
 		{
 			return Error::Format("NVRHI could not create the {}x{} view framebuffers (see the log)", size.x, size.y);
 		}
@@ -340,6 +344,12 @@ namespace Gambit
 			return adapt.GetError();
 		}
 		post.ExposureBindings = *adapt;
+		Result<nvrhi::BindingSetHandle> background = m_BackgroundPass->CreateBindings(exposure);
+		if (!background)
+		{
+			return background.GetError();
+		}
+		post.BackgroundBindings = *background;
 
 		if (found == m_Targets.end())
 		{
@@ -769,7 +779,7 @@ namespace Gambit
 			{
 				commandList.writeBuffer(m_LightBuffer, lights.data(), lights.size_bytes());
 			}
-			const SceneFrame frame{ commandList, targets, m_Draws, m_FrameBindingSet, view.ClearColor };
+			const SceneFrame frame{ commandList, targets, m_Draws, m_FrameBindingSet };
 			if (Result<uint64_t> depth = m_DepthPrepass->Execute(frame); !depth)
 			{
 				return depth.GetError();
@@ -806,6 +816,18 @@ namespace Gambit
 				    !adapted)
 				{
 					return adapted.GetError();
+				}
+			}
+			// The skybox covers everything already.
+			if (!skybox)
+			{
+				if (Result<void> background = m_BackgroundPass->Execute(
+						commandList, slot.Post.BackgroundBindings, glm::vec3(view.ClearColor),
+						post.Tonemap.PreExposureEV100, post.Tonemap.ExposureCompensation,
+						targets.SceneColorFramebuffer);
+				    !background)
+				{
+					return background.GetError();
 				}
 			}
 			if (post.Tonemap.BloomIntensity > 0.0f)

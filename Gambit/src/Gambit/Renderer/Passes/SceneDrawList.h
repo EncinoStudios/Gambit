@@ -48,8 +48,9 @@ namespace Gambit
 		glm::uvec2 Size{ 0 };
 		nvrhi::TextureHandle SceneColor;
 		nvrhi::TextureHandle Depth;
-		nvrhi::FramebufferHandle DepthFramebuffer; // depth only
-		nvrhi::FramebufferHandle SceneFramebuffer; // scene color and depth
+		nvrhi::FramebufferHandle DepthFramebuffer;      // depth only
+		nvrhi::FramebufferHandle SceneFramebuffer;      // scene color and depth
+		nvrhi::FramebufferHandle SceneColorFramebuffer; // scene color only (the background behind the surfaces)
 	};
 
 	// What every scene pass of a view reads: the command list being recorded, the view's targets and draws, and the
@@ -60,6 +61,5 @@ namespace Gambit
 		const ViewTargets& Targets;
 		const SceneDrawList& Draws;
 		nvrhi::IBindingSet* FrameBindingSet = nullptr;
-		glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f };
 	};
 }

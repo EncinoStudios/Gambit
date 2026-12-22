@@ -6,10 +6,10 @@
 
 namespace Gambit
 {
-	// Shades the scene into the HDR scene color (D-032): clears it to the view's clear color and draws the opaque
-	// and alpha-masked draws against the prepass's depth; after the background, the blended ones back to front. Inputs:
+	// Shades the scene into the HDR scene color (D-032): clears it and draws the opaque and alpha-masked draws
+	// against the prepass's depth; after the skybox, the blended ones back to front. Inputs:
 	// the draw lists, ViewTargets::Depth from the DepthPrepass, set 0 (frame constants and lights). Output:
-	// ViewTargets::SceneColor, pre-exposed linear luminance.
+	// ViewTargets::SceneColor, pre-exposed linear luminance with the coverage in alpha.
 	class ForwardPass
 	{
 	public:

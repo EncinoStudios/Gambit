@@ -46,7 +46,9 @@ namespace Gambit
 		float OrthoSize = 10.0f; // the height of the view volume in world units, orthographic only
 		// The camera the game renders through (the one with the smallest UUID when several are primary).
 		bool Primary = true;
-		glm::vec4 ClearColor{ 0.05f, 0.05f, 0.06f, 1.0f }; // linear RGBA, what is behind everything
+		// What is behind everything when no skybox is drawn: linear RGB, a display color that looks the same at every
+		// exposure (D-068).
+		glm::vec4 ClearColor{ 0.05f, 0.05f, 0.06f, 1.0f };
 	};
 
 	// Lumens of a point or spot light per candela of luminous intensity in every direction: 4 pi steradians (the light

@@ -382,7 +382,12 @@ TEST_CASE("Renderer: the post chain keeps infinite and the brightest pixels brig
 	RenderScene scene;
 	scene.Rendering.Tonemap = Tonemapper::None;
 	RenderView view = MakeView(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), CameraComponent{}, 1.0f);
-	view.ClearColor = glm::vec4(60000.0f, 60000.0f, 60000.0f, 1.0f);
+	MaterialData glow;
+	glow.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+	glow.EmissiveColor = glm::vec3(1.0f);
+	glow.EmissiveStrength = 60000.0f * 1.2f; // 60000 once pre-exposed at EV100 0
+	scene.DrawItems = { MakeDraw(
+		MeshFactory::GetHandle(PrimitiveMesh::Quad), Place(glm::vec3(0.0f), 20.0f), { fixture.AddMaterial(glow) }) };
 	view.Post.emplace();
 	view.Post->BloomIntensity = 1.0f;
 	view.Post->ExposureCompensation = -16.0f;
@@ -473,4 +478,79 @@ TEST_CASE("Renderer: settings that are no numbers or out of range render a sane 
 		CHECK((shown.g >= 0.0f && shown.g <= 1.0f));
 		CHECK((shown.b >= 0.0f && shown.b <= 1.0f));
 	}
+}
+
+TEST_CASE("Renderer: the clear color is a display color at every exposure" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GlowingWall wall(device);
+	const glm::vec3 background(0.1f, 0.2f, 0.3f);
+	wall.View.ClearColor = glm::vec4(background, 1.0f);
+	// A small bright object in the middle of the background.
+	wall.Glow(500.0f);
+	wall.Scene.DrawItems[0].Transform.Previous = wall.Scene.DrawItems[0].Transform.Current =
+		Place(glm::vec3(0.0f), 0.5f);
+	const auto corner = [&] { return glm::vec3(ReadBack(device, wall.Fixture.Target).GetPixel(2, 2)); };
+	const auto checkBackground = [&](const char* what) {
+		CAPTURE(what);
+		const glm::vec3 shown = corner();
+		for (int channel = 0; channel < 3; ++channel)
+		{
+			CHECK(shown[channel] == doctest::Approx(background[channel]).epsilon(0.005));
+		}
+	};
+
+	// Fixed exposures, with and without compensation.
+	wall.View.Post->Exposure = ExposureMode::Manual;
+	for (const float ev100 : { -4.0f, 0.0f, 10.0f, 18.0f })
+	{
+		wall.View.Post->ExposureEV100 = ev100;
+		for (const float compensation : { -3.0f, 0.0f, 3.0f })
+		{
+			wall.View.Post->ExposureCompensation = compensation;
+			wall.Frame();
+			checkBackground("manual");
+		}
+	}
+
+	// Auto exposure meters the object alone and leaves the background as it is, however dark or bright the object.
+	wall.View.Post->Exposure = ExposureMode::Auto;
+	wall.View.Post->ExposureCompensation = 0.0f;
+	for (const float luminance : { 2.0f, 500.0f, 20000.0f })
+	{
+		wall.Glow(luminance);
+		wall.Scene.DrawItems[0].Transform.Previous = wall.Scene.DrawItems[0].Transform.Current =
+			Place(glm::vec3(0.0f), 0.5f);
+		wall.View.ResetHistory = true;
+		CHECK(std::abs(wall.Frame() - std::log2(8.0f * luminance)) < 0.1f);
+		checkBackground("auto");
+		CHECK(wall.Shown() == doctest::Approx(1.0f / 9.6f).epsilon(0.08));
+	}
+
+	// A blended pane in front of the background: half of each.
+	MaterialData pane;
+	pane.Alpha = AlphaMode::Blend;
+	pane.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 0.5f);
+	pane.Roughness = 1.0f;
+	wall.Scene.DrawItems.push_back(MakeDraw(
+		MeshFactory::GetHandle(PrimitiveMesh::Quad), Place(glm::vec3(-1.4f, 1.4f, 0.0f), 1.0f),
+		{ wall.Fixture.AddMaterial(pane) }));
+	wall.View.Post->Exposure = ExposureMode::Manual;
+	wall.View.Post->ExposureEV100 = 5.0f;
+	wall.Frame();
+	const Image blended = ReadBack(device, wall.Fixture.Target);
+	CHECK(blended.GetPixel(10, 10).b == doctest::Approx(0.5f * background.b).epsilon(0.01));
+}
+
+TEST_CASE("Renderer: a visible sky is light and is metered" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GlowingWall wall(device);
+	wall.View.ClearColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f); // behind the sky: never seen
+	wall.Scene.Environment = wall.Fixture.AmbientSky(3000.0f);
+	wall.Scene.Environment.SkyboxVisible = true;
+	CHECK(std::abs(wall.Frame() - std::log2(8.0f * 3000.0f)) < 0.1f);
+	const glm::vec4 shown = ReadBack(device, wall.Fixture.Target).GetPixel(5, 5);
+	CHECK(shown.r == doctest::Approx(1.0f / 9.6f).epsilon(0.08));
+	CHECK(shown.g == doctest::Approx(shown.r).epsilon(0.01));
 }

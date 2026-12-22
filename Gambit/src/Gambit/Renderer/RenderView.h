@@ -50,7 +50,7 @@ namespace Gambit
 		uint64_t ViewId = 0;
 		glm::mat4 View{ 1.0f };                         // world to view space (looking along -Z)
 		glm::mat4 Projection{ 1.0f };                   // view to clip space, reversed depth (MakeProjection)
-		glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f }; // linear RGBA behind everything
+		glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f }; // linear RGB behind everything, a display color (D-068)
 		float ExposureEV100 = 15.0f;                    // when Post does not say otherwise
 		// The post-processing (D-049); without it: ExposureEV100, the project's tonemapper, no bloom, no grading.
 		std::optional<PostProcessComponent> Post;

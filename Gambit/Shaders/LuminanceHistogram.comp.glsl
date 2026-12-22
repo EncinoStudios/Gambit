@@ -16,7 +16,13 @@ void main()
 	{
 		return;
 	}
-	float exposed = Luminance(Sanitize(texelFetch(u_SceneColor, texel, 0).rgb));
+	vec4 scene = texelFetch(u_SceneColor, texel, 0);
+	// Pixels that show the background (D-068), which is no light, are not metered.
+	if (scene.a < 0.999)
+	{
+		return;
+	}
+	float exposed = Luminance(Sanitize(scene.rgb));
 	uint bin = 0u;
 	if (exposed > 0.0)
 	{

@@ -25,6 +25,7 @@ namespace Gambit
 {
 	class AssetManager;
 	class AutoExposurePass;
+	class BackgroundPass;
 	class DebugLinePass;
 	class DepthPrepass;
 	class ForwardPass;
@@ -61,6 +62,7 @@ namespace Gambit
 	//     SkyboxPass    (where no surface is)              -> the environment as the background
 	//     ForwardPass   (blended draws, back to front)     -> over both
 	//     AutoExposure  (ExposureMode Auto: histogram)     -> the view's exposure buffer
+	//     Background    (no skybox: the view's ClearColor) -> behind the surfaces in the scene color
 	//     BloomPass     (BloomIntensity > 0)               -> the view's bloom chain
 	//     TonemapPass   (exposure, bloom, grading, curve)  -> the target's color attachment
 	//     DebugLinePass (scene debug lines, engine shapes) -> the target, depth-tested against the view depth
@@ -117,6 +119,7 @@ namespace Gambit
 			BloomChain Bloom;
 			nvrhi::BindingSetHandle TonemapBindings;
 			nvrhi::BindingSetHandle ExposureBindings;
+			nvrhi::BindingSetHandle BackgroundBindings;
 		};
 		struct TargetSlot
 		{
@@ -182,6 +185,7 @@ namespace Gambit
 		Scope<ForwardPass> m_ForwardPass;
 		Scope<SkyboxPass> m_SkyboxPass;
 		Scope<AutoExposurePass> m_AutoExposurePass;
+		Scope<BackgroundPass> m_BackgroundPass;
 		Scope<BloomPass> m_BloomPass;
 		Scope<TonemapPass> m_TonemapPass;
 		Scope<DebugLinePass> m_DebugLinePass;

@@ -89,7 +89,7 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
 `DepthPrepass` (opaque and masked draws → D32 depth, cleared to 0) → `ForwardPass` (opaque/masked against the prepass's
-depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed) → `SkyboxPass` (the environment where the depth is
+depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed, coverage in alpha) → `SkyboxPass` (the environment where the depth is
 still empty) → `ForwardPass` again (blended draws back to front) → the post chain (below) → `DebugLinePass` (depth-tested lines, then
 overlay lines, into the target with the view's depth). Each view id has view targets of its own (HDR scene color and
 depth, `FindViewTargets(viewId)`), sized like its target and replaced when that size changes; the targets of views not
@@ -121,7 +121,7 @@ zero at `Range`; spot cones fade between the inner and outer angle.
 
 ## Post-processing (D-049)
 
-`AutoExposurePass` (only in `Auto` mode) → `BloomPass` (only with bloom) → `TonemapPass`: exposure, bloom mixed in,
+`AutoExposurePass` (only in `Auto` mode) → `BackgroundPass` (without a skybox) → `BloomPass` (only with bloom) → `TonemapPass`: exposure, bloom mixed in,
 white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for UNORM targets.
 
 - **`PostProcess` component.** On a camera's entity it applies to that camera; on an entity without a camera to every
@@ -136,7 +136,11 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
   the view's first frame, on `RenderView::ResetHistory`, when the scene's history is reset (`World:LoadScene`) and when
   the camera is teleported (`Entity:ResetInterpolation`; `RenderView::HistoryEpoch` changes).
   `RenderView::DeltaTime` overrides the measured frame time. In this mode the scene is pre-exposed at EV100 10 (within
-  the allowed range), and a camera's `ClearColor` is in those pre-exposed units.
+  the allowed range).
+- **`ClearColor` is a display color** (D-068): it looks the same at every exposure, fixed or automatic (tone curve and
+  grading still apply). The forward pass leaves the scene color's alpha as the coverage of the surfaces; after auto
+  exposure, which only meters pixels the surfaces cover fully, `BackgroundPass` puts the color divided by the exposure
+  in effect behind them. A visible skybox is light: it covers everything and is metered.
 - `SceneRenderer::ReadExposureEV100(viewId)` reads the exposure back (tools and tests; it waits for the GPU).
 
 ## Environment lighting (D-048)

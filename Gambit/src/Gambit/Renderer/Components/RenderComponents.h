@@ -55,12 +55,22 @@ namespace Gambit
 	// components hold lumens, glTF and the shaders candela).
 	inline constexpr float LumensPerCandela = 4.0f * std::numbers::pi_v<float>;
 
+	// How the edge of a shadow is filtered.
+	enum class ShadowFilter : uint8_t
+	{
+		PCF, // percentage-closer filtering: an edge of the same softness everywhere (ShadowSoftness)
+		PCSS // percentage-closer soft shadows: the penumbra of the light's size, sharp where a caster touches
+	};
+
 	// Sunlight: parallel rays along the entity's -Z axis.
 	struct DirectionalLightComponent
 	{
 		glm::vec3 Color{ 1.0f };       // linear RGB
 		float Illuminance = 100000.0f; // lux on a surface facing the light (direct sun is about 100000)
 		bool CastShadows = true;
+		ShadowFilter Filter = ShadowFilter::PCF;
+		float ShadowSoftness = 0.03f;       // PCF: the radius of the filter in world units
+		float LightAngularDiameter = 0.53f; // PCSS: the diameter of the sun's disk in degrees
 	};
 
 	// Light from a point in all directions.
@@ -69,6 +79,10 @@ namespace Gambit
 		glm::vec3 Color{ 1.0f };
 		float Intensity = 800.0f; // luminous power in lumens (a 60 W incandescent bulb is about 800)
 		float Range = 10.0f;      // the distance at which the light fades out completely; 0 means no limit
+		bool CastShadows = true;
+		ShadowFilter Filter = ShadowFilter::PCF;
+		float ShadowSoftness = 0.02f; // PCF: the radius of the filter in world units
+		float SourceRadius = 0.05f;   // PCSS: the radius of the light's source in world units
 	};
 
 	// A cone of light along the entity's -Z axis.
@@ -79,6 +93,10 @@ namespace Gambit
 		float Range = 10.0f;          // 0 means no limit
 		float InnerConeAngle = 20.0f; // degrees from the axis where the light starts to fade
 		float OuterConeAngle = 30.0f; // degrees from the axis where it has faded out
+		bool CastShadows = true;
+		ShadowFilter Filter = ShadowFilter::PCF;
+		float ShadowSoftness = 0.02f; // PCF: the radius of the filter in world units
+		float SourceRadius = 0.05f;   // PCSS: the radius of the light's source in world units
 	};
 
 	// cd/m^2 of an environment value of 1, the default: a sky that gives a surface some 15000 lux, under the default
@@ -95,6 +113,22 @@ namespace Gambit
 		float Rotation = 0.0f;                         // degrees about +Y (yaw)
 		bool SkyboxVisible = true;                     // drawn behind the scene (the camera's ClearColor otherwise)
 		float SkyboxBlur = 0.0f;                       // 0 sharp, 1 as blurred as the roughest reflection
+	};
+
+	// What a view shows instead of its picture, to look at what the renderer computes.
+	enum class RenderDebugView : uint8_t
+	{
+		None,
+		Normals // the view-space normals of the depth prepass, as n / 2 + 1 / 2
+	};
+
+	// The shadows and ambient occlusion of a scene. One applies per scene: the active entity with the smallest UUID
+	// that has one; without one, the project's Rendering defaults (D-058).
+	struct RenderSettingsComponent
+	{
+		ShadowSettings Shadows;
+		AmbientOcclusionSettings AmbientOcclusion;
+		RenderDebugView DebugView = RenderDebugView::None;
 	};
 
 	// How a camera finds its exposure.
@@ -125,7 +159,7 @@ namespace Gambit
 	};
 
 	// Registers the enum "ProjectionType" and the components "MeshRenderer", "Camera", "DirectionalLight",
-	// "PointLight", "SpotLight", "Environment" and "PostProcess" and the enum "ExposureMode" (after "Tonemapper",
-	// which RegisterProjectTypes registers).
+	// "PointLight", "SpotLight", "Environment", "RenderSettings" and "PostProcess" and the enums "ShadowFilter",
+	// "RenderDebugView" and "ExposureMode" (after RegisterProjectTypes, whose types they use).
 	void RegisterRenderComponents(TypeRegistry& registry);
 }

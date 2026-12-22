@@ -91,6 +91,10 @@ namespace Gambit
 		std::vector<RenderPointLight> PointLights;
 		std::vector<RenderSpotLight> SpotLights;
 		RenderEnvironment Environment;
+		// The scene's RenderSettings component, else the project's defaults (D-058).
+		ShadowSettings Shadows;
+		AmbientOcclusionSettings AmbientOcclusion;
+		RenderDebugView DebugView = RenderDebugView::None;
 		// The post-processing of cameras without their own, for views that are not made from a scene camera.
 		std::optional<PostProcessComponent> Post{};
 		std::vector<DebugLine> DebugLines;

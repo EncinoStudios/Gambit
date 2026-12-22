@@ -63,6 +63,9 @@ namespace Gambit
 		PointLights.clear();
 		SpotLights.clear();
 		Environment = {};
+		Shadows = {};
+		AmbientOcclusion = {};
+		DebugView = RenderDebugView::None;
 		DebugLines.clear();
 		Tick = 0;
 		Time = 0.0;

@@ -107,7 +107,35 @@ TEST_CASE("Project: the project file is stable JSON")
   "Rendering": {
     "Environment": "0x0000000000000000",
     "Tonemapper": "ACES",
-    "ExposureEV100": 15.0
+    "ExposureEV100": 15.0,
+    "Shadows": {
+      "Enabled": true,
+      "CascadeCount": 4,
+      "SplitLambda": 0.75,
+      "Distance": 100.0,
+      "DistanceFade": 0.1,
+      "CascadeBlend": 0.1,
+      "Resolution": 2048,
+      "DepthFormat": "D32",
+      "ConstantBias": 0.5,
+      "SlopeBias": 1.0,
+      "NormalBias": 1.0,
+      "FilterSamples": 24,
+      "BlockerSamples": 16,
+      "LocalResolution": 512,
+      "MaxLocalLights": 4
+    },
+    "AmbientOcclusion": {
+      "Enabled": true,
+      "HalfResolution": false,
+      "Radius": 0.5,
+      "Intensity": 1.0,
+      "Falloff": 0.5,
+      "Slices": 3,
+      "Steps": 6,
+      "BlurRadius": 4,
+      "BlurTolerance": 0.02
+    }
   },
   "Export": {
     "OutputName": "Demo",

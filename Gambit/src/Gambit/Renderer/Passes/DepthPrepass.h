@@ -7,8 +7,9 @@
 namespace Gambit
 {
 	// Fills the view's depth buffer with the opaque and alpha-masked draws (D-032), so that the forward pass shades
-	// each pixel once and later passes (SSAO, T10) have depth. Input: SceneDrawList::Opaque. Output:
-	// ViewTargets::Depth, cleared to 0 (reversed depth: the far plane) first.
+	// each pixel once, and writes their view-space normals for the ambient occlusion. Input: SceneDrawList::Opaque.
+	// Output: ViewTargets::Depth, cleared to 0 (reversed depth: the far plane) first, and ViewTargets::Normals (not
+	// cleared: it is read only where the depth holds a surface).
 	class DepthPrepass
 	{
 	public:

@@ -9,6 +9,7 @@
 #include "Gambit/Renderer/Passes/AutoExposurePass.h"
 #include "Gambit/Renderer/Passes/BackgroundPass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
+#include "Gambit/Renderer/Passes/DebugViewPass.h"
 #include "Gambit/Renderer/Passes/DepthPrepass.h"
 #include "Gambit/Renderer/Passes/ForwardPass.h"
 #include "Gambit/Renderer/Passes/MeshPipelines.h"
@@ -190,6 +191,7 @@ namespace Gambit
 		m_BloomPass = CreateScope<BloomPass>(device);
 		m_TonemapPass = CreateScope<TonemapPass>(device);
 		m_DebugLinePass = CreateScope<DebugLinePass>(device);
+		m_DebugViewPass = CreateScope<DebugViewPass>(device);
 	}
 
 	SceneRenderer::~SceneRenderer() = default;
@@ -295,11 +297,20 @@ namespace Gambit
 		                                         .setInitialState(nvrhi::ResourceStates::DepthWrite)
 		                                         .setKeepInitialState(true)
 		                                         .setDebugName("Scene depth"));
-		if (!targets.SceneColor || !targets.Depth)
+		targets.Normals = device.createTexture(nvrhi::TextureDesc()
+		                                           .setWidth(size.x)
+		                                           .setHeight(size.y)
+		                                           .setFormat(ViewTargets::NormalFormat)
+		                                           .setIsRenderTarget(true)
+		                                           .setInitialState(nvrhi::ResourceStates::ShaderResource)
+		                                           .setKeepInitialState(true)
+		                                           .setDebugName("Scene normals"));
+		if (!targets.SceneColor || !targets.Depth || !targets.Normals)
 		{
 			return Error::Format("NVRHI could not create the {}x{} view targets (see the log)", size.x, size.y);
 		}
-		targets.DepthFramebuffer = device.createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(targets.Depth));
+		targets.DepthFramebuffer = device.createFramebuffer(
+			nvrhi::FramebufferDesc().addColorAttachment(targets.Normals).setDepthAttachment(targets.Depth));
 		targets.SceneFramebuffer = device.createFramebuffer(
 			nvrhi::FramebufferDesc().addColorAttachment(targets.SceneColor).setDepthAttachment(targets.Depth));
 		targets.SceneColorFramebuffer =
@@ -350,6 +361,12 @@ namespace Gambit
 			return background.GetError();
 		}
 		post.BackgroundBindings = *background;
+		Result<nvrhi::BindingSetHandle> debug = m_DebugViewPass->CreateBindings(targets.Depth, targets.Normals);
+		if (!debug)
+		{
+			return debug.GetError();
+		}
+		post.DebugViewBindings = *debug;
 
 		if (found == m_Targets.end())
 		{
@@ -393,6 +410,7 @@ namespace Gambit
 			tonemap.Tint = Bounded(settings->Tint, -1.0f, 1.0f, 0.0f);
 		}
 
+		frame.DebugView = view.DebugView.value_or(scene.DebugView);
 		frame.Time = std::chrono::steady_clock::now();
 		if (frame.AutoExposure)
 		{
@@ -770,6 +788,12 @@ namespace Gambit
 		{
 			return Error("NVRHI could not create the overlay framebuffer (see the log)");
 		}
+		const nvrhi::FramebufferHandle colorOnly = device.createFramebuffer(
+			nvrhi::FramebufferDesc().addColorAttachment(target->getDesc().colorAttachments[0]));
+		if (!colorOnly)
+		{
+			return Error("NVRHI could not create the debug view framebuffer (see the log)");
+		}
 
 		nvrhi::ICommandList& commandList = *m_CommandList;
 		commandList.open();
@@ -839,11 +863,21 @@ namespace Gambit
 					return bloomed.GetError();
 				}
 			}
-			if (Result<void> tonemapped =
-			        m_TonemapPass->Execute(commandList, slot.Post.TonemapBindings, post.Tonemap, overlay);
-			    !tonemapped)
+			if (post.DebugView == RenderDebugView::None)
 			{
-				return tonemapped.GetError();
+				if (Result<void> tonemapped =
+				        m_TonemapPass->Execute(commandList, slot.Post.TonemapBindings, post.Tonemap, overlay);
+				    !tonemapped)
+				{
+					return tonemapped.GetError();
+				}
+			}
+			// Without the view's depth, which the pass reads instead.
+			else if (Result<void> shown =
+			             m_DebugViewPass->Execute(commandList, slot.Post.DebugViewBindings, post.DebugView, colorOnly);
+			         !shown)
+			{
+				return shown.GetError();
 			}
 			if (Result<void> lines = m_DebugLinePass->Execute(commandList, m_Lines, constants.ViewProjection, overlay);
 			    !lines)

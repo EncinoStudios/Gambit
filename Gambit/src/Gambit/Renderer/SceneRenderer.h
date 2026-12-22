@@ -27,6 +27,7 @@ namespace Gambit
 	class AutoExposurePass;
 	class BackgroundPass;
 	class DebugLinePass;
+	class DebugViewPass;
 	class DepthPrepass;
 	class ForwardPass;
 	class GraphicsDevice;
@@ -65,6 +66,7 @@ namespace Gambit
 	//     Background    (no skybox: the view's ClearColor) -> behind the surfaces in the scene color
 	//     BloomPass     (BloomIntensity > 0)               -> the view's bloom chain
 	//     TonemapPass   (exposure, bloom, grading, curve)  -> the target's color attachment
+	//                   or DebugViewPass (RenderDebugView) ->     instead of the picture
 	//     DebugLinePass (scene debug lines, engine shapes) -> the target, depth-tested against the view depth
 	//
 	// Draw items are interpolated between their previous and current tick with `alpha`, culled against the view
@@ -120,6 +122,7 @@ namespace Gambit
 			nvrhi::BindingSetHandle TonemapBindings;
 			nvrhi::BindingSetHandle ExposureBindings;
 			nvrhi::BindingSetHandle BackgroundBindings;
+			nvrhi::BindingSetHandle DebugViewBindings;
 		};
 		struct TargetSlot
 		{
@@ -144,6 +147,7 @@ namespace Gambit
 			float MaxEV100 = 0.0f;
 			float Blend = 1.0f;
 			std::chrono::steady_clock::time_point Time;
+			RenderDebugView DebugView = RenderDebugView::None;
 		};
 
 		// The targets of the view, made (again) when it has none of this size.
@@ -189,6 +193,7 @@ namespace Gambit
 		Scope<BloomPass> m_BloomPass;
 		Scope<TonemapPass> m_TonemapPass;
 		Scope<DebugLinePass> m_DebugLinePass;
+		Scope<DebugViewPass> m_DebugViewPass;
 
 		std::vector<TargetSlot> m_Targets;
 		uint64_t m_RenderCount = 0;

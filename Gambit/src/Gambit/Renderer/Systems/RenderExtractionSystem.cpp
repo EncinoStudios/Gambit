@@ -52,6 +52,25 @@ namespace Gambit
 			return result;
 		}
 
+		// The scene's shadows and occlusion: the component of the active entity with the smallest UUID, else the
+		// project's defaults.
+		void ExtractRenderSettings(World& world, const RenderingSettings& rendering, RenderScene& scene)
+		{
+			const RenderSettingsComponent* chosen = nullptr;
+			UUID chosenEntity;
+			for (auto [handle, id, settings] : world.View<IDComponent, RenderSettingsComponent>().each())
+			{
+				if (chosen == nullptr || id.ID < chosenEntity)
+				{
+					chosen = &settings;
+					chosenEntity = id.ID;
+				}
+			}
+			scene.Shadows = chosen != nullptr ? chosen->Shadows : rendering.Shadows;
+			scene.AmbientOcclusion = chosen != nullptr ? chosen->AmbientOcclusion : rendering.AmbientOcclusion;
+			scene.DebugView = chosen != nullptr ? chosen->DebugView : RenderDebugView::None;
+		}
+
 		// The post-processing for cameras without their own: that of the active entity without a camera that has the
 		// smallest UUID.
 		std::optional<PostProcessComponent> ExtractGlobalPost(World& world)
@@ -120,6 +139,7 @@ namespace Gambit
 		m_Scene.Time = world.GetTime();
 		m_Scene.PreviousTime = m_PreviousTime.value_or(m_Scene.Time);
 		m_Scene.Environment = ExtractEnvironment(world, m_Rendering);
+		ExtractRenderSettings(world, m_Rendering, m_Scene);
 		m_Scene.HistoryEpoch = m_HistoryEpoch;
 		m_Scene.Rendering = m_Rendering;
 

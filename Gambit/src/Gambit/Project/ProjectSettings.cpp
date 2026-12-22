@@ -121,12 +121,52 @@ namespace Gambit
 			.Field("Scenes", &ProjectDirectories::Scenes, Attr::Tooltip{ "Scenes and prefabs" })
 			.Field("Comments", &ProjectDirectories::Comments, Attr::Tooltip{ "Comment threads" });
 
+		registry.RegisterEnum<ShadowDepthFormat>("ShadowDepthFormat")
+			.Value("D16", ShadowDepthFormat::D16)
+			.Value("D32", ShadowDepthFormat::D32);
+
+		registry.RegisterStruct<ShadowSettings>("ShadowSettings")
+			.Field("Enabled", &ShadowSettings::Enabled)
+			.Field("CascadeCount", &ShadowSettings::CascadeCount, Attr::Range{ 1.0, 4.0 })
+			.Field(
+				"SplitLambda", &ShadowSettings::SplitLambda, Attr::Range{ 0.0, 1.0 },
+				Attr::Tooltip{ "0 evenly spaced cascades, 1 logarithmic" })
+			.Field(
+				"Distance", &ShadowSettings::Distance, Attr::Range{ 1.0, 10000.0 },
+				Attr::Tooltip{ "How far from the camera the sun casts shadows" })
+			.Field("DistanceFade", &ShadowSettings::DistanceFade, Attr::Range{ 0.0, 1.0 })
+			.Field("CascadeBlend", &ShadowSettings::CascadeBlend, Attr::Range{ 0.0, 0.5 })
+			.Field("Resolution", &ShadowSettings::Resolution, Attr::Range{ 1024.0, 4096.0 })
+			.Field("DepthFormat", &ShadowSettings::DepthFormat)
+			.Field("ConstantBias", &ShadowSettings::ConstantBias, Attr::Range{ 0.0, 16.0 }, Attr::Tooltip{ "Texels" })
+			.Field("SlopeBias", &ShadowSettings::SlopeBias, Attr::Range{ 0.0, 16.0 }, Attr::Tooltip{ "Texels" })
+			.Field("NormalBias", &ShadowSettings::NormalBias, Attr::Range{ 0.0, 16.0 }, Attr::Tooltip{ "Texels" })
+			.Field("FilterSamples", &ShadowSettings::FilterSamples, Attr::Range{ 1.0, 64.0 })
+			.Field("BlockerSamples", &ShadowSettings::BlockerSamples, Attr::Range{ 1.0, 64.0 })
+			.Field("LocalResolution", &ShadowSettings::LocalResolution, Attr::Range{ 256.0, 1024.0 })
+			.Field(
+				"MaxLocalLights", &ShadowSettings::MaxLocalLights, Attr::Range{ 0.0, 8.0 },
+				Attr::Tooltip{ "Point and spot lights that cast shadows at once" });
+
+		registry.RegisterStruct<AmbientOcclusionSettings>("AmbientOcclusionSettings")
+			.Field("Enabled", &AmbientOcclusionSettings::Enabled)
+			.Field("HalfResolution", &AmbientOcclusionSettings::HalfResolution)
+			.Field("Radius", &AmbientOcclusionSettings::Radius, Attr::Range{ 0.01, 10.0 })
+			.Field("Intensity", &AmbientOcclusionSettings::Intensity, Attr::Range{ 0.0, 4.0 })
+			.Field("Falloff", &AmbientOcclusionSettings::Falloff, Attr::Range{ 0.0, 1.0 })
+			.Field("Slices", &AmbientOcclusionSettings::Slices, Attr::Range{ 1.0, 8.0 })
+			.Field("Steps", &AmbientOcclusionSettings::Steps, Attr::Range{ 1.0, 16.0 })
+			.Field("BlurRadius", &AmbientOcclusionSettings::BlurRadius, Attr::Range{ 0.0, 8.0 })
+			.Field("BlurTolerance", &AmbientOcclusionSettings::BlurTolerance, Attr::Range{ 0.001, 1.0 });
+
 		registry.RegisterStruct<RenderingSettings>("RenderingSettings")
 			.Field("Environment", &RenderingSettings::Environment, Attr::AssetType{ "Environment" })
 			.Field("Tonemapper", &RenderingSettings::Tonemap)
 			.Field(
 				"ExposureEV100", &RenderingSettings::ExposureEV100, Attr::Range{ MinExposureEV100, MaxExposureEV100 },
-				Attr::Tooltip{ "Exposure value at ISO 100: about 15 in sunlight, 7 indoors" });
+				Attr::Tooltip{ "Exposure value at ISO 100: about 15 in sunlight, 7 indoors" })
+			.Field("Shadows", &RenderingSettings::Shadows)
+			.Field("AmbientOcclusion", &RenderingSettings::AmbientOcclusion);
 
 		registry.RegisterStruct<ExportSettings>("ExportSettings")
 			.Field("OutputName", &ExportSettings::OutputName, Attr::Tooltip{ "Name of the exported game" })

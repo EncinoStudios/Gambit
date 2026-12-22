@@ -43,8 +43,8 @@ namespace Gambit
 	{
 		// NVRHI numbers the locations in the order of the attributes. The forward pass reads every attribute: 0
 		// position (stream 0), then those of stream 1 (Gpu::VertexAttributes). The depth prepass declares only what it
-		// reads (position, UV0 and color at locations 0..2): attributes a shader does not read cost bandwidth, and the
-		// validation layer warns about them.
+		// reads (position, normal, UV0 and color at locations 0..3): attributes a shader does not read cost bandwidth,
+		// and the validation layer warns about them.
 		constexpr uint32_t Stride = sizeof(Gpu::VertexAttributes);
 		const nvrhi::VertexAttributeDesc position =
 			Attribute("POSITION", nvrhi::Format::RGB32_FLOAT, 0, 0, sizeof(glm::vec3));
@@ -52,15 +52,17 @@ namespace Gambit
 			Attribute("TEXCOORD0", nvrhi::Format::RG32_FLOAT, 1, offsetof(Gpu::VertexAttributes, UV0), Stride);
 		const nvrhi::VertexAttributeDesc color =
 			Attribute("COLOR", nvrhi::Format::RGBA32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Color), Stride);
+		const nvrhi::VertexAttributeDesc normal =
+			Attribute("NORMAL", nvrhi::Format::RGB32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Normal), Stride);
 		const std::array forwardAttributes = {
 			position,
-			Attribute("NORMAL", nvrhi::Format::RGB32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Normal), Stride),
+			normal,
 			Attribute("TANGENT", nvrhi::Format::RGBA32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Tangent), Stride),
 			uv0,
 			Attribute("TEXCOORD1", nvrhi::Format::RG32_FLOAT, 1, offsetof(Gpu::VertexAttributes, UV1), Stride),
 			color,
 		};
-		const std::array depthAttributes = { position, uv0, color };
+		const std::array depthAttributes = { position, normal, uv0, color };
 		m_ForwardInputLayout = CreateInputLayout(forwardAttributes, "PBR.vert");
 		m_DepthInputLayout = CreateInputLayout(depthAttributes, "DepthPrepass.vert");
 	}
@@ -113,15 +115,17 @@ namespace Gambit
 			.setVertexShader(*vertexShader)
 			.addBindingLayout(m_FrameLayout)
 			.addBindingLayout(m_MaterialLayout);
-		if (pass != MeshPass::DepthOpaque)
+		std::string_view pixelShaderName = "PBR.frag";
+		if (depthOnly)
 		{
-			Result<nvrhi::ShaderHandle> pixelShader = shaders.Get(depthOnly ? "DepthPrepass.frag" : "PBR.frag");
-			if (!pixelShader)
-			{
-				return pixelShader.GetError();
-			}
-			desc.setPixelShader(*pixelShader);
+			pixelShaderName = pass == MeshPass::DepthMasked ? "DepthPrepassMasked.frag" : "DepthPrepass.frag";
 		}
+		Result<nvrhi::ShaderHandle> pixelShader = shaders.Get(pixelShaderName);
+		if (!pixelShader)
+		{
+			return pixelShader.GetError();
+		}
+		desc.setPixelShader(*pixelShader);
 
 		nvrhi::RenderState& state = desc.renderState;
 		// glTF triangles are counter-clockwise; a mirrored transform turns them clockwise.

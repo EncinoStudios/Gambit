@@ -60,6 +60,8 @@ namespace Gambit
 		uint64_t HistoryEpoch = 0;
 		// Seconds since the view's last frame, for adaptation; measured when not given.
 		std::optional<float> DeltaTime;
+		// What to show instead of the picture; without it the scene's RenderSettings say (an editor viewport's own).
+		std::optional<RenderDebugView> DebugView;
 		bool DrawDebugLines = true; // the scene's debug lines
 		DebugShapes Shapes = DebugShapes::None;
 

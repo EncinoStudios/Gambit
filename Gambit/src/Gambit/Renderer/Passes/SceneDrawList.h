@@ -44,11 +44,14 @@ namespace Gambit
 	{
 		static constexpr nvrhi::Format SceneColorFormat = nvrhi::Format::RGBA16_FLOAT;
 		static constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
+		// View-space normals of the opaque and masked surfaces, octahedrally encoded (Include/Normals.glsl).
+		static constexpr nvrhi::Format NormalFormat = nvrhi::Format::RG16_FLOAT;
 
 		glm::uvec2 Size{ 0 };
 		nvrhi::TextureHandle SceneColor;
 		nvrhi::TextureHandle Depth;
-		nvrhi::FramebufferHandle DepthFramebuffer;      // depth only
+		nvrhi::TextureHandle Normals;
+		nvrhi::FramebufferHandle DepthFramebuffer;      // normals and depth (the prepass)
 		nvrhi::FramebufferHandle SceneFramebuffer;      // scene color and depth
 		nvrhi::FramebufferHandle SceneColorFramebuffer; // scene color only (the background behind the surfaces)
 	};

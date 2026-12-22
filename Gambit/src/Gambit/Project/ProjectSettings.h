@@ -36,6 +36,48 @@ namespace Gambit
 		std::string Comments = "Comments";
 	};
 
+	// The depth precision of the directional light's shadow maps.
+	enum class ShadowDepthFormat : uint8_t
+	{
+		D16, // half the memory and bandwidth
+		D32
+	};
+
+	// Shadows of the sun (cascaded shadow maps) and of point and spot lights. Biases are in shadow map texels, so they
+	// follow each map's resolution and coverage. The renderer keeps every value within its range.
+	struct ShadowSettings
+	{
+		bool Enabled = true;
+		uint32_t CascadeCount = 4;  // 1..4
+		float SplitLambda = 0.75f;  // where the cascades end: 0 evenly spaced, 1 logarithmic
+		float Distance = 100.0f;    // how far from the camera the sun casts shadows, in world units
+		float DistanceFade = 0.1f;  // the last part of the distance over which they fade out (0..1)
+		float CascadeBlend = 0.1f;  // the last part of a cascade blended into the next (0..0.5)
+		uint32_t Resolution = 2048; // texels per side of a cascade, 1024..4096
+		ShadowDepthFormat DepthFormat = ShadowDepthFormat::D32;
+		float ConstantBias = 0.5f;      // towards the light
+		float SlopeBias = 1.0f;         // towards the light, times the slope of the surface seen from the light
+		float NormalBias = 1.0f;        // along the surface's normal, times the sine of the angle to the light
+		uint32_t FilterSamples = 24;    // shadow map lookups per pixel and light, 1..64
+		uint32_t BlockerSamples = 16;   // lookups of the PCSS blocker search, 1..64
+		uint32_t LocalResolution = 512; // texels per side of a point or spot light's maps, 256..1024
+		uint32_t MaxLocalLights = 4;    // point and spot lights that cast shadows at once, 0..8
+	};
+
+	// Screen-space ambient occlusion (ground truth ambient occlusion) of the light from all around.
+	struct AmbientOcclusionSettings
+	{
+		bool Enabled = true;
+		bool HalfResolution = false;
+		float Radius = 0.5f;         // how far occluders are looked for, in world units
+		float Intensity = 1.0f;      // the exponent of the visibility: 0 none, above 1 darker
+		float Falloff = 0.5f;        // the outer part of the radius over which occluders fade out (0..1)
+		uint32_t Slices = 3;         // directions per pixel, 1..8
+		uint32_t Steps = 6;          // samples per side of a direction, 1..16
+		uint32_t BlurRadius = 4;     // texels of the edge-preserving blur, 0..8
+		float BlurTolerance = 0.02f; // depth difference the blur crosses, relative to the depth
+	};
+
 	// Rendering defaults of the project; scenes may override them.
 	struct RenderingSettings
 	{
@@ -43,6 +85,9 @@ namespace Gambit
 		Tonemapper Tonemap = Tonemapper::ACES;
 		// The exposure (EV100) of every camera that does not set its own (D-046).
 		float ExposureEV100 = 15.0f;
+		// The shadows and ambient occlusion of scenes without a RenderSettings component (D-058).
+		ShadowSettings Shadows;
+		AmbientOcclusionSettings AmbientOcclusion;
 	};
 
 	// What `gambit export` needs to know (D-070).
@@ -76,7 +121,8 @@ namespace Gambit
 	// relative path inside the project, the five directories being distinct.
 	[[nodiscard]] Result<void> ValidateProjectSettings(const ProjectSettings& settings);
 
-	// Registers the enum "Tonemapper" and the structs "ProjectDirectories", "RenderingSettings", "ExportSettings" and
+	// Registers the enums "Tonemapper" and "ShadowDepthFormat" and the structs "ShadowSettings",
+	// "AmbientOcclusionSettings", "ProjectDirectories", "RenderingSettings", "ExportSettings" and
 	// "ProjectSettings".
 	void RegisterProjectTypes(TypeRegistry& registry);
 }

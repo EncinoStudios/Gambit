@@ -39,12 +39,24 @@ namespace Gambit
 			.Field("Primary", &CameraComponent::Primary, Attr::Tooltip{ "The camera the game renders through" })
 			.Field("ClearColor", &CameraComponent::ClearColor, Attr::Color{});
 
+		registry.RegisterEnum<ShadowFilter>("ShadowFilter")
+			.Value("PCF", ShadowFilter::PCF)
+			.Value("PCSS", ShadowFilter::PCSS);
+
+		const Attr::Range softnessRange{ 0.0, 10.0 };
 		registry.RegisterComponent<DirectionalLightComponent>("DirectionalLight")
 			.Field("Color", &DirectionalLightComponent::Color, Attr::Color{})
 			.Field(
 				"Illuminance", &DirectionalLightComponent::Illuminance, Attr::Range{ 0.0, 200000.0 },
 				Attr::Tooltip{ "Lux; direct sunlight is about 100000" })
-			.Field("CastShadows", &DirectionalLightComponent::CastShadows);
+			.Field("CastShadows", &DirectionalLightComponent::CastShadows)
+			.Field("ShadowFilter", &DirectionalLightComponent::Filter)
+			.Field(
+				"ShadowSoftness", &DirectionalLightComponent::ShadowSoftness, softnessRange,
+				Attr::Tooltip{ "PCF: the filter radius in world units" })
+			.Field(
+				"LightAngularDiameter", &DirectionalLightComponent::LightAngularDiameter, Attr::Range{ 0.0, 30.0 },
+				Attr::Tooltip{ "PCSS: degrees; the sun is about 0.53" });
 
 		registry.RegisterComponent<PointLightComponent>("PointLight")
 			.Field("Color", &PointLightComponent::Color, Attr::Color{})
@@ -53,7 +65,15 @@ namespace Gambit
 				Attr::Tooltip{ "Lumens; a 60 W bulb is about 800" })
 			.Field(
 				"Range", &PointLightComponent::Range, Attr::Range{ 0.0, 10000.0 },
-				Attr::Tooltip{ "Where the light fades out; 0 means no limit" });
+				Attr::Tooltip{ "Where the light fades out; 0 means no limit" })
+			.Field("CastShadows", &PointLightComponent::CastShadows)
+			.Field("ShadowFilter", &PointLightComponent::Filter)
+			.Field(
+				"ShadowSoftness", &PointLightComponent::ShadowSoftness, softnessRange,
+				Attr::Tooltip{ "PCF: the filter radius in world units" })
+			.Field(
+				"SourceRadius", &PointLightComponent::SourceRadius, softnessRange,
+				Attr::Tooltip{ "PCSS: the size of the light's source in world units" });
 
 		registry.RegisterComponent<SpotLightComponent>("SpotLight")
 			.Field("Color", &SpotLightComponent::Color, Attr::Color{})
@@ -68,7 +88,15 @@ namespace Gambit
 				Attr::Tooltip{ "Degrees from the axis where the light starts to fade" })
 			.Field(
 				"OuterConeAngle", &SpotLightComponent::OuterConeAngle, Attr::Range{ 0.0, 89.0 },
-				Attr::Tooltip{ "Degrees from the axis where the light has faded out" });
+				Attr::Tooltip{ "Degrees from the axis where the light has faded out" })
+			.Field("CastShadows", &SpotLightComponent::CastShadows)
+			.Field("ShadowFilter", &SpotLightComponent::Filter)
+			.Field(
+				"ShadowSoftness", &SpotLightComponent::ShadowSoftness, softnessRange,
+				Attr::Tooltip{ "PCF: the filter radius in world units" })
+			.Field(
+				"SourceRadius", &SpotLightComponent::SourceRadius, softnessRange,
+				Attr::Tooltip{ "PCSS: the size of the light's source in world units" });
 
 		registry.RegisterComponent<EnvironmentComponent>("Environment")
 			.Field(
@@ -84,6 +112,15 @@ namespace Gambit
 			.Field(
 				"SkyboxBlur", &EnvironmentComponent::SkyboxBlur, Attr::Range{ 0.0, 1.0 },
 				Attr::Tooltip{ "0 sharp, 1 fully blurred" });
+
+		registry.RegisterEnum<RenderDebugView>("RenderDebugView")
+			.Value("None", RenderDebugView::None)
+			.Value("Normals", RenderDebugView::Normals);
+
+		registry.RegisterComponent<RenderSettingsComponent>("RenderSettings")
+			.Field("Shadows", &RenderSettingsComponent::Shadows)
+			.Field("AmbientOcclusion", &RenderSettingsComponent::AmbientOcclusion)
+			.Field("DebugView", &RenderSettingsComponent::DebugView);
 
 		registry.RegisterEnum<ExposureMode>("ExposureMode")
 			.Value("Project", ExposureMode::Project)

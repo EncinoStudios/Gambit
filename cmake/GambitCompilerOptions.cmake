@@ -26,9 +26,11 @@ function(gambit_configure_target target)
     target_compile_features(${target} PUBLIC cxx_std_20)
 
     if(MSVC)
+        # /bigobj: translation units that instantiate sol2 bindings (or many templates) exceed the 65279 sections of the
+        # default object format (C1128).
         target_compile_options(${target} PRIVATE
             /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor
-            /fp:precise)
+            /fp:precise /bigobj)
         target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
         if(GB_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)

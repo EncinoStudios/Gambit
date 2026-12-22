@@ -11,7 +11,16 @@
 #include "Gambit/Reflection/FieldType.h"
 #include "Gambit/Scripting/ScriptEngine.h"
 
+// GCC (Release) reports -Warray-bounds inside sol2 (stack_field.hpp) for string keys once it is inlined into a binding:
+// a false positive, silenced for sol2's own code only.
+#if defined(__GNUC__) && !defined(__clang__)
+#	pragma GCC diagnostic push
+#	pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
 #include <sol/sol.hpp>
+#if defined(__GNUC__) && !defined(__clang__)
+#	pragma GCC diagnostic pop
+#endif
 
 #include <array>
 #include <cstdint>

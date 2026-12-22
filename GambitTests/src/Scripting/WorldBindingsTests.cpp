@@ -83,7 +83,10 @@ TEST_CASE("Scripting: World finds and destroys entities")
 	Entity parent = fixture.Scene->CreateEntity("Parent");
 	Entity child = fixture.Scene->CreateEntity("Child");
 	REQUIRE(fixture.Scene->SetParent(child, parent).HasValue());
+	// Read before the scripts destroy the entities: the order in which the operands of a comparison are evaluated
+	// differs between compilers.
 	const std::string id = parent.GetUUID().ToString();
+	const std::string childId = child.GetUUID().ToString();
 
 	CHECK(fixture.Eval("local world = ... return world:Find('Parent').UUID") == ScriptValue(id));
 	CHECK(fixture.Eval("local world = ... return world:Find('Nobody') == nil") == ScriptValue(true));
@@ -103,8 +106,8 @@ local ok, message = pcall(function() return child.Name end)
 return { parent:IsValid(), child:IsValid(), world:Find("Child") == nil, ok, message, tostring(parent), parent.UUID }
 )lua")
 		== fixture.Eval(
-			"return { false, false, true, false, '(evaluate):5: the entity " + child.GetUUID().ToString()
-			+ " no longer exists', 'Entity(" + id + ", destroyed)', '" + id + "' }"));
+			"return { false, false, true, false, '(evaluate):5: the entity " + childId + " no longer exists', 'Entity("
+			+ id + ", destroyed)', '" + id + "' }"));
 	CHECK(fixture.Scene->GetEntityCount() == 0);
 
 	CHECK(Contains(

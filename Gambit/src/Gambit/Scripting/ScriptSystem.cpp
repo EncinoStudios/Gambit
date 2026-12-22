@@ -82,6 +82,12 @@ namespace Gambit
 		}
 	}
 
+	ScriptSceneSystem::ScriptSceneSystem(Ref<ScriptEngine> engine)
+		: m_Engine(std::move(engine))
+	{
+		GB_CORE_ASSERT(m_Engine != nullptr, "the scene loader needs an engine");
+	}
+
 	int32_t ScriptSceneSystem::GetOrder() const
 	{
 		return std::numeric_limits<int32_t>::max();
@@ -89,7 +95,7 @@ namespace Gambit
 
 	void ScriptSceneSystem::OnUpdate(World&, TimeStep)
 	{
-		m_Engine.ApplyPendingScene();
+		m_Engine->ApplyPendingScene();
 	}
 
 	ScriptRuntimeSystem::ScriptRuntimeSystem(Ref<ScriptEngine> engine)

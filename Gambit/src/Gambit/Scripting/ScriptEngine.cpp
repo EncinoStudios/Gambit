@@ -1046,7 +1046,7 @@ end
 		{
 			return added;
 		}
-		if (Result<void> added = scheduler.AddSystem(CreateScope<ScriptSceneSystem>(*this)); !added)
+		if (Result<void> added = scheduler.AddSystem(CreateScope<ScriptSceneSystem>(self)); !added)
 		{
 			return added;
 		}

@@ -376,8 +376,10 @@ TEST_CASE("Scripting: an engine attaches to its world once, after loading")
 	const std::weak_ptr<ScriptEngine> weak = fixture.Engine;
 	fixture.Engine.reset();
 	CHECK_FALSE(weak.expired());
+	// Even when the runtime system, through which the engine is found, is removed.
+	REQUIRE(fixture.Scene->GetScheduler().RemoveSystem(ScriptRuntimeSystem::Name));
+	CHECK_FALSE(weak.expired());
 	fixture.Tick();
-	CHECK(ScriptEngine::Find(*fixture.Scene) != nullptr);
 	fixture.Scene.reset();
 	CHECK(weak.expired());
 }

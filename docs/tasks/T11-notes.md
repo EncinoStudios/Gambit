@@ -30,10 +30,13 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 - Checkpoint 4 (first part, D-062): `Scripting/ScriptProject` (schema load/unload, `AttachProjectScripts`),
   `EditorContext` (`GetScriptComponents/Errors`, `CreateSimulationWorld` scripting, `CreateSimulationWorldFromFile`),
   `sim.run` scriptErrors/loadedScenes, `project.info`, CLI round-trip test.
+- Checkpoint 4 (rest): docs/guides/Scripting.md, .claude/skills/add-script-api, the 600-tick determinism test;
+  GCC and Clang Debug, Release and Dist checks pass; ROADMAP status `review`.
 
 ## Remaining
-- Checkpoint 4 (rest): docs/guides/Scripting.md, .claude/skills/add-script-api, 600-tick determinism test (slow),
-  Release + Dist checks, ROADMAP -> review.
+- Implementation complete; next is the independent review (`T11 review:` commits).
+- Not covered (decide in review): a script component schema changed on disk needs the project to be reopened (D-062);
+  `GambitRuntime` does not open projects yet, so it runs no scripts.
 
 ## Findings
 - A separate Clang Debug dir: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang` (then `cmake --build`,

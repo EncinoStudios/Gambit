@@ -49,15 +49,13 @@ namespace Gambit
 	};
 
 	// Carries out world:LoadScene after the gameplay phases of the tick (the last LateUpdate system), so that world
-	// transforms and rendering see the new scene in the same tick. ScriptRuntimeSystem keeps its engine alive.
+	// transforms and rendering see the new scene in the same tick. Keeps the engine alive, like every script system.
 	class ScriptSceneSystem final : public ISystem
 	{
 	public:
 		static constexpr std::string_view Name = "ScriptSceneLoader";
 
-		explicit ScriptSceneSystem(ScriptEngine& engine)
-			: m_Engine(engine)
-		{}
+		explicit ScriptSceneSystem(Ref<ScriptEngine> engine);
 
 		[[nodiscard]] std::string_view GetName() const override { return Name; }
 		[[nodiscard]] SystemPhase GetPhase() const override { return SystemPhase::LateUpdate; }
@@ -66,7 +64,7 @@ namespace Gambit
 		void OnUpdate(World& world, TimeStep timeStep) override;
 
 	private:
-		ScriptEngine& m_Engine;
+		Ref<ScriptEngine> m_Engine;
 	};
 
 	// The first system of the Input phase of a world with scripts: it owns the world's ScriptEngine (the world's

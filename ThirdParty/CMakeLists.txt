@@ -166,20 +166,24 @@ set_target_properties(glslang-standalone PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${
 # Lua 5.4 (D-041): the core and the standard libraries the script sandbox opens (base, coroutine, math, string, table,
 # utf8), compiled as C++ (D-091): Lua then raises errors by throwing, so that the C++ frames between an error and its
 # protected call are unwound (built as C it would longjmp over their destructors). The io, os, debug and package
-# libraries, linit.c (luaL_openlibs) and the stand-alone programs are left out: scripts never get them. Gambit's configuration of the VM (a fixed string hash seed and table.sort pivot,
-# DMath behind the `^` operator) is the header Gambit/Scripting/LuaUser.h, which lua.h includes through LUA_USER_H in
-# every translation unit that uses Lua, so the library and the engine agree on it.
+# libraries, linit.c (luaL_openlibs) and the stand-alone programs are left out: scripts never get them.
+#
+# Gambit's configuration of the VM (a fixed string hash seed and table.sort pivot, DMath behind the `^` operator, the
+# watchdog's accounting) is the header Gambit/Scripting/LuaUser.h, which lua.h includes through LUA_USER_H in every
+# translation unit that uses Lua, so the library and the engine agree on it. What a header cannot configure is changed
+# by patches/lua.patch (D-064), which explains itself.
 gambit_require_submodule(lua lua.h)
+gambit_patched_sources(GB_LUA_DIR "${GB_THIRDPARTY_DIR}/lua" "${CMAKE_CURRENT_SOURCE_DIR}/patches/lua.patch" "*.c" "*.h")
 set(GB_LUA_SOURCES
     lapi.c lauxlib.c lbaselib.c lcode.c lcorolib.c lctype.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmathlib.c
     lmem.c lobject.c lopcodes.c lparser.c lstate.c lstring.c lstrlib.c ltable.c ltablib.c ltm.c lundump.c lutf8lib.c
     lvm.c lzio.c)
-list(TRANSFORM GB_LUA_SOURCES PREPEND "${GB_THIRDPARTY_DIR}/lua/")
+list(TRANSFORM GB_LUA_SOURCES PREPEND "${GB_LUA_DIR}/")
 set_source_files_properties(${GB_LUA_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(gb_lua STATIC ${GB_LUA_SOURCES})
 set_target_properties(gb_lua PROPERTIES LINKER_LANGUAGE CXX)
 target_compile_features(gb_lua PRIVATE cxx_std_20)
-target_include_directories(gb_lua SYSTEM PUBLIC "${GB_THIRDPARTY_DIR}/lua")
+target_include_directories(gb_lua SYSTEM PUBLIC "${GB_LUA_DIR}")
 # LuaUser.h lives with the engine; consumers of Lua find it through the engine's own include directory.
 target_include_directories(gb_lua PRIVATE "${PROJECT_SOURCE_DIR}/Gambit/src")
 target_compile_definitions(gb_lua PUBLIC

@@ -50,6 +50,13 @@ namespace Gambit
 				              std::format("{}.{}", owner, field.Name) };
 		}
 
+		// The work of an access through a proxy (CountScriptWork).
+		constexpr uint64_t AccessWork = 20;
+		// The work of copying a value, in bytes that a unit copies and in units per element of an array
+		// whose elements own memory.
+		constexpr size_t CopiedBytesPerUnit = 16;
+		constexpr size_t OwningElementWork = 8;
+
 		struct ResolvedComponent
 		{
 			Entity Target;
@@ -59,6 +66,7 @@ namespace Gambit
 		ResolvedComponent ResolveComponent(const FieldBinding& binding)
 		{
 			ScriptEngine& engine = *binding.Engine;
+			CountScriptWork(engine, AccessWork);
 			const ComponentInfo* info = engine.GetTypeRegistry().FindComponent(binding.Component);
 			if (info == nullptr)
 			{
@@ -78,6 +86,56 @@ namespace Gambit
 					info->GetName());
 			}
 			return ResolvedComponent{ entity, info };
+		}
+
+		uint64_t CopyWork(const FieldValue& value)
+		{
+			return std::visit(
+				[]<typename T>(const T& stored) -> uint64_t {
+					if constexpr (std::is_same_v<T, std::string>)
+					{
+						return stored.size() / CopiedBytesPerUnit;
+					}
+					else if constexpr (std::is_same_v<T, StructValue>)
+					{
+						uint64_t work = OwningElementWork;
+						for (const FieldValue& member : stored.Values)
+						{
+							work += OwningElementWork + CopyWork(member);
+						}
+						return work;
+					}
+					else if constexpr (std::is_same_v<T, std::vector<std::string>>)
+					{
+						uint64_t work = stored.size() * OwningElementWork;
+						for (const std::string& element : stored)
+						{
+							work += element.size() / CopiedBytesPerUnit;
+						}
+						return work;
+					}
+					else if constexpr (std::is_same_v<T, std::vector<StructValue>>)
+					{
+						uint64_t work = 0;
+						for (const StructValue& element : stored)
+						{
+							for (const FieldValue& member : element.Values)
+							{
+								work += OwningElementWork + CopyWork(member);
+							}
+						}
+						return work;
+					}
+					else if constexpr (Internal::IsStdVector<T>)
+					{
+						return stored.size() * sizeof(typename T::value_type) / CopiedBytesPerUnit;
+					}
+					else
+					{
+						return 0;
+					}
+				},
+				value);
 		}
 
 		size_t ArraySize(const FieldValue& value)
@@ -198,6 +256,32 @@ namespace Gambit
 				bound.Type = StepType(bound.Type, binding.Path[level]);
 			}
 			return bound;
+		}
+
+		// Calls `visit` with the std::vector behind an array of plain elements that is a field of a component, so that
+		// scripts can loop over arrays without copying them at every step. False, calling nothing, for other bindings:
+		// their values are reached through FieldValue copies (structs and enums are stored in different ways).
+		// `component` is a const void* or a void*, and the vector as const as it.
+		template<typename Storage, typename Visitor>
+		bool
+		VisitArrayInPlace(const FieldBinding& binding, const BoundField& bound, Storage* component, Visitor&& visit)
+		{
+			if (component == nullptr || binding.Depth != 1 || bound.Type.Type != FieldType::Array
+			    || bound.Type.ElementType == FieldType::Struct || bound.Type.ElementType == FieldType::Enum)
+			{
+				return false;
+			}
+			Storage* array = bound.Field->GetRawPointer(component);
+			Internal::VisitStorageType(bound.Type.ElementType, [&]<typename E>(std::type_identity<E>) {
+				using Array = std::conditional_t<std::is_const_v<Storage>, const std::vector<E>, std::vector<E>>;
+				visit(*static_cast<Array*>(array));
+			});
+			return true;
+		}
+
+		const void* GetComponentStorage(const FieldBinding& binding, const BoundField& bound)
+		{
+			return bound.Component.Info->GetRaw(*binding.Engine->GetWorld(), bound.Component.Target.GetHandle());
 		}
 
 		[[noreturn]] void ThrowMismatch(const ValueType& type, std::string_view expected, const sol::object& object)
@@ -341,6 +425,9 @@ namespace Gambit
 			return FieldValue(std::in_place_type<StructValue>, std::move(value));
 		}
 
+		// The work of converting an array element from Lua (CountScriptWork).
+		constexpr uint64_t ConversionWork = 20;
+
 		FieldValue
 		ToArrayValue(ScriptEngine& engine, const sol::object& object, const ValueType& type, const FieldValue* current)
 		{
@@ -361,16 +448,25 @@ namespace Gambit
 			{
 				ThrowMismatch(type, std::format("an array of {} (a table)", ToString(type.ElementType)), object);
 			}
+			// The keys decide, not the length operator: any border of a table with holes is a length to Lua.
 			const sol::table table = object.as<sol::table>();
-			const size_t count = table.size();
+			size_t count = 0;
+			int64_t last = 0;
 			for (const auto& [key, element] : table)
 			{
 				const std::optional<int64_t> position = Bindings::ToInteger(key);
-				if (!position.has_value() || *position < 1 || static_cast<size_t>(*position) > count)
+				if (!position.has_value() || *position < 1)
 				{
 					ThrowScriptError("{}: an array is a sequence (keys 1 to n without holes)", type.Name);
 				}
+				++count;
+				last = std::max(last, *position);
 			}
+			if (static_cast<uint64_t>(last) != count)
+			{
+				ThrowScriptError("{}: an array is a sequence (keys 1 to n without holes)", type.Name);
+			}
+			CountScriptWork(engine, count * ConversionWork);
 			const size_t currentSize = current != nullptr ? ArraySize(*current) : 0;
 			return Internal::VisitStorageType(type.ElementType, [&]<typename E>(std::type_identity<E>) {
 				std::vector<E> elements;
@@ -484,6 +580,7 @@ namespace Gambit
 						ThrowMismatch(type, "a string", object);
 					}
 					std::string text = object.as<std::string>();
+					CountScriptWork(engine, text.size() / CopiedBytesPerUnit);
 					if (!IsValidUtf8(text))
 					{
 						ThrowScriptError("{}: the string is not valid UTF-8", type.Name);
@@ -694,9 +791,11 @@ namespace Gambit
 			const size_t index = FindFieldOrThrow(resolved.Info->GetFields(), resolved.Info->GetName(), key);
 			const FieldInfo& field = resolved.Info->GetFields()[index];
 			const void* raw = resolved.Info->GetRaw(*binding.Engine->GetWorld(), resolved.Target.GetHandle());
+			// Structs and arrays become proxies, which do not need the value.
+			const bool isProxied = field.Type == FieldType::Struct || field.Type == FieldType::Array;
 			return PushBound(
-				lua, *binding.Engine, field.GetValue(raw), TypeOfField(field, resolved.Info->GetName()),
-				Extend(binding, static_cast<uint32_t>(index)));
+				lua, *binding.Engine, isProxied ? FieldValue() : field.GetValue(raw),
+				TypeOfField(field, resolved.Info->GetName()), Extend(binding, static_cast<uint32_t>(index)));
 		}
 
 		void AssignField(ScriptEngine& engine, const FieldBinding& binding, const sol::object& value)
@@ -761,14 +860,43 @@ namespace Gambit
 			const FieldBinding& binding = *self.Binding;
 			const BoundField bound = ResolveField(binding);
 			const size_t index = ArrayIndex(bound.Type, key);
+			std::optional<FieldValue> plain;
+			const auto readElement = [&]<typename E>(const std::vector<E>& array) {
+				if (index < array.size())
+				{
+					plain.emplace(std::in_place_type<E>, static_cast<E>(array[index]));
+				}
+			};
+			if (VisitArrayInPlace(binding, bound, GetComponentStorage(binding, bound), readElement))
+			{
+				return plain.has_value()
+					? PushBound(
+						  lua, *binding.Engine, *plain, StepType(bound.Type, static_cast<uint32_t>(index)),
+						  Extend(binding, static_cast<uint32_t>(index)))
+					: sol::make_object(lua, sol::lua_nil); // like a table: ipairs stops here
+			}
 			const FieldValue value = ReadBinding(binding);
 			if (index >= ArraySize(value))
 			{
-				return sol::make_object(lua, sol::lua_nil); // like a table: ipairs stops here
+				return sol::make_object(lua, sol::lua_nil);
 			}
 			return PushBound(
 				lua, *binding.Engine, GetElement(value, index), StepType(bound.Type, static_cast<uint32_t>(index)),
 				Extend(binding, static_cast<uint32_t>(index)));
+		}
+
+		size_t ArrayLength(const ScriptArrayRef& self)
+		{
+			const FieldBinding& binding = *self.Binding;
+			const BoundField bound = ResolveField(binding);
+			size_t size = 0;
+			if (!VisitArrayInPlace(
+					binding, bound, GetComponentStorage(binding, bound),
+					[&]<typename E>(const std::vector<E>& array) { size = array.size(); }))
+			{
+				size = ArraySize(ReadBinding(binding));
+			}
+			return size;
 		}
 
 		// arr[i] = v replaces element i; arr[#arr + 1] = v appends.
@@ -783,40 +911,46 @@ namespace Gambit
 					bound.Component.Info->GetName());
 			}
 			const size_t index = ArrayIndex(bound.Type, key);
-			FieldValue array = ReadBinding(binding);
-			const size_t size = ArraySize(array);
+			const size_t size = ArrayLength(self);
 			if (index > size)
 			{
 				ThrowScriptError(
 					"{}: index {} is out of range (1 to {} to append)", bound.Type.Name, index + 1, size + 1);
 			}
 			const ValueType elementType = StepType(bound.Type, static_cast<uint32_t>(index));
+			const auto convert = [&](const FieldValue* previous) {
+				return ToFieldValue(*binding.Engine, value, elementType, previous);
+			};
+			const auto store = [&]<typename E>(std::vector<E>& array, const FieldValue& element) {
+				const E& converted = *std::get_if<E>(&element);
+				if (index == size)
+				{
+					array.push_back(converted);
+				}
+				else
+				{
+					array[index] = converted;
+				}
+			};
+			if (VisitArrayInPlace(
+					binding, bound, bound.Component.Info->GetRaw(bound.Component.Target),
+					[&]<typename E>(std::vector<E>& array) { store(array, convert(nullptr)); }))
+			{
+				return;
+			}
+			FieldValue array = ReadBinding(binding);
 			const std::optional<FieldValue> previous =
 				index < size ? std::optional<FieldValue>(GetElement(array, index)) : std::nullopt;
-			const FieldValue element =
-				ToFieldValue(*binding.Engine, value, elementType, previous ? &*previous : nullptr);
+			const FieldValue element = convert(previous ? &*previous : nullptr);
 			std::visit(
 				[&]<typename T>(T& stored) {
 					if constexpr (Internal::IsStdVector<T>)
 					{
-						const auto& converted = *std::get_if<typename T::value_type>(&element);
-						if (index == size)
-						{
-							stored.push_back(converted);
-						}
-						else
-						{
-							stored[index] = converted;
-						}
+						store(stored, element);
 					}
 				},
 				array);
 			WriteBinding(binding, array);
-		}
-
-		size_t ArrayLength(const ScriptArrayRef& self)
-		{
-			return ArraySize(ReadBinding(*self.Binding));
 		}
 
 		std::string DescribeBinding(const FieldBinding& binding)
@@ -834,9 +968,10 @@ namespace Gambit
 				lua.new_usertype<ScriptComponentRef>("ComponentProxy", sol::no_constructor);
 			component[sol::meta_function::index] = &IndexComponent;
 			component[sol::meta_function::new_index] = &NewIndexComponent;
-			component[sol::meta_function::equal_to] = [](const ScriptComponentRef& a, const ScriptComponentRef& b) {
-				return a.Binding->Entity == b.Binding->Entity && a.Binding->Component == b.Binding->Component;
-			};
+			component[sol::meta_function::equal_to] =
+				EqualTo<ScriptComponentRef>([](const ScriptComponentRef& a, const ScriptComponentRef& b) {
+					return a.Binding->Entity == b.Binding->Entity && a.Binding->Component == b.Binding->Component;
+				});
 			component[sol::meta_function::to_string] = [](const ScriptComponentRef& self) {
 				return std::format("Component({})", DescribeBinding(*self.Binding));
 			};
@@ -855,7 +990,7 @@ namespace Gambit
 			array[sol::meta_function::length] = &ArrayLength;
 			array[sol::meta_function::to_string] = [](const ScriptArrayRef& self) {
 				const BoundField bound = ResolveField(*self.Binding);
-				return std::format("Array({}, {} elements)", bound.Type.Name, ArraySize(ReadBinding(*self.Binding)));
+				return std::format("Array({}, {} elements)", bound.Type.Name, ArrayLength(self));
 			};
 			// The proxies are reached only through components; they are not globals.
 			lua.globals()["ComponentProxy"] = sol::lua_nil;
@@ -869,6 +1004,7 @@ namespace Gambit
 		const BoundField bound = ResolveField(binding);
 		const void* raw = bound.Component.Info->GetRaw(*binding.Engine->GetWorld(), bound.Component.Target.GetHandle());
 		FieldValue value = bound.Field->GetValue(raw);
+		CountScriptWork(*binding.Engine, CopyWork(value));
 		ValueType type = TypeOfField(*bound.Field, bound.Component.Info->GetName());
 		for (uint8_t level = 1; level < binding.Depth; ++level)
 		{
@@ -890,6 +1026,7 @@ namespace Gambit
 		}
 		CheckWrittenValue(bound.Type, value);
 		FieldValue top = bound.Field->GetValue(raw);
+		CountScriptWork(*binding.Engine, CopyWork(top));
 		ReplaceAt(
 			top, TypeOfField(*bound.Field, bound.Component.Info->GetName()),
 			std::span<const uint32_t>(binding.Path.data() + 1, binding.Depth - 1u), value);

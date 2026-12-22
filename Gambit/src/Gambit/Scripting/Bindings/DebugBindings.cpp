@@ -5,7 +5,7 @@
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
 
-// Log and Debug (D-041): messages for developers and shapes to draw in the world. Neither changes the simulation.
+// print, Log and Debug (D-041): messages for developers and shapes to draw in the world. None changes the simulation.
 
 namespace Gambit
 {
@@ -18,7 +18,11 @@ namespace Gambit
 			Error
 		};
 
-		// Log.Info/Warn/Error(...): the values separated by tabs, with the location of the call, like print.
+		// The work of writing a message to the log and of queueing a shape (CountScriptWork).
+		constexpr size_t MessageWork = 500;
+		constexpr uint64_t ShapeWork = 100;
+
+		// print(...) and Log.Info/Warn/Error(...): the values separated by tabs, with the location of the call.
 		template<Severity Level>
 		int Write(lua_State* lua)
 		{
@@ -39,6 +43,7 @@ namespace Gambit
 			luaL_pushresult(&buffer);
 			size_t size = 0;
 			const char* text = lua_tolstring(lua, -1, &size);
+			gb_lua_count_work(lua, MessageWork + size / 4);
 			const std::string_view message(text, size);
 			if constexpr (Level == Severity::Info)
 			{
@@ -77,8 +82,10 @@ namespace Gambit
 			float Duration = 0.0f;
 		};
 
-		Style CheckStyle(const sol::object& color, const sol::object& duration, std::string_view function)
+		Style CheckStyle(
+			ScriptEngine& engine, const sol::object& color, const sol::object& duration, std::string_view function)
 		{
+			CountScriptWork(engine, ShapeWork); // every shape comes here
 			Style style;
 			if (color.valid())
 			{
@@ -111,12 +118,13 @@ namespace Gambit
 			log["Info"] = static_cast<lua_CFunction>(&Write<Severity::Info>);
 			log["Warn"] = static_cast<lua_CFunction>(&Write<Severity::Warn>);
 			log["Error"] = static_cast<lua_CFunction>(&Write<Severity::Error>);
+			context.GetGlobals()["print"] = static_cast<lua_CFunction>(&Write<Severity::Info>);
 
 			sol::table debug = lua.create_table();
 			context.GetGlobals()["Debug"] = debug;
 			debug["DrawLine"] =
 				[engine](const ScriptVec3& from, const ScriptVec3& to, sol::object color, sol::object duration) {
-					const Style style = CheckStyle(color, duration, "Debug.DrawLine");
+					const Style style = CheckStyle(*engine, color, duration, "Debug.DrawLine");
 					engine->GetDebugDraw().DrawLine(
 						CheckPoint(from, "Debug.DrawLine"), CheckPoint(to, "Debug.DrawLine"), style.Color,
 						style.Duration);
@@ -124,7 +132,7 @@ namespace Gambit
 			debug["DrawBox"] = [engine](
 								   const ScriptVec3& center, const ScriptVec3& halfExtents, sol::object color,
 								   sol::object duration, sol::object rotation) {
-				const Style style = CheckStyle(color, duration, "Debug.DrawBox");
+				const Style style = CheckStyle(*engine, color, duration, "Debug.DrawBox");
 				glm::quat turn(1.0f, 0.0f, 0.0f, 0.0f);
 				if (rotation.valid())
 				{
@@ -140,7 +148,7 @@ namespace Gambit
 			};
 			debug["DrawSphere"] =
 				[engine](const ScriptVec3& center, double radius, sol::object color, sol::object duration) {
-					const Style style = CheckStyle(color, duration, "Debug.DrawSphere");
+					const Style style = CheckStyle(*engine, color, duration, "Debug.DrawSphere");
 					if (!(radius >= 0.0) || !std::isfinite(radius))
 					{
 						ThrowScriptError("Debug.DrawSphere: the radius must be zero or more");

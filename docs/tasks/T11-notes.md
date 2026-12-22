@@ -21,7 +21,7 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 
 - D-091: Lua compiled as C++ (ScriptUnwindTests.cpp).
 - Checkpoint 3 (first part): `Input` + key constants, `Log`, `Debug` (renderer's DebugDrawList), `Copy()` on math
-  values, `StateMachine` library module (D-061). Registry reference slots are reserved per state (see Findings).
+  values, `StateMachine` library module (D-061). Registry reference slots are reserved per state (replaced by D-064).
 - Checkpoint 3 (second part): `World:Instantiate/LoadScene/Emit/Events` (C++ events through
   `ECS/EventReflection.h`), `Data` (ContentBindings.cpp, ContentBindingsTests.cpp); `ScriptSceneSystem`;
   `ScriptEngineSpecification::Assets`, `ScriptEngine::GetLoadedScenes`.

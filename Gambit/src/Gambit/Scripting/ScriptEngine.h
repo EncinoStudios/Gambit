@@ -47,9 +47,11 @@ namespace Gambit
 	// Guards against scripts that run away (D-041): exceeding either fails the script call with an error.
 	struct ScriptLimits
 	{
-		// Bytes the Lua state may allocate in total.
+		// Bytes the Lua state may allocate in total. Only calls into scripts fail for it.
 		size_t MemoryBytes = size_t{ 256 } << 20;
 		// Lua VM instructions one call from the engine may run (loading a script, one system update, an evaluation).
+		// Work in C counts as the instructions that would take about as long (D-064): library functions, allocations,
+		// errors and what the engine's functions report (CountScriptWork).
 		uint64_t InstructionsPerCall = 50'000'000;
 	};
 
@@ -130,9 +132,10 @@ namespace Gambit
 	// The sandbox is deterministic (D-011): only text chunks load; the base library without dofile, loadfile and
 	// collectgarbage, plus coroutine, string (without dump), table, utf8 and math, whose random functions draw from
 	// the world's Random and whose transcendental functions are DMath; no io, os, debug or package; print and warn go
-	// to the log; string hashing and table.sort use fixed seeds; metatables with __gc or __mode are refused. `require`
-	// finds modules in the project's Scripts directory and the engine's Lua library ("Gambit.<Name>"). Once the scripts
-	// are loaded the globals are frozen: assigning one raises an error, since gameplay state belongs in components.
+	// to the log; string hashing and table.sort use fixed seeds; metatables with __gc or __mode are refused; nothing
+	// shows an address (D-064). The engine's types cannot be changed. `require` finds modules in the project's Scripts
+	// directory and the engine's Lua library ("Gambit.<Name>"). Once the scripts are loaded the globals are frozen:
+	// assigning one raises an error, since gameplay state belongs in components.
 	//
 	// Every call into Lua is protected: an error never escapes into the engine. It is recorded with its location
 	// (GetErrors), logged, and returned as a Result. A memory limit and an instruction watchdog per call stop runaway

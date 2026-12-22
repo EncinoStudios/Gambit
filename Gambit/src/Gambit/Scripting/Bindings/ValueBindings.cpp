@@ -18,9 +18,21 @@ namespace Gambit::Bindings
 			return sol::stack::check<T>(lua, index, &sol::no_panic);
 		}
 
-		Result<ScriptValue> Read(lua_State* lua, int index, size_t depth);
+		// The work of copying a value to the engine (CountScriptWork).
+		constexpr uint64_t CopyWork = 16;
 
-		Result<ScriptValue> ReadTable(lua_State* lua, int index, size_t depth)
+		// What a conversion has read so far. A table that is referenced many times is copied as often, so a small Lua
+		// value can stand for more data than there is memory: the size is bounded, not only the depth.
+		struct Extent
+		{
+			ScriptEngine& Engine;
+			size_t Values = 0;
+			size_t TextBytes = 0;
+		};
+
+		Result<ScriptValue> Read(Extent& extent, lua_State* lua, int index, size_t depth);
+
+		Result<ScriptValue> ReadTable(Extent& extent, lua_State* lua, int index, size_t depth)
 		{
 			if (depth >= ScriptValue::MaxDepth)
 			{
@@ -37,13 +49,13 @@ namespace Gambit::Bindings
 			lua_pushnil(lua);
 			while (lua_next(lua, index) != 0)
 			{
-				Result<ScriptValue> key = Read(lua, lua_absindex(lua, -2), depth + 1);
+				Result<ScriptValue> key = Read(extent, lua, lua_absindex(lua, -2), depth + 1);
 				if (key && !ScriptValue::IsValidKey(*key))
 				{
 					key = Error::Format("a table key of type {} is not plain data", luaL_typename(lua, -2));
 				}
 				Result<ScriptValue> value =
-					key ? Read(lua, lua_absindex(lua, -1), depth + 1) : Result<ScriptValue>(key.GetError());
+					key ? Read(extent, lua, lua_absindex(lua, -1), depth + 1) : Result<ScriptValue>(key.GetError());
 				if (!value)
 				{
 					lua_pop(lua, 2);
@@ -56,8 +68,13 @@ namespace Gambit::Bindings
 			return ScriptValue(std::move(entries));
 		}
 
-		Result<ScriptValue> Read(lua_State* lua, int index, size_t depth)
+		Result<ScriptValue> Read(Extent& extent, lua_State* lua, int index, size_t depth)
 		{
+			CountScriptWork(extent.Engine, CopyWork);
+			if (++extent.Values > ScriptValue::MaxValues)
+			{
+				return Error::Format("more than {} values", ScriptValue::MaxValues);
+			}
 			switch (lua_type(lua, index))
 			{
 				case LUA_TNONE:
@@ -75,10 +92,16 @@ namespace Gambit::Bindings
 				{
 					size_t size = 0;
 					const char* text = lua_tolstring(lua, index, &size);
+					CountScriptWork(extent.Engine, size / 4);
+					if (size > ScriptValue::MaxTextBytes - extent.TextBytes)
+					{
+						return Error::Format("more than {} bytes of strings", ScriptValue::MaxTextBytes);
+					}
+					extent.TextBytes += size;
 					return ScriptValue(std::string(text, size));
 				}
 				case LUA_TTABLE:
-					return ReadTable(lua, index, depth);
+					return ReadTable(extent, lua, index, depth);
 				case LUA_TUSERDATA:
 					if (IsUserdataOf<ScriptVec2>(lua, index))
 					{
@@ -164,7 +187,14 @@ namespace Gambit::Bindings
 				else
 				{
 					static_assert(std::is_same_v<T, ScriptTable>);
-					lua_createtable(lua, 0, static_cast<int>(data.size()));
+					// The sequence goes to the array part, so that pairs visits it in order.
+					int sequence = 0;
+					for (const ScriptTableEntry& entry : data)
+					{
+						const int64_t* key = std::get_if<int64_t>(&entry.Key.Data);
+						sequence += key != nullptr && *key == sequence + 1 ? 1 : 0;
+					}
+					lua_createtable(lua, sequence, static_cast<int>(data.size()) - sequence);
 					for (const ScriptTableEntry& entry : data)
 					{
 						PushScriptValue(lua, entry.Key);
@@ -181,9 +211,10 @@ namespace Gambit::Bindings
 		const int top = lua_gettop(lua);
 		try
 		{
-			return Read(lua, lua_absindex(lua, index), 0);
+			Extent extent{ GetScriptEngine(lua) };
+			return Read(extent, lua, lua_absindex(lua, index), 0);
 		}
-		catch (const ScriptException& exception) // a bound value whose entity is gone
+		catch (const ScriptException& exception) // a bound value whose entity is gone, or too much work
 		{
 			lua_settop(lua, top);
 			return Error(exception.what());

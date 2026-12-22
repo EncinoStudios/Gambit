@@ -358,14 +358,14 @@ base, coroutine, math, string, table and utf8 libraries; no io, os, debug, packa
 `setmetatable` refuses `__gc` and `__mode` (finalizers and weak tables depend on the collector); the math library's
 transcendental functions are DMath and `math.random`/`math.randomseed` use the world's `Random` (a seed is required).
 After loading, the globals are frozen: `_G` keeps its identity (closures hold it as `_ENV`) but its entries move to a
-backing table behind `__index`/`__newindex`/`__pairs`, `rawset(_G, ...)` is refused and the metatable is protected;
-`pairs(_G)` hides sol2's `sol.*` globals. Bindings report bad input by throwing C++ exceptions, which sol2 catches at its
+backing table behind `__index`/`__newindex`/`__pairs`, `rawset(_G, ...)` is refused and the metatable is protected.
+Scripts get a table of globals of their own; sol2's `sol.*` globals stay in the one it uses (D-064). Bindings report bad input by throwing C++ exceptions, which sol2 catches at its
 trampolines and raises as Lua errors prefixed with the calling script line. Lua's own errors are C++ exceptions too
 (D-091), so a binding's locals are destroyed when one passes through it; a bound function must not be `noexcept`.
 Every call from the engine into Lua is a `lua_pcall` with a message handler (location + traceback) and limits: a memory
 cap enforced by the allocator while script calls run (engine-side work on the state never fails for memory) and an
 instruction watchdog per outermost call (a count hook every 1000 instructions, every instruction once tripped so `pcall`
-cannot swallow it). sol2 runs with `SOL_ALL_SAFETIES_ON` in Debug and Release; Dist keeps the checks that stop a bad script
+cannot swallow it), which also counts work done in C (D-064). sol2 runs with `SOL_ALL_SAFETIES_ON` in Debug and Release; Dist keeps the checks that stop a bad script
 from crashing the player (`SOL_SAFE_USERTYPE`, `_REFERENCES`, `_FUNCTION_CALLS`, `_FUNCTION_OBJECTS`, `_GETTER`, `_PROXIES`)
 and drops the debugging ones (stack and number-precision checks). The engine Lua library (`Gambit/Lua/*.lua`) is embedded at
 build time like the shaders; each module is `require("Gambit.<Name>")` and also the global `<Name>`.
@@ -387,6 +387,26 @@ retyped fields are dropped and reported. If values would be dropped, the command
 with `force`. Undo history that refers to a changed component is cleared. A running simulation world keeps the schemas
 and the engine it started with.
 
+**D-064 The script sandbox holds against hostile scripts (T11 review, extends D-060 and D-091).** Scripts come with mods
+and shared projects, so no script may end the process, hang it, exceed its memory, or read something that differs
+between runs.
+- *Lua is patched.* `ThirdParty/patches/lua.patch` is applied by CMake to a copy of the sources in the build directory
+  (`gambit_patched_sources`); the submodule stays untouched, and configuring fails when the patch no longer applies. The
+  patch only does what `LuaUser.h` cannot: the hooks below, and the determinism items.
+- *The watchdog counts work.* One unit is one VM instruction. Library functions that loop in C (`string.rep`, patterns,
+  `table.move`, `sort`, `concat`, ...), allocations, copies, compilation, raised errors and yields report units, and so do
+  the engine's functions whose cost depends on the world or on their arguments (`CountScriptWork`).
+  `ScriptLimits::InstructionsPerCall` is the budget for all of it. The watchdog also runs inside message handlers and
+  `__close` metamethods (Lua turns hooks off while one raises; the patch keeps them on).
+- *The memory cap never fails in a `noexcept` function.* sol2 takes references and stack space in those, so `luaL_ref` and
+  `luaL_checkstack` of engine code are exempt from the cap (macros in `LuaUser.h`). What they add still counts, so the
+  script fails at its next allocation; no number of references is reserved.
+- *The engine's types are sealed.* Assigning to a type (`Vec3.Dot = f`) is an error, `getmetatable` of an engine value is
+  `false`, and a value whose `__gc` a script called is a "destroyed" value that no function accepts.
+- *Nothing depends on addresses or the collector.* Objects carry a serial number, which hashes them as table keys (so
+  `next` visits them in the same order in every run); `tostring` prints "(address hidden)" and `string.format("%p")` is an
+  error; tables never become weak, not even when `__mode` is set after `setmetatable`.
+
 ## Process
 
 **D-090 Checkpointed delivery.** The dev container is ephemeral and unpushed work has been lost, so: tasks run one
@@ -401,8 +421,8 @@ failing inside a binding. The `lua` target therefore compiles the Lua sources as
 unwinds normally. sol2 is configured to match (C++ Lua; its trampolines translate `std::exception` into Lua errors but
 let Lua's own exception pass, so no `catch (...)` may sit between a binding and the protected call). A test proves that
 a binding's locals are destroyed when a Lua error or the memory cap passes through it. sol2 creates registry references
-in `noexcept` constructors, so each state reserves 4096 reference slots up front: the cap can then never fail there
-(which would end the process).
+in `noexcept` constructors, where an error would end the process, so taking one is exempt from the memory cap (D-064;
+the 4096 slots reserved for it at first were not enough for a script that declares many systems).
 
 **D-061 Script core API conventions (T11).** `Input` functions raise for an action or a `Key`/`MouseButton`/
 `GamepadButton`/`GamepadAxis` constant that does not exist (a typo must not read as "never pressed"); gamepads are

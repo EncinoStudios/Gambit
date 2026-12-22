@@ -84,9 +84,9 @@ libraries, draws randomness from the world and computes transcendental functions
 script:
 
 - **Never let the result depend on `pairs` order** of a table that is not a sequence. Use `ipairs` for sequences and
-  `SortedPairs` otherwise. Table, function and userdata keys have no stable order at all.
+  `SortedPairs` otherwise. That order is the same in every run, but any change to the scripts may change it.
 - Keep state in components: a local that changes between ticks is not saved, hashed or restored.
-- Do not compare `tostring` of tables or functions, and do not use memory usage for decisions.
+- `tostring` of a table or function does not identify it ("table: (address hidden)"); compare the values themselves.
 - Do not rely on the order of entities with equal sort keys after `table.sort`; sort by a unique key (the UUID).
 
 ## Errors and limits

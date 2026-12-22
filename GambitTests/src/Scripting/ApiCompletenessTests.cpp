@@ -3,6 +3,7 @@
 #include "Scripting/ScriptTestSupport.h"
 
 #include "Gambit/Scripting/ApiRegistry.h"
+#include "Gambit/Scripting/LuaBindings.h"
 
 #include <set>
 #include <string>
@@ -23,7 +24,7 @@ local standard = {
 	_G = true, _VERSION = true, assert = true, error = true, getmetatable = true, ipairs = true, next = true,
 	pairs = true, pcall = true, rawequal = true, rawget = true, rawlen = true, rawset = true, select = true,
 	setmetatable = true, tonumber = true, tostring = true, type = true, warn = true, xpcall = true,
-	coroutine = true, math = true, string = true, table = true, utf8 = true,
+	coroutine = true, math = true, string = true, table = true, utf8 = true, MetatableOf = true,
 }
 local names = {}
 local function Add(name) names[#names + 1] = name end
@@ -31,7 +32,7 @@ local function Add(name) names[#names + 1] = name end
 -- The members of a usertype object are in its metatable, with sol2's own entries.
 local internal = { new = true, class_cast = true, class_check = true }
 local function AddMembers(name, object)
-	for member in next, getmetatable(object) do
+	for member in next, MetatableOf(object) do
 		if member:sub(1, 2) ~= "__" and not internal[member] then
 			Add(name .. "." .. member)
 		end
@@ -64,6 +65,17 @@ end
 return names
 )lua";
 
+	// The sandbox hides the metatables of the engine's types from scripts; the walk needs them.
+	void BindMetatableOf(ScriptBindingContext& context)
+	{
+		context.GetLua().set_function("MetatableOf", [](sol::object value, sol::this_state state) {
+			value.push(state);
+			REQUIRE(lua_getmetatable(state, -1) != 0);
+			lua_remove(state, -2);
+			return sol::stack::pop<sol::table>(state);
+		});
+	}
+
 	// "World:Spawn" and "World.Tick" name the same kind of thing: a member of World.
 	std::string Member(std::string name)
 	{
@@ -77,8 +89,13 @@ return names
 
 TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can reach")
 {
+	ApiRegistry api;
+	RegisterEngineScriptApi(api);
+	api.RegisterBinder("Test", &BindMetatableOf);
 	ScriptFixture fixture;
-	fixture.Start("");
+	ScriptEngineSpecification specification = fixture.MakeSpecification();
+	specification.Api = &api;
+	fixture.Create(std::move(specification)).FinishLoading();
 
 	std::set<std::string> reachable;
 	for (const std::string& name : Strings(fixture.Eval(Walk)))
@@ -95,7 +112,7 @@ TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can re
 	}
 
 	std::set<std::string> documented;
-	for (const ApiEntry* entry : ApiRegistry::Get().GetEntries())
+	for (const ApiEntry* entry : api.GetEntries())
 	{
 		INFO(entry->Name);
 		CHECK_FALSE(entry->Signature.empty());

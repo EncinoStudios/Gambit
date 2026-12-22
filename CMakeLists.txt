@@ -47,6 +47,7 @@ include(GambitConfigurations)
 include(GambitCompilerOptions)
 include(GambitShaders)
 include(GambitLuaLibrary)
+include(GambitPatchedSources)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

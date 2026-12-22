@@ -69,6 +69,21 @@ namespace Gambit
 		return value.as<T>();
 	}
 
+	// The metamethod `==` of a usertype: values of different types are not equal (sol2 would raise an error for them).
+	template<typename T, typename Compare>
+	[[nodiscard]] auto EqualTo(Compare compare)
+	{
+		return [compare](sol::stack_object a, sol::stack_object b) {
+			return a.is<T>() && b.is<T>() && compare(a.as<const T&>(), b.as<const T&>());
+		};
+	}
+
+	// Adds the work a binding does to what the running script call has done (ScriptLimits::InstructionsPerCall counts
+	// it); a unit is about as long as a VM instruction. Throws a ScriptException when the budget is spent. Needed where
+	// one call from Lua can do much more than a few hundred units, such as one that copies or creates as much as its
+	// arguments say. Does nothing outside script calls.
+	void CountScriptWork(ScriptEngine& engine, uint64_t units);
+
 	// The engine that owns a Lua state (its threads included).
 	[[nodiscard]] ScriptEngine& GetScriptEngine(lua_State* state) noexcept;
 

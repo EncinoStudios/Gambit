@@ -52,7 +52,7 @@ namespace
 			ScriptEngineSpecification specification = MakeSpecification();
 			specification.Api = &Api;
 			specification.Limits.MemoryBytes = 8 * 1024 * 1024;
-			specification.Limits.InstructionsPerCall = 1'000'000;
+			specification.Limits.InstructionsPerCall = 20'000'000;
 			Create(std::move(specification));
 		}
 

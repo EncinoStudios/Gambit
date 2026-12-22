@@ -69,6 +69,9 @@ namespace Gambit
 			std::optional<std::string> Name;
 		};
 
+		// The work of creating an entity of a prefab (CountScriptWork).
+		constexpr uint64_t InstantiateWork = 400;
+
 		glm::vec3 CheckFiniteOption(const ScriptVec3& value, std::string_view name)
 		{
 			const glm::vec3 vector = value.Get();
@@ -141,6 +144,7 @@ namespace Gambit
 			const Ref<Prefab> asset = RequireAsset<Prefab>(engine, prefab, "World:Instantiate");
 			const InstantiateArguments arguments = ReadOptions(engine, options);
 			World& world = *engine.GetWorld();
+			CountScriptWork(engine, asset->GetEntities().size() * InstantiateWork);
 			const Result<Entity> created = PrefabUtils::Instantiate(world, *asset, arguments.Parent);
 			if (!created)
 			{
@@ -308,34 +312,40 @@ namespace Gambit
 				value);
 		}
 
+		// The work of converting an event of the engine to Lua, beyond what Lua allocates (CountScriptWork).
+		constexpr uint64_t EventWork = 50;
+
 		sol::table Events(const ScriptWorld& self, std::string_view name, sol::this_state lua)
 		{
 			ScriptEngine& engine = *self.Engine;
 			World& world = *engine.GetWorld();
-			std::vector<ScriptValue> payloads;
+			lua_State* state = lua.lua_state();
+			lua_newtable(state);
+			lua_Integer count = 0;
+			const auto append = [&](const ScriptValue& payload) {
+				Bindings::PushScriptValue(state, payload);
+				lua_rawseti(state, -2, ++count);
+			};
 			if (const EventInfo* info = engine.GetTypeRegistry().FindEvent(name); info != nullptr)
 			{
-				for (const StructValue& event : info->Read(world))
+				const std::vector<StructValue> events = info->Read(world);
+				CountScriptWork(engine, events.size() * EventWork);
+				for (const StructValue& event : events)
 				{
-					payloads.push_back(ToScriptStruct(event, *info->Struct));
+					append(ToScriptStruct(event, *info->Struct));
 				}
 			}
 			else
 			{
-				for (const ScriptEvent& event : world.Events<ScriptEvent>().View())
+				const std::span<const ScriptEvent> events = world.Events<ScriptEvent>().View();
+				CountScriptWork(engine, events.size());
+				for (const ScriptEvent& event : events)
 				{
 					if (event.Name == name)
 					{
-						payloads.push_back(event.Payload);
+						append(event.Payload);
 					}
 				}
-			}
-			lua_State* state = lua.lua_state();
-			lua_createtable(state, static_cast<int>(payloads.size()), 0);
-			for (size_t index = 0; index < payloads.size(); ++index)
-			{
-				Bindings::PushScriptValue(state, payloads[index]);
-				lua_rawseti(state, -2, static_cast<lua_Integer>(index + 1));
 			}
 			return sol::stack::pop<sol::table>(state);
 		}

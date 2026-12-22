@@ -20,6 +20,8 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <limits>
+#include <utility>
 
 namespace Gambit
 {
@@ -35,7 +37,10 @@ namespace Gambit
 			// The limits apply while a call from the engine runs (CallDepth > 0): what the engine itself does in the
 			// state outside calls (binding the API, converting results) never fails for lack of memory.
 			uint32_t CallDepth = 0;
-			uint64_t InstructionsUsed = 0;
+			// While positive the memory limit does not apply (MemoryExemption).
+			uint32_t MemoryExemptions = 0;
+			// What the running call has done so far, in the units of ScriptLimits::InstructionsPerCall.
+			uint64_t WorkDone = 0;
 			bool Frozen = false;
 			Random OwnRandom;
 			std::vector<ScriptError> Errors;
@@ -58,18 +63,63 @@ namespace Gambit
 		// a script that catches the error with pcall cannot keep running.
 		constexpr int HookInterval = 1000;
 
-		// Registry references made and released at creation, so that taking one later needs no memory (see
-		// ReserveReferences). Far more than the engine and its bindings ever hold at once.
-		constexpr int ReservedReferences = 4096;
+		// Work that is not VM instructions, in bytes per unit: filling (and later collecting) a block of memory, and
+		// the full collection of everything in use that Lua runs when a block is refused.
+		constexpr size_t AllocatedBytesPerUnit = 64;
+		constexpr size_t CollectedBytesPerUnit = 64;
+
+		// Longer error messages are cut (a script can make them as long as its memory lasts).
+		constexpr size_t MaxErrorMessage = 8192;
+
+		// Work that the VM notes without a state at hand, until the watchdog of the running call sees it.
+		thread_local uint64_t s_UnattributedWork = 0;
 
 		constexpr const char* LoadedKey = "Gambit.Loaded";       // module name -> value, or LoadingMarker
 		constexpr const char* TracebackKey = "Gambit.Traceback"; // of the latest error
 		constexpr const char* FreezeKey = "Gambit.Freeze";       // the function that freezes the globals
+		constexpr const char* GlobalsKey = "Gambit.Globals";     // the table of globals that scripts see
 		constexpr const char* LoadingMarker = "Gambit.Loading";  // a light userdata: the module is being loaded
 
 		ScriptEngineState& GetState(lua_State* lua) noexcept
 		{
 			return **static_cast<ScriptEngineState**>(lua_getextraspace(lua));
+		}
+
+		// Suspends the memory limit where Lua must not fail: in the noexcept functions of sol2 (LuaUser.h) and while an
+		// error is described. What is allocated then is small and still counted.
+		class MemoryExemption
+		{
+		public:
+			explicit MemoryExemption(ScriptEngineState& state) noexcept
+				: m_State(state)
+			{
+				++m_State.MemoryExemptions;
+			}
+			~MemoryExemption() { --m_State.MemoryExemptions; }
+			MemoryExemption(const MemoryExemption&) = delete;
+			MemoryExemption& operator=(const MemoryExemption&) = delete;
+
+		private:
+			ScriptEngineState& m_State;
+		};
+
+		// Adds to the work of the running call, if any, and tells whether it is within its budget.
+		bool AddWork(ScriptEngineState& state, uint64_t units) noexcept
+		{
+			if (state.CallDepth == 0)
+			{
+				return true;
+			}
+			constexpr uint64_t Maximum = std::numeric_limits<uint64_t>::max();
+			units += std::min(std::exchange(s_UnattributedWork, 0), Maximum - units);
+			state.WorkDone += std::min(units, Maximum - state.WorkDone);
+			return state.WorkDone <= state.Specification.Limits.InstructionsPerCall;
+		}
+
+		std::string WorkLimitMessage(const ScriptEngineState& state)
+		{
+			return std::format(
+				"instruction limit of {} exceeded (an endless loop?)", state.Specification.Limits.InstructionsPerCall);
 		}
 
 		void* Allocate(void* userData, void* pointer, size_t oldSize, size_t newSize) noexcept
@@ -83,10 +133,14 @@ namespace Gambit
 				state.MemoryUsed -= previous;
 				return nullptr;
 			}
-			if (newSize > previous && state.CallDepth > 0
-			    && state.MemoryUsed - previous + newSize > state.Specification.Limits.MemoryBytes)
+			if (newSize > previous && state.CallDepth > 0)
 			{
-				return nullptr; // Lua raises a memory error
+				AddWork(state, 1 + newSize / AllocatedBytesPerUnit);
+				if (state.MemoryExemptions == 0
+				    && state.MemoryUsed - previous + newSize > state.Specification.Limits.MemoryBytes)
+				{
+					return nullptr; // Lua collects garbage and tries again, then raises a memory error
+				}
 			}
 			void* block = std::realloc(pointer, newSize);
 			if (block != nullptr)
@@ -96,42 +150,57 @@ namespace Gambit
 			return block;
 		}
 
-		// sol2 takes registry references (luaL_ref) in noexcept constructors: were the memory limit to refuse the
-		// registry's growth there, the exception that Lua raises (D-091) would end the process. Released references
-		// keep their slots, so reserving them up front makes luaL_ref allocation-free.
-		void ReserveReferences(lua_State* lua)
+		// Prefixes the string on top of the stack with the location of the innermost running script function.
+		void AddRunningLocation(lua_State* lua, int level)
 		{
-			std::vector<int> references(ReservedReferences);
-			for (int& reference : references)
+			lua_Debug frame;
+			for (; lua_getstack(lua, level, &frame) != 0; ++level)
 			{
-				lua_pushboolean(lua, 1);
-				reference = luaL_ref(lua, LUA_REGISTRYINDEX);
+				lua_getinfo(lua, "Sl", &frame);
+				if (frame.currentline > 0)
+				{
+					lua_pushfstring(lua, "%s:%d: ", frame.short_src, frame.currentline);
+					lua_insert(lua, -2);
+					lua_concat(lua, 2);
+					return;
+				}
 			}
-			for (const int reference : references)
+		}
+
+		void WatchdogHook(lua_State* lua, lua_Debug*);
+
+		// From now on the hook runs, and raises the error again, at every instruction of `lua`.
+		void TightenWatchdog(lua_State* lua) noexcept
+		{
+			lua_sethook(lua, &WatchdogHook, LUA_MASKCOUNT, 1);
+		}
+
+		// Does not return: lua_error throws (D-091).
+		int RaiseWorkLimit(ScriptEngineState& state, lua_State* lua)
+		{
+			TightenWatchdog(lua);
 			{
-				luaL_unref(lua, LUA_REGISTRYINDEX, reference);
+				const MemoryExemption exemption(state);
+				const std::string message = WorkLimitMessage(state);
+				lua_pushlstring(lua, message.data(), message.size());
+				AddRunningLocation(lua, 0); // where the loop is
 			}
+			return lua_error(lua);
 		}
 
 		void WatchdogHook(lua_State* lua, lua_Debug*)
 		{
 			ScriptEngineState& state = GetState(lua);
-			if (state.CallDepth == 0)
+			const int interval = lua_gethookcount(lua);
+			if (!AddWork(state, static_cast<uint64_t>(interval)))
 			{
-				return;
+				RaiseWorkLimit(state, lua);
 			}
-			state.InstructionsUsed += HookInterval;
-			if (state.InstructionsUsed <= state.Specification.Limits.InstructionsPerCall)
+			if (interval != HookInterval)
 			{
-				return;
+				// A coroutine that was running when an earlier call spent its budget.
+				lua_sethook(lua, &WatchdogHook, LUA_MASKCOUNT, HookInterval);
 			}
-			lua_sethook(lua, &WatchdogHook, LUA_MASKCOUNT, 1);
-			luaL_where(lua, 0); // the function that is running: where the loop is
-			lua_pushfstring(
-				lua, "instruction limit of %I exceeded (an endless loop?)",
-				static_cast<lua_Integer>(state.Specification.Limits.InstructionsPerCall));
-			lua_concat(lua, 2);
-			lua_error(lua);
 		}
 
 		int Panic(lua_State* lua)
@@ -197,23 +266,22 @@ namespace Gambit
 					lua_pushfstring(lua, "(an error object of type %s)", luaL_typename(lua, 1));
 				}
 				lua_replace(lua, 1);
+				lua_settop(lua, 1);
 			}
+			const MemoryExemption exemption(GetState(lua));
 			size_t size = 0;
 			const char* text = lua_tolstring(lua, 1, &size);
+			if (size > MaxErrorMessage)
+			{
+				lua_pushlstring(lua, text, MaxErrorMessage);
+				lua_pushfstring(lua, "... (%I bytes)", static_cast<lua_Integer>(size));
+				lua_concat(lua, 2);
+				lua_replace(lua, 1);
+				text = lua_tolstring(lua, 1, &size);
+			}
 			if (!HasLocation(std::string_view(text, size)))
 			{
-				lua_Debug frame;
-				for (int level = 1; lua_getstack(lua, level, &frame) != 0; ++level)
-				{
-					lua_getinfo(lua, "Sl", &frame);
-					if (frame.currentline > 0)
-					{
-						lua_pushfstring(lua, "%s:%d: ", frame.short_src, frame.currentline);
-						lua_insert(lua, 1);
-						lua_concat(lua, 2);
-						break;
-					}
-				}
+				AddRunningLocation(lua, 1);
 			}
 			luaL_traceback(lua, lua, nullptr, 1);
 			lua_setfield(lua, LUA_REGISTRYINDEX, TracebackKey);
@@ -256,7 +324,8 @@ namespace Gambit
 		{
 			if (state.CallDepth++ == 0)
 			{
-				state.InstructionsUsed = 0;
+				state.WorkDone = 0;
+				s_UnattributedWork = 0;
 				lua_sethook(state.Lua, &WatchdogHook, LUA_MASKCOUNT, HookInterval);
 			}
 		}
@@ -266,14 +335,13 @@ namespace Gambit
 			--state.CallDepth;
 		}
 
-		// lua_pcall with the message handler and, when `limited`, the limits (engine code runs without them); on
-		// failure the error (with `context`) replaces the function and its arguments, nothing is left on the stack, and
-		// the error is returned.
+		// lua_pcall on `lua` (the main thread or the coroutine that is running) with the message handler and, when
+		// `limited`, the limits (engine code runs without them); on failure nothing is left on the stack of the
+		// function and its arguments, and the error is returned.
 		Result<void> ProtectedCall(
-			ScriptEngineState& state, int argumentCount, int resultCount, std::string_view context, bool record,
-			bool limited = true)
+			ScriptEngineState& state, lua_State* lua, int argumentCount, int resultCount, std::string_view context,
+			bool record, bool limited = true)
 		{
-			lua_State* lua = state.Lua;
 			const int functionIndex = lua_gettop(lua) - argumentCount;
 			GB_CORE_ASSERT(functionIndex >= 1, "ProtectedCall needs a function below its arguments");
 			// The message handler, the traceback and the results need room on the stack (Lua checks the room for the
@@ -417,6 +485,22 @@ namespace Gambit
 			return lua_type(lua, index) == LUA_TLIGHTUSERDATA && lua_touserdata(lua, index) == LoadingMarker;
 		}
 
+		// Compiles a text chunk and leaves the function, or the error message, on the stack. Its globals are those that
+		// scripts see; the chunks of the engine, which load before that table exists, keep Lua's own.
+		int LoadChunk(lua_State* lua, std::string_view text, const char* chunkName)
+		{
+			const int status = luaL_loadbufferx(lua, text.data(), text.size(), chunkName, "t");
+			if (status == LUA_OK && lua_getfield(lua, LUA_REGISTRYINDEX, GlobalsKey) != LUA_TTABLE)
+			{
+				lua_pop(lua, 1);
+			}
+			else if (status == LUA_OK && lua_setupvalue(lua, -2, 1) == nullptr)
+			{
+				lua_pop(lua, 1); // the chunk uses no globals
+			}
+			return status;
+		}
+
 		// The sandbox's `load`: text chunks only; an environment table may replace the globals of the chunk. Like
 		// Lua's load it returns nil and a message when the chunk does not compile.
 		int SandboxLoad(lua_State* lua)
@@ -427,6 +511,7 @@ namespace Gambit
 			}
 			size_t size = 0;
 			const char* text = lua_tolstring(lua, 1, &size);
+			gb_lua_count_work(lua, size); // compiling runs in C
 			const char* chunkName = luaL_optstring(lua, 2, "=(load)");
 			const char* mode = luaL_optstring(lua, 3, "t");
 			const bool hasEnvironment = !lua_isnone(lua, 4);
@@ -436,7 +521,7 @@ namespace Gambit
 				lua_pushstring(lua, "binary chunks are not allowed: load accepts text only (mode \"t\")");
 				return 2;
 			}
-			if (luaL_loadbufferx(lua, text, size, chunkName, "t") != LUA_OK)
+			if (LoadChunk(lua, std::string_view(text, size), chunkName) != LUA_OK)
 			{
 				lua_pushnil(lua);
 				lua_insert(lua, -2);
@@ -451,30 +536,6 @@ namespace Gambit
 				}
 			}
 			return 1;
-		}
-
-		// The sandbox's `print`: to the client log, with the location of the call.
-		int SandboxPrint(lua_State* lua)
-		{
-			const int count = lua_gettop(lua);
-			luaL_Buffer buffer;
-			luaL_buffinit(lua, &buffer);
-			luaL_where(lua, 1);
-			luaL_addvalue(&buffer);
-			for (int index = 1; index <= count; ++index)
-			{
-				if (index > 1)
-				{
-					luaL_addchar(&buffer, '\t');
-				}
-				luaL_tolstring(lua, index, nullptr);
-				luaL_addvalue(&buffer);
-			}
-			luaL_pushresult(&buffer);
-			size_t size = 0;
-			const char* text = lua_tolstring(lua, -1, &size);
-			GB_INFO("{}", std::string_view(text, size));
-			return 0;
 		}
 
 		// The sandbox's `setmetatable`: refuses finalizers and weak tables, whose behavior depends on when the garbage
@@ -504,32 +565,111 @@ namespace Gambit
 			return 1;
 		}
 
-		// Engine code run once in every state: hides sol2's internal globals from `pairs(_G)`, protects the metatable
-		// of the global table, and returns the function that freezes the globals (FinishLoading).
+		// The sandbox's `getmetatable`: false for the engine's userdata, whose metatables hold what sol2 needs to use
+		// and destroy them safely. The original function is upvalue 1.
+		int SandboxGetMetatable(lua_State* lua)
+		{
+			luaL_checkany(lua, 1);
+			if (lua_type(lua, 1) == LUA_TUSERDATA)
+			{
+				lua_pushboolean(lua, 0);
+				return 1;
+			}
+			lua_settop(lua, 1);
+			lua_pushvalue(lua, lua_upvalueindex(1));
+			lua_insert(lua, 1);
+			lua_call(lua, 1, 1);
+			return 1;
+		}
+
+		// The __gc of the engine's userdata. sol2 finds metamethods as members too, so a script can call this one
+		// (`value:__gc()`): what is destroyed gets a metatable that no function accepts and that does nothing when the
+		// collector comes. Upvalues: the metatable this belongs to, sol2's destructor, the metatable of the destroyed.
+		int DestroyUserdata(lua_State* lua)
+		{
+			if (lua_type(lua, 1) != LUA_TUSERDATA || lua_getmetatable(lua, 1) == 0
+			    || lua_rawequal(lua, -1, lua_upvalueindex(1)) == 0)
+			{
+				return 0;
+			}
+			lua_settop(lua, 1);
+			lua_tocfunction(lua, lua_upvalueindex(2))(lua);
+			lua_settop(lua, 1);
+			lua_pushvalue(lua, lua_upvalueindex(3));
+			lua_setmetatable(lua, 1);
+			return 0;
+		}
+
+		// The __newindex of the engine's types (`Vec3.Dot = f`).
+		int RefuseTypeChange(lua_State* lua)
+		{
+			lua_pushliteral(lua, "the engine's types cannot be changed");
+			AddRunningLocation(lua, 1);
+			return lua_error(lua);
+		}
+
+		// Makes the metatables that sol2 made for the bound types safe against scripts: sol2 trusts its callers with
+		// them. They are in the registry under "sol.<type>...", and so are the tables that scripts know as Vec3,
+		// Entity,
+		// ..., whose own metatable adds members to the type.
+		void SealTypes(lua_State* lua)
+		{
+			lua_createtable(lua, 0, 1);
+			lua_pushliteral(lua, "destroyed");
+			lua_setfield(lua, -2, "__name");
+			const int destroyed = lua_gettop(lua);
+			lua_pushnil(lua);
+			while (lua_next(lua, LUA_REGISTRYINDEX) != 0)
+			{
+				if (lua_type(lua, -2) == LUA_TSTRING && std::string_view(lua_tostring(lua, -2)).starts_with("sol.")
+				    && lua_istable(lua, -1))
+				{
+					const int metatable = lua_gettop(lua);
+					lua_pushliteral(lua, "__gc");
+					if (lua_rawget(lua, metatable) == LUA_TFUNCTION && lua_iscfunction(lua, -1) != 0)
+					{
+						const int destroy = lua_gettop(lua);
+						lua_pushliteral(lua, "__gc");
+						lua_pushvalue(lua, metatable);
+						lua_pushvalue(lua, destroy);
+						lua_pushvalue(lua, destroyed);
+						lua_pushcclosure(lua, &DestroyUserdata, 3);
+						lua_rawset(lua, metatable);
+					}
+					lua_settop(lua, metatable);
+					if (lua_getmetatable(lua, metatable) != 0)
+					{
+						lua_pushliteral(lua, "__newindex");
+						lua_pushcfunction(lua, &RefuseTypeChange);
+						lua_rawset(lua, -3);
+						lua_pushliteral(lua, "__metatable");
+						lua_pushboolean(lua, 0);
+						lua_rawset(lua, -3);
+					}
+					lua_settop(lua, metatable);
+				}
+				lua_pop(lua, 1);
+			}
+			lua_pop(lua, 1);
+		}
+
+		// Engine code run once in every state: makes the table of globals that scripts see, which lacks sol2's
+		// internal values (a script that replaced one would free the types behind it), and returns it with the function
+		// that freezes it (FinishLoading).
 		constexpr std::string_view SandboxChunk = R"lua(
-local G, next, type, error, tostring, rawequal, rawset, rawget, setmetatable = ...
+local engine, next, type, error, tostring, rawequal, rawset, rawget, setmetatable = ...
 
-local function IsHidden(key)
-	return type(key) == "string" and key:sub(1, 4) == "sol."
+local G = {}
+for key, value in next, engine do
+	if type(key) ~= "string" or key:sub(1, 4) ~= "sol." then
+		G[key] = value
+	end
 end
-
-local function VisibleNext(t, key)
-	local value
-	repeat
-		key, value = next(t, key)
-	until key == nil or not IsHidden(key)
-	return key, value
-end
-
-local metatable = {
-	__pairs = function(t)
-		return VisibleNext, t, nil
-	end,
-	__metatable = false,
-}
+G._G = G
+local metatable = { __metatable = false }
 setmetatable(G, metatable)
 
-return function()
+return G, function()
 	local backing = {}
 	for key, value in next, G do
 		backing[key] = value
@@ -556,13 +696,14 @@ return function()
 	end
 	metatable.__pairs = function()
 		return function(_, key)
-			return VisibleNext(backing, key)
+			return next(backing, key)
 		end, G, nil
 	end
 end
 )lua";
 
-		Result<void> OpenSandbox(ScriptEngineState& state)
+		// Opens the libraries of the sandbox; the binders add the engine's API to them.
+		Result<void> OpenLibraries(ScriptEngineState& state)
 		{
 			lua_State* lua = state.Lua;
 			if (lua_checkstack(lua, 16) == 0)
@@ -584,18 +725,19 @@ end
 			}
 
 			lua_pushglobaltable(lua);
-			for (const char* removed : { "dofile", "loadfile", "collectgarbage" })
+			for (const char* removed : { "dofile", "loadfile", "collectgarbage", "print" }) // the Debug binder logs
 			{
 				lua_pushnil(lua);
 				lua_setfield(lua, -2, removed);
 			}
 			lua_pushcfunction(lua, &SandboxLoad);
 			lua_setfield(lua, -2, "load");
-			lua_pushcfunction(lua, &SandboxPrint);
-			lua_setfield(lua, -2, "print");
 			lua_getfield(lua, -1, "setmetatable");
 			lua_pushcclosure(lua, &SandboxSetMetatable, 1);
 			lua_setfield(lua, -2, "setmetatable");
+			lua_getfield(lua, -1, "getmetatable");
+			lua_pushcclosure(lua, &SandboxGetMetatable, 1);
+			lua_setfield(lua, -2, "getmetatable");
 			lua_getfield(lua, -1, LUA_STRLIBNAME);
 			lua_pushnil(lua);
 			lua_setfield(lua, -2, "dump"); // bytecode is useless where only text loads
@@ -604,9 +746,15 @@ end
 
 			lua_newtable(lua);
 			lua_setfield(lua, LUA_REGISTRYINDEX, LoadedKey);
+			return {};
+		}
 
-			// The sandbox chunk gets the original functions, before scripts can replace them.
-			if (luaL_loadbufferx(lua, SandboxChunk.data(), SandboxChunk.size(), "=(sandbox)", "t") != LUA_OK)
+		// Ends the setup of a state: what follows is for scripts.
+		Result<void> CloseSandbox(ScriptEngineState& state)
+		{
+			lua_State* lua = state.Lua;
+			SealTypes(lua);
+			if (LoadChunk(lua, SandboxChunk, "=(sandbox)") != LUA_OK)
 			{
 				return Error::Format("the sandbox does not compile: {}", ToStdString(lua, -1));
 			}
@@ -616,22 +764,22 @@ end
 				lua_getglobal(lua, name);
 			}
 			lua_getglobal(lua, "setmetatable");
-			if (Result<void> ran = ProtectedCall(state, 9, 1, "creating the sandbox", false, false); !ran)
+			if (Result<void> ran = ProtectedCall(state, lua, 9, 2, "creating the sandbox", false, false); !ran)
 			{
 				return ran;
 			}
 			lua_setfield(lua, LUA_REGISTRYINDEX, FreezeKey);
+			lua_setfield(lua, LUA_REGISTRYINDEX, GlobalsKey); // LoadChunk uses it from now on
 			return {};
 		}
 
-		// Runs a module's source and leaves its value on the stack (true when it returns nothing). Errors carry the
-		// location and are not recorded: the caller decides.
+		// Runs a module's source on `lua` and leaves its value on the stack (true when it returns nothing). Errors
+		// carry the location and are not recorded: the caller decides.
 		Result<void> RunModule(
-			ScriptEngineState& state, std::string_view chunkName, std::string_view source, std::string_view context,
-			bool record)
+			ScriptEngineState& state, lua_State* lua, std::string_view chunkName, std::string_view source,
+			std::string_view context, bool record)
 		{
-			lua_State* lua = state.Lua;
-			if (luaL_loadbufferx(lua, source.data(), source.size(), std::string(chunkName).c_str(), "t") != LUA_OK)
+			if (LoadChunk(lua, source, std::string(chunkName).c_str()) != LUA_OK)
 			{
 				ScriptError error;
 				error.Message = ToStdString(lua, -1);
@@ -645,7 +793,7 @@ end
 				}
 				return result;
 			}
-			if (Result<void> ran = ProtectedCall(state, 0, 1, context, record); !ran)
+			if (Result<void> ran = ProtectedCall(state, lua, 0, 1, context, record); !ran)
 			{
 				return ran;
 			}
@@ -710,7 +858,8 @@ end
 			}
 
 			MarkLoading(lua, name);
-			if (Result<void> ran = RunModule(state, chunkName, source, std::format("loading module '{}'", name), false);
+			if (Result<void> ran =
+			        RunModule(state, lua, chunkName, source, std::format("loading module '{}'", name), false);
 			    !ran)
 			{
 				lua_pushnil(lua);
@@ -724,6 +873,15 @@ end
 	}
 
 	// ---- ScriptEngine ----
+
+	void CountScriptWork(ScriptEngine& engine, uint64_t units)
+	{
+		ScriptEngineState& state = GetState(engine.GetLuaState());
+		if (!AddWork(state, units))
+		{
+			throw ScriptException(WorkLimitMessage(state)); // raising it tightens the watchdog (gb_lua_note_work)
+		}
+	}
 
 	ScriptEngine& GetScriptEngine(lua_State* state) noexcept
 	{
@@ -752,7 +910,8 @@ end
 	Result<void>
 	CallScriptFunction(ScriptEngine& engine, int argumentCount, int resultCount, std::string_view context, bool record)
 	{
-		return ProtectedCall(GetState(engine.GetLuaState()), argumentCount, resultCount, context, record);
+		return ProtectedCall(
+			GetState(engine.GetLuaState()), engine.GetLuaState(), argumentCount, resultCount, context, record);
 	}
 
 	void ScriptEngine::RegisterBinder(std::string_view name, ScriptBinderFunction bind)
@@ -812,13 +971,12 @@ end
 			return Error("cannot create a Lua state: out of memory");
 		}
 		*static_cast<ScriptEngineState**>(lua_getextraspace(state.Lua)) = &state;
-		ReserveReferences(state.Lua);
 		sol::set_default_state(state.Lua, &Panic);
 		sol::set_default_exception_handler(state.Lua, &HandleBindingException);
 		lua_setwarnf(state.Lua, &Warn, &state);
 		lua_sethook(state.Lua, &WatchdogHook, LUA_MASKCOUNT, HookInterval);
 
-		if (Result<void> opened = OpenSandbox(state); !opened)
+		if (Result<void> opened = OpenLibraries(state); !opened)
 		{
 			return opened.GetError();
 		}
@@ -843,13 +1001,18 @@ end
 			lua_State* lua = state.Lua;
 			lua_getglobal(lua, "require");
 			lua_pushlstring(lua, module.Name.data(), module.Name.size());
-			if (Result<void> loaded = ProtectedCall(state, 1, 1, std::format("loading {}", module.Name), false, false);
+			if (Result<void> loaded =
+			        ProtectedCall(state, lua, 1, 1, std::format("loading {}", module.Name), false, false);
 			    !loaded)
 			{
 				return loaded.GetError();
 			}
 			const std::string_view global = module.Name.substr(module.Name.find_last_of('.') + 1);
 			lua_setglobal(lua, std::string(global).c_str());
+		}
+		if (Result<void> closed = CloseSandbox(state); !closed)
+		{
+			return closed.GetError();
 		}
 		return engine;
 	}
@@ -934,7 +1097,8 @@ end
 		{
 			MarkLoading(state.Lua, *module);
 		}
-		Result<void> ran = RunModule(state, "@" + std::string(path), source, std::format("loading {}", path), true);
+		Result<void> ran =
+			RunModule(state, state.Lua, "@" + std::string(path), source, std::format("loading {}", path), true);
 		if (!ran)
 		{
 			if (module.has_value())
@@ -963,7 +1127,8 @@ end
 			return;
 		}
 		lua_getfield(state.Lua, LUA_REGISTRYINDEX, FreezeKey);
-		[[maybe_unused]] const Result<void> frozen = ProtectedCall(state, 0, 0, "freezing the globals", false, false);
+		[[maybe_unused]] const Result<void> frozen =
+			ProtectedCall(state, state.Lua, 0, 0, "freezing the globals", false, false);
 		GB_CORE_ASSERT(frozen.HasValue(), "freezing the globals failed: {}", frozen ? "" : frozen.GetError().Message);
 		state.Frozen = true;
 	}
@@ -977,7 +1142,7 @@ end
 	{
 		ScriptEngineState& state = *m_State;
 		lua_State* lua = state.Lua;
-		if (luaL_loadbufferx(lua, code.data(), code.size(), std::string(chunkName).c_str(), "t") != LUA_OK)
+		if (LoadChunk(lua, code, std::string(chunkName).c_str()) != LUA_OK)
 		{
 			std::string message = ToStdString(lua, -1);
 			lua_pop(lua, 1);
@@ -989,7 +1154,7 @@ end
 		{
 			lua_pop(lua, 1);
 		}
-		if (Result<void> ran = ProtectedCall(state, argumentCount, 1, "evaluate", false); !ran)
+		if (Result<void> ran = ProtectedCall(state, lua, argumentCount, 1, "evaluate", false); !ran)
 		{
 			return ran.GetError();
 		}
@@ -1187,4 +1352,51 @@ end
 	{
 		return m_State->Lua;
 	}
+}
+
+// ---- What LuaUser.h declares ----
+
+void gb_lua_count_work(lua_State* L, size_t units)
+{
+	Gambit::ScriptEngineState& state = Gambit::GetState(L);
+	if (!Gambit::AddWork(state, units))
+	{
+		Gambit::RaiseWorkLimit(state, L);
+	}
+}
+
+void gb_lua_note_work(lua_State* L, size_t units)
+{
+	if (L == nullptr)
+	{
+		Gambit::s_UnattributedWork += units; // the next call with a state adds it
+		return;
+	}
+	// A state that is being created has no engine yet.
+	Gambit::ScriptEngineState* state = *static_cast<Gambit::ScriptEngineState**>(lua_getextraspace(L));
+	if (state != nullptr && !Gambit::AddWork(*state, units))
+	{
+		Gambit::TightenWatchdog(L);
+	}
+}
+
+void gb_lua_note_collection(lua_State* L)
+{
+	const Gambit::ScriptEngineState* state = *static_cast<Gambit::ScriptEngineState**>(lua_getextraspace(L));
+	if (state != nullptr)
+	{
+		gb_lua_note_work(L, state->MemoryUsed / Gambit::CollectedBytesPerUnit);
+	}
+}
+
+int gb_lua_ref(lua_State* L, int table)
+{
+	const Gambit::MemoryExemption exemption(Gambit::GetState(L));
+	return (luaL_ref)(L, table);
+}
+
+void gb_lua_checkstack(lua_State* L, int size, const char* message)
+{
+	const Gambit::MemoryExemption exemption(Gambit::GetState(L));
+	(luaL_checkstack)(L, size, message);
 }

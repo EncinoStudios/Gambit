@@ -29,6 +29,32 @@ namespace Gambit
 			return ResolveEntity(*self.Engine, self);
 		}
 
+		// The work of visiting one entity of a hierarchy (CountScriptWork).
+		constexpr uint64_t VisitWork = 20;
+
+		void CountAncestors(ScriptEngine& engine, Entity entity)
+		{
+			uint64_t count = 0;
+			for (Entity at = entity; at; at = at.GetWorld()->GetParent(at))
+			{
+				++count;
+			}
+			CountScriptWork(engine, count * VisitWork);
+		}
+
+		void CountDescendants(ScriptEngine& engine, Entity entity)
+		{
+			std::vector<Entity> pending = { entity };
+			while (!pending.empty())
+			{
+				const Entity at = pending.back();
+				pending.pop_back();
+				const std::vector<Entity> children = at.GetWorld()->GetChildren(at);
+				pending.insert(pending.end(), children.begin(), children.end());
+				CountScriptWork(engine, VisitWork);
+			}
+		}
+
 		sol::object GetComponent(const ScriptEntity& self, std::string_view name, sol::this_state lua)
 		{
 			const Entity entity = Resolve(self);
@@ -118,6 +144,8 @@ namespace Gambit
 			const std::optional<bool> keep =
 				GetOptionalArgument<bool>(keepWorldTransform, "Entity:SetParent: keepWorldTransform", "a boolean");
 			const Entity newParent = target.has_value() ? ResolveEntity(*self.Engine, *target) : Entity();
+			CountDescendants(*self.Engine, entity); // they may become active or inactive
+			CountAncestors(*self.Engine, newParent);
 			if (Result<void> set = entity.GetWorld()->SetParent(entity, newParent, keep.value_or(false)); !set)
 			{
 				ThrowScriptError("Entity:SetParent: {}", set.GetError().Message);
@@ -158,18 +186,21 @@ namespace Gambit
 		void SetEnabled(const ScriptEntity& self, bool enabled)
 		{
 			const Entity entity = Resolve(self);
+			CountDescendants(*self.Engine, entity);
 			entity.GetWorld()->SetEnabled(entity, enabled);
 		}
 
 		ScriptVec3 WorldPosition(const ScriptEntity& self)
 		{
 			const Entity entity = Resolve(self);
+			CountAncestors(*self.Engine, entity);
 			return ScriptVec3{ glm::vec3(entity.GetWorld()->ComputeWorldTransform(entity)[3]) };
 		}
 
 		ScriptQuat WorldRotation(const ScriptEntity& self)
 		{
 			const Entity entity = Resolve(self);
+			CountAncestors(*self.Engine, entity);
 			glm::vec3 translation(0.0f);
 			glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 			glm::vec3 scale(1.0f);
@@ -210,9 +241,8 @@ namespace Gambit
 			type["SetEnabled"] = &SetEnabled;
 			type["WorldPosition"] = &WorldPosition;
 			type["WorldRotation"] = &WorldRotation;
-			type[sol::meta_function::equal_to] = [](const ScriptEntity& a, const ScriptEntity& b) {
-				return a.Engine == b.Engine && a.Id == b.Id;
-			};
+			type[sol::meta_function::equal_to] = EqualTo<ScriptEntity>(
+				[](const ScriptEntity& a, const ScriptEntity& b) { return a.Engine == b.Engine && a.Id == b.Id; });
 			type[sol::meta_function::to_string] = &Describe;
 		}
 

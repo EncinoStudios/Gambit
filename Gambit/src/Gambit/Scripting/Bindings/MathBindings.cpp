@@ -148,7 +148,7 @@ namespace Gambit::Bindings
 				[](const S& a, const S& b) { return S{ a.Get() / b.Get() }; },
 				[](const S& a, double b) { return S{ a.Get() / static_cast<float>(b) }; });
 			type[sol::meta_function::unary_minus] = [](const S& self) { return S{ -self.Get() }; };
-			type[sol::meta_function::equal_to] = [](const S& a, const S& b) { return a.Get() == b.Get(); };
+			type[sol::meta_function::equal_to] = EqualTo<S>([](const S& a, const S& b) { return a.Get() == b.Get(); });
 			type[sol::meta_function::to_string] = [](const S& self) {
 				const V value = self.Get();
 				return FormatFloats(VectorName<N>(), std::span<const float>(&value.x, N));
@@ -243,7 +243,7 @@ namespace Gambit::Bindings
 			type[sol::meta_function::multiplication] = sol::overload(
 				[](const S& a, const S& b) { return S{ a.Get() * b.Get() }; },
 				[](const S& a, const ScriptVec3& b) { return ScriptVec3{ a.Get() * b.Get() }; });
-			type[sol::meta_function::equal_to] = [](const S& a, const S& b) { return a.Get() == b.Get(); };
+			type[sol::meta_function::equal_to] = EqualTo<S>([](const S& a, const S& b) { return a.Get() == b.Get(); });
 			type[sol::meta_function::to_string] = [](const S& self) {
 				const glm::quat value = self.Get();
 				const std::array<float, 4> parts = { value.x, value.y, value.z, value.w };
@@ -288,7 +288,7 @@ namespace Gambit::Bindings
 				[](const S& a, const S& b) { return S{ a.Get() * b.Get() }; },
 				[](const S& a, double b) { return S{ a.Get() * static_cast<float>(b) }; },
 				[](double a, const S& b) { return S{ static_cast<float>(a) * b.Get() }; });
-			type[sol::meta_function::equal_to] = [](const S& a, const S& b) { return a.Get() == b.Get(); };
+			type[sol::meta_function::equal_to] = EqualTo<S>([](const S& a, const S& b) { return a.Get() == b.Get(); });
 			type[sol::meta_function::to_string] = [](const S& self) {
 				const glm::vec4 value = self.Get();
 				return FormatFloats("Color", std::span<const float>(&value.x, 4));
@@ -326,7 +326,7 @@ namespace Gambit::Bindings
 			type[sol::meta_function::multiplication] = sol::overload(
 				[](const S& a, const S& b) { return S{ a.Get() * b.Get() }; },
 				[](const S& a, const ScriptVec4& b) { return ScriptVec4{ a.Get() * b.Get() }; });
-			type[sol::meta_function::equal_to] = [](const S& a, const S& b) { return a.Get() == b.Get(); };
+			type[sol::meta_function::equal_to] = EqualTo<S>([](const S& a, const S& b) { return a.Get() == b.Get(); });
 			type[sol::meta_function::to_string] = [](const S& self) {
 				const glm::mat4 transposed = glm::transpose(self.Get()); // rows, for reading
 				return FormatFloats("Mat4", std::span<const float>(&transposed[0][0], 16));

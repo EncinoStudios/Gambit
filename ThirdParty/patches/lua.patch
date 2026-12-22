@@ -1,0 +1,566 @@
+Gambit's changes to Lua 5.4.8 (D-064), applied by CMake to a copy of the submodule (cmake/GambitPatchedSources.cmake).
+To change them: apply this patch to a copy of ThirdParty/lua (git apply), edit, and replace the diff below with
+`git diff --no-index --no-prefix`-style output whose paths are a/<file> and b/<file>.
+
+1. The watchdog sees the work the C libraries do: every loop of the standard library whose length a script chooses
+   reports it (gb_lua_count_work, gb_lua_note_work and gb_lua_note_collection, declared by Scripting/LuaUser.h), and
+   hooks stay enabled while the watchdog raises its error, so that message handlers and __close stay under its control.
+2. Nothing observable depends on addresses or on the garbage collector (D-011): objects hash by a serial number, which
+   makes the order of next and pairs reproducible for every kind of key; string.format has no %p; no table is weak.
+
+diff --git a/lapi.c b/lapi.c
+index 04e09cf..f14c479 100644
+--- a/lapi.c
++++ b/lapi.c
+@@ -370,6 +370,7 @@ LUA_API int lua_compare (lua_State *L, int index1, int index2, int op) {
+ 
+ LUA_API size_t lua_stringtonumber (lua_State *L, const char *s) {
+   size_t sz = luaO_str2num(s, s2v(L->top.p));
++  gb_lua_note_work(L, 0);
+   if (sz != 0)
+     api_incr_top(L);
+   return sz;
+@@ -380,6 +381,8 @@ LUA_API lua_Number lua_tonumberx (lua_State *L, int idx, int *pisnum) {
+   lua_Number n = 0;
+   const TValue *o = index2value(L, idx);
+   int isnum = tonumber(o, &n);
++  if (ttisstring(o))
++    gb_lua_note_work(L, 0);
+   if (pisnum)
+     *pisnum = isnum;
+   return n;
+@@ -390,6 +393,8 @@ LUA_API lua_Integer lua_tointegerx (lua_State *L, int idx, int *pisnum) {
+   lua_Integer res = 0;
+   const TValue *o = index2value(L, idx);
+   int isnum = tointeger(o, &res);
++  if (ttisstring(o))
++    gb_lua_note_work(L, 0);
+   if (pisnum)
+     *pisnum = isnum;
+   return res;
+diff --git a/lbaselib.c b/lbaselib.c
+index 1d60c9d..3c1699e 100644
+--- a/lbaselib.c
++++ b/lbaselib.c
+@@ -100,6 +100,7 @@ static int luaB_tonumber (lua_State *L) {
+     lua_Integer base = luaL_checkinteger(L, 2);
+     luaL_checktype(L, 1, LUA_TSTRING);  /* no numbers as strings */
+     s = lua_tolstring(L, 1, &l);
++    gb_lua_count_work(L, l / 8);
+     luaL_argcheck(L, 2 <= base && base <= 36, 2, "base out of range");
+     if (b_str2int(s, (int)base, &n) == s + l) {
+       lua_pushinteger(L, n);
+diff --git a/ldo.c b/ldo.c
+index c92573d..97f9fcf 100644
+--- a/ldo.c
++++ b/ldo.c
+@@ -111,6 +111,7 @@ void luaD_seterrorobj (lua_State *L, int errcode, StkId oldtop) {
+ l_noret luaD_throw (lua_State *L, int errcode) {
+   if (L->errorJmp) {  /* thread has an error handler? */
+     L->errorJmp->status = errcode;  /* set status */
++    gb_lua_note_work(L, GB_LUA_THROW_WORK);
+     LUAI_THROW(L, L->errorJmp);  /* jump to it */
+   }
+   else {  /* thread has no error handler */
+@@ -354,13 +355,12 @@ void luaD_hook (lua_State *L, int event, int line,
+     luaD_checkstack(L, LUA_MINSTACK);  /* ensure minimum stack size */
+     if (ci->top.p < L->top.p + LUA_MINSTACK)
+       ci->top.p = L->top.p + LUA_MINSTACK;
+-    L->allowhook = 0;  /* cannot call hooks inside a hook */
++    /* Gambit: hooks stay on. The watchdog, the only hook, calls no Lua code;
++       when it raises an error, message handlers and __close need it too. */
+     ci->callstatus |= mask;
+     lua_unlock(L);
+     (*hook)(L, &ar);
+     lua_lock(L);
+-    lua_assert(!L->allowhook);
+-    L->allowhook = 1;
+     ci->top.p = restorestack(L, ci_top);
+     L->top.p = restorestack(L, top);
+     ci->callstatus &= ~mask;
+diff --git a/lgc.c b/lgc.c
+index 5817f9e..3e53a45 100644
+--- a/lgc.c
++++ b/lgc.c
+@@ -261,6 +261,7 @@ GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz, size_t offset) {
+   GCObject *o = cast(GCObject *, p + offset);
+   o->marked = luaC_white(g);
+   o->tt = tt;
++  o->serial = ++g->lastserial;
+   o->next = g->allgc;
+   g->allgc = o;
+   return o;
+@@ -541,7 +542,7 @@ static void traversestrongtable (global_State *g, Table *h) {
+ 
+ static lu_mem traversetable (global_State *g, Table *h) {
+   const char *weakkey, *weakvalue;
+-  const TValue *mode = gfasttm(g, h->metatable, TM_MODE);
++  const TValue *mode = NULL;  /* Gambit: no table is weak */
+   TString *smode;
+   markobjectN(g, h->metatable);
+   if (mode && ttisshrstring(mode) &&  /* is there a weak mode? */
+diff --git a/lmem.c b/lmem.c
+index 9800a86..5bd48d8 100644
+--- a/lmem.c
++++ b/lmem.c
+@@ -163,6 +163,7 @@ static void *tryagain (lua_State *L, void *block,
+                        size_t osize, size_t nsize) {
+   global_State *g = G(L);
+   if (cantryagain(g)) {
++    gb_lua_note_collection(L);
+     luaC_fullgc(L, 1);  /* try to free some memory... */
+     return callfrealloc(g, block, osize, nsize);  /* try again */
+   }
+diff --git a/lobject.c b/lobject.c
+index 9cfa522..dd84fc0 100644
+--- a/lobject.c
++++ b/lobject.c
+@@ -308,6 +308,7 @@ static const char *l_str2int (const char *s, lua_Integer *result) {
+ size_t luaO_str2num (const char *s, TValue *o) {
+   lua_Integer i; lua_Number n;
+   const char *e;
++  gb_lua_note_work(NULL, strlen(s) / 16);
+   if ((e = l_str2int(s, &i)) != NULL) {  /* try as an integer */
+     setivalue(o, i);
+   }
+diff --git a/lobject.h b/lobject.h
+index 980e42f..de068c4 100644
+--- a/lobject.h
++++ b/lobject.h
+@@ -285,7 +285,10 @@ typedef union {
+ ** Common Header for all collectable objects (in macro form, to be
+ ** included in other objects)
+ */
+-#define CommonHeader	struct GCObject *next; lu_byte tt; lu_byte marked
++/* Gambit: 'serial' numbers the objects of a state in creation order; tables
++** hash object keys by it, so that traversals do not depend on addresses. */
++#define CommonHeader	struct GCObject *next; lu_byte tt; lu_byte marked; \
++	unsigned int serial
+ 
+ 
+ /* Common type for all collectable objects */
+diff --git a/lstate.c b/lstate.c
+index f3f2ccf..f8bfef0 100644
+--- a/lstate.c
++++ b/lstate.c
+@@ -371,6 +371,8 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
+   L->tt = LUA_VTHREAD;
+   g->currentwhite = bitmask(WHITE0BIT);
+   L->marked = luaC_white(g);
++  L->serial = g->lastserial = 0;
++  memset(lua_getextraspace(L), 0, LUA_EXTRASPACE);  /* Gambit */
+   preinit_thread(L, g);
+   g->allgc = obj2gco(L);  /* by now, only object is the main thread */
+   L->next = NULL;
+diff --git a/lstate.h b/lstate.h
+index 007704c..c63a515 100644
+--- a/lstate.h
++++ b/lstate.h
+@@ -262,6 +262,7 @@ typedef struct global_State {
+   TValue l_registry;
+   TValue nilvalue;  /* a nil value */
+   unsigned int seed;  /* randomized seed for hashes */
++  unsigned int lastserial;  /* Gambit: serial of the newest object */
+   lu_byte currentwhite;
+   lu_byte gcstate;  /* state of garbage collector */
+   lu_byte gckind;  /* kind of GC running */
+diff --git a/lstring.c b/lstring.c
+index 9775735..20ea21e 100644
+--- a/lstring.c
++++ b/lstring.c
+@@ -34,6 +34,7 @@
+ int luaS_eqlngstr (TString *a, TString *b) {
+   size_t len = a->u.lnglen;
+   lua_assert(a->tt == LUA_VLNGSTR && b->tt == LUA_VLNGSTR);
++  gb_lua_note_work(NULL, len / 16);
+   return (a == b) ||  /* same instance or... */
+     ((len == b->u.lnglen) &&  /* equal length and ... */
+      (memcmp(getlngstr(a), getlngstr(b), len) == 0));  /* equal contents */
+diff --git a/lstrlib.c b/lstrlib.c
+index 0316716..e195ae6 100644
+--- a/lstrlib.c
++++ b/lstrlib.c
+@@ -159,7 +159,9 @@ static int str_rep (lua_State *L) {
+   else {
+     size_t totallen = (size_t)n * l + (size_t)(n - 1) * lsep;
+     luaL_Buffer b;
+-    char *p = luaL_buffinitsize(L, &b, totallen);
++    char *p;
++    gb_lua_count_work(L, (size_t)n / 8);
++    p = luaL_buffinitsize(L, &b, totallen);
+     while (n-- > 1) {  /* first n-1 copies (followed by separator) */
+       memcpy(p, s, l * sizeof(char)); p += l;
+       if (lsep > 0) {  /* empty 'memcpy' is not that cheap */
+@@ -186,6 +188,7 @@ static int str_byte (lua_State *L) {
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;
+   luaL_checkstack(L, n, "string slice too long");
++  gb_lua_count_work(L, (size_t)n / 4);
+   for (i=0; i<n; i++)
+     lua_pushinteger(L, uchar(s[posi+i-1]));
+   return n;
+@@ -476,7 +479,10 @@ static int singlematch (MatchState *ms, const char *s, const char *p,
+     switch (*p) {
+       case '.': return 1;  /* matches any char */
+       case L_ESC: return match_class(c, uchar(*(p+1)));
+-      case '[': return matchbracketclass(c, p, ep-1);
++      case '[': {
++        gb_lua_count_work(ms->L, (size_t)(ep - p) / 16);
++        return matchbracketclass(c, p, ep-1);
++      }
+       default:  return (uchar(*p) == c);
+     }
+   }
+@@ -493,6 +499,7 @@ static const char *matchbalance (MatchState *ms, const char *s,
+     int e = *(p+1);
+     int cont = 1;
+     while (++s < ms->src_end) {
++      gb_lua_count_work(ms->L, 1);
+       if (*s == e) {
+         if (--cont == 0) return s+1;
+       }
+@@ -508,6 +515,7 @@ static const char *max_expand (MatchState *ms, const char *s,
+   ptrdiff_t i = 0;  /* counts maximum expand for item */
+   while (singlematch(ms, s + i, p, ep))
+     i++;
++  gb_lua_count_work(ms->L, (size_t)i / 2);
+   /* keeps trying to match with the maximum repetitions */
+   while (i>=0) {
+     const char *res = match(ms, (s+i), ep+1);
+@@ -560,6 +568,7 @@ static const char *match_capture (MatchState *ms, const char *s, int l) {
+   size_t len;
+   l = check_capture(ms, l);
+   len = ms->capture[l].len;
++  gb_lua_count_work(ms->L, len / 16);
+   if ((size_t)(ms->src_end-s) >= len &&
+       memcmp(ms->capture[l].init, s, len) == 0)
+     return s+len;
+@@ -571,6 +580,7 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
+   if (l_unlikely(ms->matchdepth-- == 0))
+     luaL_error(ms->L, "pattern too complex");
+   init: /* using goto to optimize tail recursion */
++  gb_lua_count_work(ms->L, 1);
+   if (p != ms->p_end) {  /* end of pattern? */
+     switch (*p) {
+       case '(': {  /* start capture */
+@@ -605,6 +615,7 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
+             if (l_unlikely(*p != '['))
+               luaL_error(ms->L, "missing '[' after '%%f' in pattern");
+             ep = classend(ms, p);  /* points to what is next */
++            gb_lua_count_work(ms->L, (size_t)(ep - p) / 4);
+             previous = (s == ms->src_init) ? '\0' : *(s - 1);
+             if (!matchbracketclass(uchar(previous), p, ep - 1) &&
+                matchbracketclass(uchar(*s), p, ep - 1)) {
+@@ -628,6 +639,7 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
+       }
+       default: dflt: {  /* pattern class plus optional suffix */
+         const char *ep = classend(ms, p);  /* points to optional suffix */
++        gb_lua_count_work(ms->L, (size_t)(ep - p) / 8);
+         /* does not match at least once? */
+         if (!singlematch(ms, s, p, ep)) {
+           if (*ep == '*' || *ep == '?' || *ep == '-') {  /* accept empty? */
+@@ -670,7 +682,7 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
+ 
+ 
+ 
+-static const char *lmemfind (const char *s1, size_t l1,
++static const char *lmemfind (lua_State *L, const char *s1, size_t l1,
+                                const char *s2, size_t l2) {
+   if (l2 == 0) return s1;  /* empty strings are everywhere */
+   else if (l2 > l1) return NULL;  /* avoids a negative 'l1' */
+@@ -678,8 +690,10 @@ static const char *lmemfind (const char *s1, size_t l1,
+     const char *init;  /* to search for a '*s2' inside 's1' */
+     l2--;  /* 1st char will be checked by 'memchr' */
+     l1 = l1-l2;  /* 's2' cannot be found after that */
++    gb_lua_count_work(L, l1 / 64);
+     while (l1 > 0 && (init = (const char *)memchr(s1, *s2, l1)) != NULL) {
+       init++;   /* 1st char is already checked */
++      gb_lua_count_work(L, 1 + l2 / 64);
+       if (memcmp(init, s2+1, l2) == 0)
+         return init-1;
+       else {  /* correct 'l1' and 's1' to try again */
+@@ -779,10 +793,11 @@ static int str_find_aux (lua_State *L, int find) {
+     luaL_pushfail(L);  /* cannot find anything */
+     return 1;
+   }
++  gb_lua_count_work(L, lp / 16);
+   /* explicit request or no special characters? */
+   if (find && (lua_toboolean(L, 4) || nospecials(p, lp))) {
+     /* do a plain search */
+-    const char *s2 = lmemfind(s + init, ls - init, p, lp);
++    const char *s2 = lmemfind(L, s + init, ls - init, p, lp);
+     if (s2) {
+       lua_pushinteger(L, (s2 - s) + 1);
+       lua_pushinteger(L, (s2 - s) + lp);
+@@ -1330,16 +1345,9 @@ static int str_format (lua_State *L) {
+           nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
+           break;
+         }
+-        case 'p': {
+-          const void *p = lua_topointer(L, arg);
+-          checkformat(L, form, L_FMTFLAGSC, 0);
+-          if (p == NULL) {  /* avoid calling 'printf' with argument NULL */
+-            p = "(null)";  /* result */
+-            form[strlen(form) - 1] = 's';  /* format it as a string */
+-          }
+-          nb = l_sprintf(buff, maxitem, form, p);
+-          break;
+-        }
++        case 'p':  /* Gambit: addresses differ between runs */
++          return luaL_error(L, "conversion '%%p' to 'format' is not available: "
++                               "addresses differ between runs");
+         case 'q': {
+           if (form[2] != '\0')  /* modifiers? */
+             return luaL_error(L, "specifier '%%q' cannot have modifiers");
+@@ -1352,6 +1360,7 @@ static int str_format (lua_State *L) {
+           if (form[2] == '\0')  /* no modifiers? */
+             luaL_addvalue(&b);  /* keep entire string */
+           else {
++            gb_lua_count_work(L, l / 16);
+             luaL_argcheck(L, l == strlen(s), arg, "string contains zeros");
+             checkformat(L, form, L_FMTFLAGSC, 1);
+             if (strchr(form, '.') == NULL && l >= 100) {
+@@ -1489,6 +1498,7 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
+   /* dummy structure to get native alignment requirements */
+   struct cD { char c; union { LUAI_MAXALIGN; } u; };
+   int opt = *((*fmt)++);
++  gb_lua_count_work(h->L, 1);
+   *size = 0;  /* default */
+   switch (opt) {
+     case 'b': *size = sizeof(char); return Kint;
+diff --git a/ltable.c b/ltable.c
+index 3353c04..4c47706 100644
+--- a/ltable.c
++++ b/ltable.c
+@@ -85,7 +85,12 @@
+ #define hashboolean(t,p)	hashpow2(t, p)
+ 
+ 
+-#define hashpointer(t,p)	hashmod(t, point2uint(p))
++/*
++** Gambit: objects hash by their serial number. Light userdata and light C
++** functions have nothing but an address: they all share one position.
++*/
++#define hashobject(t,o)	hashmod(t, (o)->serial)
++#define hashaddress(t)	gnode(t, 0)
+ 
+ 
+ #define dummynode		(&dummynode_)
+@@ -171,16 +176,14 @@ static Node *mainpositionTV (const Table *t, const TValue *key) {
+     case LUA_VTRUE:
+       return hashboolean(t, 1);
+     case LUA_VLIGHTUSERDATA: {
+-      void *p = pvalue(key);
+-      return hashpointer(t, p);
++      return hashaddress(t);
+     }
+     case LUA_VLCF: {
+-      lua_CFunction f = fvalue(key);
+-      return hashpointer(t, f);
++      return hashaddress(t);
+     }
+     default: {
+       GCObject *o = gcvalue(key);
+-      return hashpointer(t, o);
++      return hashobject(t, o);
+     }
+   }
+ }
+@@ -350,14 +353,18 @@ int luaH_next (lua_State *L, Table *t, StkId key) {
+   unsigned int asize = luaH_realasize(t);
+   unsigned int i = findindex(L, t, s2v(key), asize);  /* find original key */
+   for (; i < asize; i++) {  /* try first array part */
+-    if (!isempty(&t->array[i])) {  /* a non-empty entry? */
++    if (isempty(&t->array[i]))
++      gb_lua_note_work(L, 1);
++    else {  /* a non-empty entry? */
+       setivalue(s2v(key), i + 1);
+       setobj2s(L, key + 1, &t->array[i]);
+       return 1;
+     }
+   }
+   for (i -= asize; cast_int(i) < sizenode(t); i++) {  /* hash part */
+-    if (!isempty(gval(gnode(t, i)))) {  /* a non-empty entry? */
++    if (isempty(gval(gnode(t, i))))
++      gb_lua_note_work(L, 1);
++    else {  /* a non-empty entry? */
+       Node *n = gnode(t, i);
+       getnodekey(L, s2v(key), n);
+       setobj2s(L, key + 1, gval(n));
+diff --git a/ltablib.c b/ltablib.c
+index e6bc4d0..9f4c029 100644
+--- a/ltablib.c
++++ b/ltablib.c
+@@ -73,6 +73,7 @@ static int tinsert (lua_State *L) {
+       /* check whether 'pos' is in [1, e] */
+       luaL_argcheck(L, (lua_Unsigned)pos - 1u < (lua_Unsigned)e, 2,
+                        "position out of bounds");
++      gb_lua_count_work(L, (size_t)(e - pos));
+       for (i = e; i > pos; i--) {  /* move up elements */
+         lua_geti(L, 1, i - 1);
+         lua_seti(L, 1, i);  /* t[i] = t[i - 1] */
+@@ -95,6 +96,8 @@ static int tremove (lua_State *L) {
+     /* check whether 'pos' is in [1, size + 1] */
+     luaL_argcheck(L, (lua_Unsigned)pos - 1u <= (lua_Unsigned)size, 2,
+                      "position out of bounds");
++  if (pos < size)
++    gb_lua_count_work(L, (size_t)(size - pos));
+   lua_geti(L, 1, pos);  /* result = t[pos] */
+   for ( ; pos < size; pos++) {
+     lua_geti(L, 1, pos + 1);
+@@ -126,6 +129,7 @@ static int tmove (lua_State *L) {
+     n = e - f + 1;  /* number of elements to move */
+     luaL_argcheck(L, t <= LUA_MAXINTEGER - n + 1, 4,
+                   "destination wrap around");
++    gb_lua_count_work(L, (size_t)n);
+     if (t > e || t <= f || (tt != 1 && !lua_compare(L, 1, tt, LUA_OPEQ))) {
+       for (i = 0; i < n; i++) {
+         lua_geti(L, 1, f + i);
+@@ -145,6 +149,7 @@ static int tmove (lua_State *L) {
+ 
+ 
+ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
++  gb_lua_count_work(L, 1);
+   lua_geti(L, 1, i);
+   if (l_unlikely(!lua_isstring(L, -1)))
+     luaL_error(L, "invalid value (%s) at index %I in table for 'concat'",
+@@ -200,6 +205,7 @@ static int tunpack (lua_State *L) {
+   if (l_unlikely(n >= (unsigned int)INT_MAX  ||
+                  !lua_checkstack(L, (int)(++n))))
+     return luaL_error(L, "too many results to unpack");
++  gb_lua_count_work(L, (size_t)n);
+   for (; i < e; i++) {  /* push arg[i..e - 1] (to avoid overflows) */
+     lua_geti(L, 1, i);
+   }
+@@ -273,6 +279,7 @@ static void set2 (lua_State *L, IdxT i, IdxT j) {
+ ** index 'b' (according to the order of the sort).
+ */
+ static int sort_comp (lua_State *L, int a, int b) {
++  gb_lua_count_work(L, 4);  /* the comparison and moving the elements */
+   if (lua_isnil(L, 2))  /* no function? */
+     return lua_compare(L, a, b, LUA_OPLT);  /* a < b */
+   else {  /* function */
+diff --git a/ltm.c b/ltm.c
+index 07a0608..5a19397 100644
+--- a/ltm.c
++++ b/ltm.c
+@@ -242,6 +242,7 @@ void luaT_adjustvarargs (lua_State *L, int nfixparams, CallInfo *ci,
+   int nextra = actual - nfixparams;  /* number of extra arguments */
+   ci->u.l.nextraargs = nextra;
+   luaD_checkstack(L, p->maxstacksize + 1);
++  gb_lua_note_work(L, (size_t)actual / 8);
+   /* copy function to the top of the stack */
+   setobjs2s(L, L->top.p++, ci->func.p);
+   /* move fixed parameters to the top of the stack */
+@@ -263,6 +264,7 @@ void luaT_getvarargs (lua_State *L, CallInfo *ci, StkId where, int wanted) {
+     checkstackGCp(L, nextra, where);  /* ensure stack space */
+     L->top.p = where + nextra;  /* next instruction will need top */
+   }
++  gb_lua_note_work(L, (size_t)wanted / 8);
+   for (i = 0; i < wanted && i < nextra; i++)
+     setobjs2s(L, where + i, ci->func.p - nextra + i);
+   for (; i < wanted; i++)   /* complete required results with nil */
+diff --git a/lutf8lib.c b/lutf8lib.c
+index 3a5b9bc..f7b09a4 100644
+--- a/lutf8lib.c
++++ b/lutf8lib.c
+@@ -104,6 +104,8 @@ static int utflen (lua_State *L) {
+                    "initial position out of bounds");
+   luaL_argcheck(L, --posj < (lua_Integer)len, 3,
+                    "final position out of bounds");
++  if (posi <= posj)
++    gb_lua_count_work(L, (size_t)(posj - posi) / 4);
+   while (posi <= posj) {
+     const char *s1 = utf8_decode(s + posi, NULL, !lax);
+     if (s1 == NULL) {  /* conversion error? */
+@@ -138,6 +140,7 @@ static int codepoint (lua_State *L) {
+     return luaL_error(L, "string slice too long");
+   n = (int)(pose -  posi) + 1;  /* upper bound for number of returns */
+   luaL_checkstack(L, n, "string slice too long");
++  gb_lua_count_work(L, (size_t)n / 4);
+   n = 0;  /* count the number of returns */
+   se = s + pose;  /* string end */
+   for (s += posi - 1; s < se;) {
+@@ -189,9 +192,11 @@ static int byteoffset (lua_State *L) {
+   const char *s = luaL_checklstring(L, 1, &len);
+   lua_Integer n  = luaL_checkinteger(L, 2);
+   lua_Integer posi = (n >= 0) ? 1 : len + 1;
++  lua_Integer from;
+   posi = u_posrelat(luaL_optinteger(L, 3, posi), len);
+   luaL_argcheck(L, 1 <= posi && --posi <= (lua_Integer)len, 3,
+                    "position out of bounds");
++  from = posi;
+   if (n == 0) {
+     /* find beginning of current byte sequence */
+     while (posi > 0 && iscontp(s + posi)) posi--;
+@@ -217,6 +222,7 @@ static int byteoffset (lua_State *L) {
+        }
+      }
+   }
++  gb_lua_count_work(L, (size_t)(posi > from ? posi - from : from - posi) / 4);
+   if (n == 0)  /* did it find given character? */
+     lua_pushinteger(L, posi + 1);
+   else  /* no such character */
+@@ -230,7 +236,9 @@ static int iter_aux (lua_State *L, int strict) {
+   const char *s = luaL_checklstring(L, 1, &len);
+   lua_Unsigned n = (lua_Unsigned)lua_tointeger(L, 2);
+   if (n < len) {
++    lua_Unsigned from = n;
+     while (iscontp(s + n)) n++;  /* go to next character */
++    gb_lua_count_work(L, (size_t)(n - from) / 4);
+   }
+   if (n >= len)  /* (also handles original 'n' being negative) */
+     return 0;  /* no more codepoints */
+diff --git a/lvm.c b/lvm.c
+index 7023a04..5be7674 100644
+--- a/lvm.c
++++ b/lvm.c
+@@ -383,6 +383,7 @@ static int l_strcmp (const TString *ts1, const TString *ts2) {
+   size_t rl1 = tsslen(ts1);  /* real length */
+   const char *s2 = getstr(ts2);
+   size_t rl2 = tsslen(ts2);
++  gb_lua_note_work(NULL, (rl1 < rl2 ? rl1 : rl2) / 16);
+   for (;;) {  /* for each segment */
+     int temp = strcoll(s1, s2);
+     if (temp != 0)  /* not equal? */
+@@ -526,8 +527,11 @@ l_sinline int LEnum (const TValue *l, const TValue *r) {
+ */
+ static int lessthanothers (lua_State *L, const TValue *l, const TValue *r) {
+   lua_assert(!ttisnumber(l) || !ttisnumber(r));
+-  if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) < 0;
++  if (ttisstring(l) && ttisstring(r)) {  /* both are strings? */
++    int order = l_strcmp(tsvalue(l), tsvalue(r));
++    gb_lua_note_work(L, 0);
++    return order < 0;
++  }
+   else
+     return luaT_callorderTM(L, l, r, TM_LT);
+ }
+@@ -548,8 +552,11 @@ int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r) {
+ */
+ static int lessequalothers (lua_State *L, const TValue *l, const TValue *r) {
+   lua_assert(!ttisnumber(l) || !ttisnumber(r));
+-  if (ttisstring(l) && ttisstring(r))  /* both are strings? */
+-    return l_strcmp(tsvalue(l), tsvalue(r)) <= 0;
++  if (ttisstring(l) && ttisstring(r)) {  /* both are strings? */
++    int order = l_strcmp(tsvalue(l), tsvalue(r));
++    gb_lua_note_work(L, 0);
++    return order <= 0;
++  }
+   else
+     return luaT_callorderTM(L, l, r, TM_LE);
+ }
+@@ -592,7 +599,11 @@ int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
+     case LUA_VLIGHTUSERDATA: return pvalue(t1) == pvalue(t2);
+     case LUA_VLCF: return fvalue(t1) == fvalue(t2);
+     case LUA_VSHRSTR: return eqshrstr(tsvalue(t1), tsvalue(t2));
+-    case LUA_VLNGSTR: return luaS_eqlngstr(tsvalue(t1), tsvalue(t2));
++    case LUA_VLNGSTR: {
++      int equal = luaS_eqlngstr(tsvalue(t1), tsvalue(t2));
++      gb_lua_note_work(L, 0);
++      return equal;
++    }
+     case LUA_VUSERDATA: {
+       if (uvalue(t1) == uvalue(t2)) return 1;
+       else if (L == NULL) return 0;

@@ -2,8 +2,9 @@
 
 Every dependency is a pinned git submodule (D-003). Rules:
 
-- Never edit anything inside a submodule. Configuration and patches live in `ThirdParty/CMakeLists.txt` or in
-  engine-side wrappers.
+- Never edit anything inside a submodule. Configuration lives in `ThirdParty/CMakeLists.txt` or in engine-side wrappers.
+  When neither can do it, a patch in `ThirdParty/patches/` is applied to a copy of the sources in the build directory
+  (`gambit_patched_sources`, `cmake/GambitPatchedSources.cmake`); it needs a DECISIONS entry.
 - Submodules are shallow (`shallow = true` in `.gitmodules`); the pinned commit is recorded in the superproject.
 - Licenses must be permissive (D-003). Adding a dependency needs a `docs/DECISIONS.md` entry.
 - `git submodule update --init --recursive` fetches everything. NVRHI currently has no nested submodules.
@@ -20,7 +21,7 @@ Every dependency is a pinned git submodule (D-003). Rules:
 | ImGuizmo | `ImGuizmo` | `master` HEAD | `105e4fde45e4` | MIT | T20 |
 | EnTT | `entt` | tag `v3.16.0` | `b4e58bdd364a` | MIT | wired: `EnTT::EnTT` |
 | JoltPhysics | `JoltPhysics` | tag `v5.6.0` | `e77f175595e6` | MIT | T13 |
-| Lua | `lua` | tag `v5.4.8` | `6e22fedb74cf` | MIT | wired: `lua::lua` (core + base, coroutine, math, string, table, utf8 compiled as C++ (D-091); configured by `Gambit/Scripting/LuaUser.h`, D-041) |
+| Lua | `lua` | tag `v5.4.8` | `6e22fedb74cf` | MIT | wired: `lua::lua` (core + base, coroutine, math, string, table, utf8 compiled as C++ (D-091); configured by `Gambit/Scripting/LuaUser.h`, D-041; patched by `patches/lua.patch`, D-064) |
 | sol2 | `sol2` | tag `v3.5.0` | `9190880c593d` | MIT | wired: `sol2::sol2` (header-only; safety flags per configuration, see `ThirdParty/CMakeLists.txt`) |
 | miniaudio | `miniaudio` | tag `0.11.25` | `9634bedb5b5a` | public domain / MIT-0 | T16 |
 | stb | `stb` | `master` HEAD | `2c980bb59875` | public domain / MIT | wired: `stb::stb` (headers; the engine compiles `stb_image` + `stb_image_write` once, without stdio) |
@@ -54,7 +55,9 @@ the expected version, so an accidental submodule bump fails CI.
   is plain CMake.
 - **Updating a dependency.** `git -C ThirdParty/<name> fetch --depth 1 origin tag <tag>`, check it out, stage the
   submodule, update the table above and the smoke test that pins its version, and add a DECISIONS entry if the
-  change is more than a patch bump.
+  change is more than a patch bump. Configuring fails when a file of `patches/` no longer applies: make the same changes
+  to the new sources and write the patch again with `git diff --no-index --no-prefix a b`, where `a` holds the original
+  files and `b` the changed ones. Keep the explanation at its top.
 
 ## Source derived from other projects
 

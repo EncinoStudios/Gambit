@@ -48,6 +48,9 @@ namespace Gambit
 		// How deep tables may nest: deeper ones (and tables that contain themselves) are refused when converted from
 		// Lua.
 		static constexpr size_t MaxDepth = 32;
+		// How much one value converted from Lua may hold: values (table keys included) and bytes of strings.
+		static constexpr size_t MaxValues = size_t{ 1 } << 20;
+		static constexpr size_t MaxTextBytes = size_t{ 64 } << 20;
 
 		Variant Data;
 

@@ -34,8 +34,12 @@ namespace Gambit
 
 		constexpr const char* TypeOfKey = "Gambit.FieldTypeOf"; // constructor -> type name, for Array(Float, ...)
 
+		// The work of a declaration (CountScriptWork).
+		constexpr uint64_t DeclarationWork = 1000;
+
 		void CheckLoading(ScriptEngine& engine, std::string_view function)
 		{
+			CountScriptWork(engine, DeclarationWork);
 			if (engine.IsLoadingFinished())
 			{
 				ThrowScriptError(
@@ -321,7 +325,20 @@ namespace Gambit
 			}
 		}
 
-		sol::function OptionalFunction(const sol::table& definition, std::string_view key, std::string_view what)
+		// The same value referenced from the engine's main thread. A reference made in a coroutine must not outlive the
+		// call: it points to the coroutine, which may be collected.
+		template<typename T>
+		T OnMainThread(ScriptEngine& engine, const T& value)
+		{
+			lua_State* main = engine.GetLuaState();
+			value.push(main);
+			T moved(main, -1);
+			lua_pop(main, 1);
+			return moved;
+		}
+
+		sol::function OptionalFunction(
+			ScriptEngine& engine, const sol::table& definition, std::string_view key, std::string_view what)
 		{
 			const sol::object value = definition.raw_get<sol::object>(key);
 			if (value.get_type() == sol::type::lua_nil)
@@ -332,7 +349,7 @@ namespace Gambit
 			{
 				ThrowScriptError("{}: {} must be a function", what, key);
 			}
-			return value.as<sol::function>();
+			return OnMainThread(engine, value.as<sol::function>());
 		}
 
 		std::string PhaseNames()
@@ -399,9 +416,9 @@ namespace Gambit
 				declaration.RunInEditMode = editMode.as<bool>();
 			}
 			Bindings::ScriptSystemFunctions functions;
-			functions.OnCreate = OptionalFunction(definition, "OnCreate", what);
-			functions.OnUpdate = OptionalFunction(definition, "OnUpdate", what);
-			functions.OnDestroy = OptionalFunction(definition, "OnDestroy", what);
+			functions.OnCreate = OptionalFunction(engine, definition, "OnCreate", what);
+			functions.OnUpdate = OptionalFunction(engine, definition, "OnUpdate", what);
+			functions.OnDestroy = OptionalFunction(engine, definition, "OnDestroy", what);
 			if (!functions.OnUpdate.valid())
 			{
 				ThrowScriptError("{}: OnUpdate (a function of world and dt) is required", what);
@@ -471,7 +488,7 @@ namespace Gambit
 			}
 			declaration.Location = GetCallerLocation(lua);
 			declarations.Tests.push_back(std::move(declaration));
-			declarations.TestDefinitions.push_back(std::move(definition));
+			declarations.TestDefinitions.push_back(OnMainThread(engine, definition));
 		}
 
 		void BindDeclarations(ScriptBindingContext& context)

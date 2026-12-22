@@ -26,6 +26,10 @@ namespace Gambit
 			ScriptEngine* Engine = nullptr;
 		};
 
+		// What creating an entity and visiting one cost (CountScriptWork).
+		constexpr uint64_t SpawnWork = 200;
+		constexpr uint64_t VisitWork = 4;
+
 		World& GetWorld(const ScriptWorld& self)
 		{
 			return *self.Engine->GetWorld();
@@ -45,7 +49,12 @@ namespace Gambit
 				{
 					ThrowScriptError("World:{}: components are named by strings", function);
 				}
-				types.push_back(&Bindings::FindComponentType(engine, name.as<std::string_view>()));
+				const ComponentInfo& type = Bindings::FindComponentType(engine, name.as<std::string_view>());
+				if (std::ranges::find(types, &type) != types.end())
+				{
+					ThrowScriptError("World:{}: the component {} is named twice", function, type.GetName());
+				}
+				types.push_back(&type);
 			}
 			return types;
 		}
@@ -58,8 +67,9 @@ namespace Gambit
 
 		// The active entities that have every component, in the order of the smallest storage (deterministic: it
 		// depends only on the operations that built the world).
-		std::vector<UUID> Snapshot(World& world, std::span<const ComponentInfo* const> types)
+		std::vector<UUID> Snapshot(ScriptEngine& engine, std::span<const ComponentInfo* const> types)
 		{
+			World& world = *engine.GetWorld();
 			entt::const_runtime_view view;
 			for (const ComponentInfo* info : types)
 			{
@@ -75,6 +85,7 @@ namespace Gambit
 			{
 				view.exclude(*storage);
 			}
+			CountScriptWork(engine, view.size_hint() * VisitWork); // the size of the smallest storage
 			std::vector<UUID> entities;
 			const entt::registry& registry = world.GetRegistry();
 			for (const entt::entity handle : view)
@@ -107,7 +118,7 @@ namespace Gambit
 			};
 			auto state = CreateRef<State>();
 			state->Types = ComponentTypes(engine, names, "Query");
-			state->Entities = Snapshot(GetWorld(self), state->Types);
+			state->Entities = Snapshot(engine, state->Types);
 			return sol::make_object(lua, [state, &engine](sol::this_state inner) {
 				World& world = *engine.GetWorld();
 				sol::variadic_results results;
@@ -129,7 +140,7 @@ namespace Gambit
 			ScriptEngine& engine = *self.Engine;
 			const std::vector<const ComponentInfo*> types = ComponentTypes(engine, names, "QueryFirst");
 			sol::variadic_results results;
-			const std::vector<UUID> entities = Snapshot(GetWorld(self), types);
+			const std::vector<UUID> entities = Snapshot(engine, types);
 			if (!entities.empty())
 			{
 				PushMatch(results, lua, engine, entities.front(), types);
@@ -144,7 +155,7 @@ namespace Gambit
 		int64_t Count(const ScriptWorld& self, sol::variadic_args names)
 		{
 			const std::vector<const ComponentInfo*> types = ComponentTypes(*self.Engine, names, "Count");
-			return static_cast<int64_t>(Snapshot(GetWorld(self), types).size());
+			return static_cast<int64_t>(Snapshot(*self.Engine, types).size());
 		}
 
 		std::string CheckName(std::string_view name, std::string_view function)
@@ -161,6 +172,7 @@ namespace Gambit
 		{
 			ScriptEngine& engine = *self.Engine;
 			World& world = GetWorld(self);
+			CountScriptWork(engine, SpawnWork);
 			if (args.size() > 2)
 			{
 				ThrowScriptError(
@@ -234,6 +246,7 @@ namespace Gambit
 
 		sol::object Find(const ScriptWorld& self, std::string_view name, sol::this_state lua)
 		{
+			CountScriptWork(*self.Engine, GetWorld(self).GetEntityCount() * VisitWork);
 			const Entity entity = GetWorld(self).FindEntityByName(name);
 			return entity ? Bindings::MakeEntityObject(lua, *self.Engine, entity.GetUUID())
 						  : sol::make_object(lua, sol::lua_nil);

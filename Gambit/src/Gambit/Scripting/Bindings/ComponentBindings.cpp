@@ -969,6 +969,22 @@ namespace Gambit
 		void RegisterComponentApi(ApiRegistry& registry)
 		{
 			registry.RegisterBinder("Components", &BindComponents);
+			registry.Document(
+				"ComponentProxy", ApiEntryKind::Type, "ComponentProxy",
+				"A live view of one component of one entity (Entity:Get, Entity:Add, World:Query), with the fields by "
+				"name. Reading a field reads the component and assigning writes it; vector, struct and array fields "
+				"write through too. A proxy whose entity or component is gone raises an error.",
+				"entity:Get(\"Health\").Current = 50");
+			registry.Document(
+				"StructProxy", ApiEntryKind::Type, "StructProxy",
+				"A struct field of a component (or an element of an array of structs), with its members by name. "
+				"Assigning a table changes the members it names.",
+				"emitter.Burst.Count = 8");
+			registry.Document(
+				"ArrayProxy", ApiEntryKind::Type, "ArrayProxy",
+				"An array field: read and write elements by index from 1, # for the length, assign one past the end to "
+				"append. Assigning a table replaces the whole array.",
+				"inventory.Items[#inventory.Items + 1] = \"Key\"");
 		}
 	}
 }

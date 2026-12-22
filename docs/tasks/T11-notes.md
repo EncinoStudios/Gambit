@@ -25,10 +25,10 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 - Checkpoint 3 (second part): `World:Instantiate/LoadScene/Emit/Events` (C++ events through
   `ECS/EventReflection.h`), `Data` (ContentBindings.cpp, ContentBindingsTests.cpp); `ScriptSceneSystem`;
   `ScriptEngineSpecification::Assets`, `ScriptEngine::GetLoadedScenes`.
+- Checkpoint 3 complete: proxy docs and the completeness test (ApiCompletenessTests.cpp: add new bindings' objects
+  to its walk).
 
 ## Remaining
-- Checkpoint 3 (rest): ApiRegistry docs for the component/struct/array proxies (ComponentBindings.cpp documents
-  nothing yet) and the ApiRegistry completeness test.
 - Checkpoint 4: EditorContext project-open schema step + unregistering on close, CreateSimulationWorld scripting,
   CreateSimulationWorldFromFile, sim.run scriptErrors/loadedScenes, CLI round-trip test, docs/guides/Scripting.md,
   .claude/skills/add-script-api, 600-tick determinism test (slow), Clang + Release + Dist checks, ROADMAP -> review.

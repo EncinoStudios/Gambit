@@ -33,3 +33,11 @@ fetch script, docs.
 ## Findings
 - Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`, then `cmake --build build/Clang -j 4` and
   `xvfb-run -a build/Clang/bin/GambitTests`.
+
+## For the review (decided by the orchestrator)
+- D-048 and D-049 are accepted, except: energy compensation must also apply to punctual and directional lights (D-048
+  now says so; not implemented yet). Test it numerically, not only with a golden.
+- "No component and no project default means no sky" is accepted, because an implicit sky would light 2D and UI scenes. In
+  return a scene made by `scene.create`/`project.create` for 3D use must not come out black: check what these commands
+  create and give the starter scene a camera, a sun and an `Environment` with the built-in sky if it lacks them.
+- `scripts/fetch_hdri.py`: its no-network tests must run in CI (ctest, like the other smoke tests).

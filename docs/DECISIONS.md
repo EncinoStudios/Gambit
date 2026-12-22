@@ -202,6 +202,8 @@ updates. `gambit serve` hosts packs for development.
 committed. Each one is listed with source URL, author and license in `ATTRIBUTION.md` at the repo root. Prefer
 procedurally generated content (MeshFactory, generator scripts in `tools/`) for tests and demos; keep committed
 binaries small (≤ ~4 MB each, 1k HDRIs).
+For CC0 content, which asks for no credit, the publishing library may stand in for an author that could not be verified;
+`ATTRIBUTION.md` says so and says how the license was established. CC-BY content always needs its author.
 
 ## Addenda (from implementation)
 
@@ -355,7 +357,8 @@ cycle that would never be freed.
 loads (9 constants in the frame buffer, no second cubemap). The specular cube (RGBA16F, `CubeSize` texels, default 512)
 has up to 6 GGX-prefiltered levels for perceptual roughness level/(levels-1). The BRDF table is integrated by sampling
 visible normals in a fragment pass (RG16F storage images are optional in Vulkan). Image-based light compensates the
-energy lost to multiple scattering (Fdez-Aguera); punctual lights do not yet. An environment value of 1 is `Intensity`
+energy lost to multiple scattering (Fdez-Aguera); punctual and directional lights do the same from the BRDF table
+(`1 + F0 * (1 / directional albedo - 1)`, as Filament does), so a rough metal does not change its look with the kind of light. An environment value of 1 is `Intensity`
 cd/m² (default 10000). One `Environment` component applies per scene: the active entity with the smallest UUID; a
 component without an asset gets the project default or the built-in sky; a scene without a component gets the project
 default, and without that no environment. Environment values are clamped to 0..65504.

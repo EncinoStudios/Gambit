@@ -333,3 +333,17 @@ TEST_CASE("Renderer: auto exposure ignores black and the few brightest pixels" *
 	wall.Scene.DrawItems.clear();
 	CHECK(wall.Frame() == 10.0f);
 }
+
+TEST_CASE("Renderer: the post chain renders views of a single texel" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, 1, 1, nvrhi::Format::RGBA16_FLOAT);
+	RenderScene scene;
+	scene.Rendering.Tonemap = Tonemapper::None;
+	RenderView view = MakeView(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), CameraComponent{}, 1.0f);
+	view.ClearColor = glm::vec4(0.25f, 0.25f, 0.25f, 1.0f);
+	view.Post.emplace();
+	view.Post->BloomIntensity = 0.5f;
+	fixture.Render(scene, view);
+	CHECK(ReadBack(device, fixture.Target).GetPixel(0, 0).r == doctest::Approx(0.25f).epsilon(0.005));
+}

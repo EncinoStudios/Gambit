@@ -6,8 +6,10 @@
 
 #include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/RenderResources.h"
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <numbers>
@@ -178,6 +180,15 @@ TEST_CASE("Renderer: spheres lit only by a captured environment match their gold
 	RenderFixture fixture(device, 320, 192);
 	RenderScene scene;
 	scene.Environment = { AddVeniceSunset(fixture), 0.3f };
+	// What a scene load pays once per environment: decoding the file (with the irradiance) and baking.
+	const auto start = std::chrono::steady_clock::now();
+	REQUIRE(fixture.Project.Assets.GetAsset<EnvironmentMap>(scene.Environment.Map) != nullptr);
+	const auto decoded = std::chrono::steady_clock::now();
+	REQUIRE(fixture.Renderer.GetResources().GetEnvironment(scene.Environment.Map) != nullptr);
+	device.WaitIdle();
+	const std::chrono::duration<double, std::milli> load = decoded - start;
+	const std::chrono::duration<double, std::milli> bake = std::chrono::steady_clock::now() - decoded;
+	MESSAGE("venice_sunset_1k: loaded in ", load.count(), " ms, baked (512 cube) in ", bake.count(), " ms");
 	// Top: a gold metal, bottom: a red dielectric; roughness grows to the right.
 	const AssetHandle sphere = MeshFactory::GetHandle(PrimitiveMesh::Sphere);
 	for (int row = 0; row < 2; ++row)

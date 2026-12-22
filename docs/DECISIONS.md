@@ -387,8 +387,9 @@ because F0 is mixed before the lobe is compensated.
 light of the sky go negative on the shaded side, which renders black. `RemoveRinging` fades bands 1 and 2 towards the
 weights 0.75 and 0.4 (the kernel `3/16 (1 + cos)^2`, never negative) just until no direction of any channel is below a
 quarter of the least value that kernel gives; all channels fade alike, and the average never changes. Environments that
-do not ring stay as projected (the built-in sky and `venice_sunset_1k`; `studio_small_03_1k` fades by a quarter). A sun
-of 40 times the sky's light loses 8 % on its side for it, a sun in a black sky 18 %: such a sun belongs into a
+do not ring stay as projected (the built-in sky and `venice_sunset_1k`; `studio_small_03_1k` fades by a quarter). The
+fade costs a sun of 40 times the sky's light 8 % on its lit side (2 % below the true irradiance, as the projection is 6 %
+too bright there) and a sun in a black sky 18 % (13 % below): such a sun belongs into a
 `DirectionalLight` anyway, which also casts shadows.
 
 **D-067 New scenes can be seen (T09 review).** Without an `Environment` component and a project default nothing lights

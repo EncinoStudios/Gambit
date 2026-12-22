@@ -82,6 +82,16 @@ namespace Gambit
 		}
 	}
 
+	int32_t ScriptSceneSystem::GetOrder() const
+	{
+		return std::numeric_limits<int32_t>::max();
+	}
+
+	void ScriptSceneSystem::OnUpdate(World&, TimeStep)
+	{
+		m_Engine.ApplyPendingScene();
+	}
+
 	ScriptRuntimeSystem::ScriptRuntimeSystem(Ref<ScriptEngine> engine)
 		: m_Engine(std::move(engine))
 	{

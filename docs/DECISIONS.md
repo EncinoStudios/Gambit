@@ -391,4 +391,10 @@ in `noexcept` constructors, so each state reserves 4096 reference slots up front
 `GamepadButton`/`GamepadAxis` constant that does not exist (a typo must not read as "never pressed"); gamepads are
 numbered 1 to 4, nil means any. `Debug.Draw*` draws into the world's `RenderExtractionSystem` list, or into a list of
 the script engine when the world has none (headless), which `ScriptRuntime` ages; debug shapes are not simulation state.
-`StateMachine` keeps the current state in a string field of a component.
+`StateMachine` keeps the current state in a string field of a component. `World:LoadScene` replaces the entities of
+the running world (same Lua state, tick, time and random generator; `OnCreate` does not run again) in a system at the
+end of `LateUpdate`, so the Transform and PreRender phases of that tick see the new scene. `World:Events(name)` returns
+the previous tick's events (D-017) as fresh plain tables; a C++ event type is readable once its struct is registered as
+a world event (`RegisterWorldEvent`), and scripts cannot emit under its name; an emit without payload carries an empty
+table. Lua reaches assets (`Instantiate`, `LoadScene`, `Data`) by project path or handle through the engine's
+`AssetManager`.

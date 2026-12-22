@@ -460,6 +460,22 @@ namespace Gambit
 		return added;
 	}
 
+	void TypeRegistry::AddEvent(std::string_view structName, std::function<std::vector<StructValue>(World& world)> read)
+	{
+		const auto info = m_Structs.find(structName);
+		GB_CORE_VERIFY(info != m_Structs.end(), "the event '{}' is not a registered struct", structName);
+		GB_CORE_VERIFY(read != nullptr, "the event '{}' needs a reader", structName);
+		GB_CORE_VERIFY(!m_Events.contains(structName), "the event '{}' is registered twice", structName);
+		m_Events.emplace(std::string(structName), EventInfo{ info->second.get(), std::move(read) });
+		++m_Generation;
+	}
+
+	const EventInfo* TypeRegistry::FindEvent(std::string_view name) const
+	{
+		const auto found = m_Events.find(name);
+		return found == m_Events.end() ? nullptr : &found->second;
+	}
+
 	void TypeRegistry::AddStructField(StructInfo& info, FieldInfo field)
 	{
 		const Result<void> valid = ValidateField(field);

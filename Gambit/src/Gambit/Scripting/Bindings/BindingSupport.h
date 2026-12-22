@@ -31,6 +31,12 @@ namespace Gambit::Bindings
 	// The declarations of an engine (ScriptEngine.cpp).
 	[[nodiscard]] ScriptDeclarations& GetDeclarations(ScriptEngine& engine);
 
+	// What systems receive as `world` (the World usertype); several translation units add its methods.
+	struct ScriptWorld
+	{
+		ScriptEngine* Engine = nullptr;
+	};
+
 	// The registry key of the world object that systems receive (set by the World binder when the engine has a world).
 	inline constexpr const char* WorldObjectKey = "Gambit.World";
 

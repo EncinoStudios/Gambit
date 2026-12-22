@@ -22,11 +22,13 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
 - D-091: Lua compiled as C++ (ScriptUnwindTests.cpp).
 - Checkpoint 3 (first part): `Input` + key constants, `Log`, `Debug` (renderer's DebugDrawList), `Copy()` on math
   values, `StateMachine` library module (D-061). Registry reference slots are reserved per state (see Findings).
+- Checkpoint 3 (second part): `World:Instantiate/LoadScene/Emit/Events` (C++ events through
+  `ECS/EventReflection.h`), `Data` (ContentBindings.cpp, ContentBindingsTests.cpp); `ScriptSceneSystem`;
+  `ScriptEngineSpecification::Assets`, `ScriptEngine::GetLoadedScenes`.
 
 ## Remaining
-- Checkpoint 3 (rest): World `Instantiate`, `LoadScene`, `Emit`/`Events` (also reflected C++ event types), `Data`,
-  ApiRegistry docs for the component/struct/array proxies (ComponentBindings.cpp documents nothing yet) and the
-  ApiRegistry completeness test.
+- Checkpoint 3 (rest): ApiRegistry docs for the component/struct/array proxies (ComponentBindings.cpp documents
+  nothing yet) and the ApiRegistry completeness test.
 - Checkpoint 4: EditorContext project-open schema step + unregistering on close, CreateSimulationWorld scripting,
   CreateSimulationWorldFromFile, sim.run scriptErrors/loadedScenes, CLI round-trip test, docs/guides/Scripting.md,
   .claude/skills/add-script-api, 600-tick determinism test (slow), Clang + Release + Dist checks, ROADMAP -> review.

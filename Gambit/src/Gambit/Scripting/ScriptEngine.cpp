@@ -2,7 +2,9 @@
 
 #include "Gambit/Scripting/ScriptEngine.h"
 
+#include "Gambit/Asset/SceneAsset.h"
 #include "Gambit/Core/VFS.h"
+#include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Input/InputSource.h"
 #include "Gambit/Input/InputState.h"
@@ -42,6 +44,9 @@ namespace Gambit
 			InputState Input;
 			InputSource* Source = nullptr;
 			DebugDrawList DebugShapes;
+			Ref<const SceneAsset> PendingScene;
+			std::string PendingScenePath;
+			std::vector<std::string> LoadedScenes;
 		};
 	}
 
@@ -1041,6 +1046,10 @@ end
 		{
 			return added;
 		}
+		if (Result<void> added = scheduler.AddSystem(CreateScope<ScriptSceneSystem>(*this)); !added)
+		{
+			return added;
+		}
 		for (size_t index = 0; index < state.Declarations.Systems.size(); ++index)
 		{
 			if (Result<void> added = scheduler.AddSystem(CreateScope<ScriptSystem>(self, index)); !added)
@@ -1070,6 +1079,53 @@ end
 	InputState& ScriptEngine::GetInput() noexcept
 	{
 		return m_State->Input;
+	}
+
+	void ScriptEngine::RequestSceneLoad(Ref<const SceneAsset> scene, std::string path)
+	{
+		GB_CORE_ASSERT(scene != nullptr, "a scene to load");
+		m_State->PendingScene = std::move(scene);
+		m_State->PendingScenePath = std::move(path);
+	}
+
+	void ScriptEngine::ApplyPendingScene()
+	{
+		const Ref<const SceneAsset> scene = std::exchange(m_State->PendingScene, nullptr);
+		World* world = m_State->Specification.Scene;
+		if (scene == nullptr || world == nullptr)
+		{
+			return;
+		}
+		const std::string& path = m_State->PendingScenePath;
+		const std::vector<EntityData>& entities = scene->GetData().Entities;
+		// Tried on an empty world first, so that a scene that cannot be spawned leaves the current one as it is.
+		World trial(world->GetTypeRegistry());
+		if (const Result<std::vector<Entity>> spawned = SpawnEntities(trial, entities); !spawned)
+		{
+			ScriptError error;
+			error.Message = std::format("cannot load the scene '{}': {}", path, spawned.GetError().Message);
+			error.Context = "World:LoadScene";
+			error.Tick = world->GetTick();
+			ReportError(std::move(error));
+			return;
+		}
+		for (const Entity root : world->GetRoots())
+		{
+			world->DestroyEntity(root);
+		}
+		const Result<std::vector<Entity>> spawned = SpawnEntities(*world, entities);
+		GB_CORE_VERIFY(
+			spawned.HasValue(), "spawning a checked scene failed: {}", spawned ? "" : spawned.GetError().Message);
+		if (RenderExtractionSystem* extraction = RenderExtractionSystem::Find(*world); extraction != nullptr)
+		{
+			extraction->ResetHistory(); // nothing moves from the old scene's places
+		}
+		m_State->LoadedScenes.push_back(path);
+	}
+
+	std::span<const std::string> ScriptEngine::GetLoadedScenes() const noexcept
+	{
+		return m_State->LoadedScenes;
 	}
 
 	DebugDrawList& ScriptEngine::GetDebugDraw() noexcept

@@ -19,10 +19,7 @@ namespace Gambit
 {
 	namespace
 	{
-		struct ScriptWorld
-		{
-			ScriptEngine* Engine = nullptr;
-		};
+		using Bindings::ScriptWorld;
 
 		struct ScriptRandom
 		{

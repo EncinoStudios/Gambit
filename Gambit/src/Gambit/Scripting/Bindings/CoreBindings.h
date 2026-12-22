@@ -35,6 +35,8 @@ namespace Gambit
 		void RegisterEntityApi(ApiRegistry& registry);
 		// World. WorldBindings.cpp.
 		void RegisterWorldApi(ApiRegistry& registry);
+		// World:Instantiate, LoadScene, Emit and Events, and Data. ContentBindings.cpp (after RegisterWorldApi).
+		void RegisterContentApi(ApiRegistry& registry);
 		// Input and the Key, MouseButton, GamepadButton and GamepadAxis constants. InputBindings.cpp.
 		void RegisterInputApi(ApiRegistry& registry);
 		// Log and Debug. DebugBindings.cpp.
@@ -48,5 +50,8 @@ namespace Gambit
 		// booleans, numbers or strings, and tables nested deeper than ScriptValue::MaxDepth (cycles included). Never
 		// raises a Lua error.
 		[[nodiscard]] Result<ScriptValue> ReadScriptValue(lua_State* state, int index);
+		// Pushes a new Lua value for `value`: tables are built fresh, entities become Entity objects of `state`'s
+		// engine.
+		void PushScriptValue(lua_State* state, const ScriptValue& value);
 	}
 }

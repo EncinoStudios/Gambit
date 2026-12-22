@@ -100,7 +100,7 @@ System("Last_Lua", { Phase = "PreRender", OnUpdate = Record("Last_Lua") })
 
 	// The scheduler knows them like any system; the runtime system comes first of all.
 	const std::vector<ISystem*> systems = scheduler.GetSystems();
-	REQUIRE(systems.size() == 9);
+	REQUIRE(systems.size() == 10); // the runtime and the scene loader included
 	CHECK(systems.front()->GetName() == ScriptRuntimeSystem::Name);
 	CHECK(systems.front()->GetPhase() == SystemPhase::Input);
 	const ISystem* early = scheduler.FindSystem("Early_Lua");

@@ -1,5 +1,6 @@
 #include "gbpch.h"
 
+#include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
@@ -109,6 +110,70 @@ namespace Gambit::Bindings
 			}
 			return Error::Format("a value of type {} is not plain data", luaL_typename(lua, index));
 		}
+	}
+
+	void PushScriptValue(lua_State* lua, const ScriptValue& value)
+	{
+		luaL_checkstack(lua, 3, "a value nested too deeply");
+		std::visit(
+			[lua]<typename T>(const T& data) {
+				if constexpr (std::is_same_v<T, std::monostate>)
+				{
+					lua_pushnil(lua);
+				}
+				else if constexpr (std::is_same_v<T, bool>)
+				{
+					lua_pushboolean(lua, data ? 1 : 0);
+				}
+				else if constexpr (std::is_same_v<T, int64_t>)
+				{
+					lua_pushinteger(lua, data);
+				}
+				else if constexpr (std::is_same_v<T, double>)
+				{
+					lua_pushnumber(lua, data);
+				}
+				else if constexpr (std::is_same_v<T, std::string>)
+				{
+					lua_pushlstring(lua, data.data(), data.size());
+				}
+				else if constexpr (std::is_same_v<T, glm::vec2>)
+				{
+					sol::stack::push(lua, ScriptVec2{ data });
+				}
+				else if constexpr (std::is_same_v<T, glm::vec3>)
+				{
+					sol::stack::push(lua, ScriptVec3{ data });
+				}
+				else if constexpr (std::is_same_v<T, glm::vec4>)
+				{
+					sol::stack::push(lua, ScriptVec4{ data });
+				}
+				else if constexpr (std::is_same_v<T, glm::quat>)
+				{
+					sol::stack::push(lua, ScriptQuat{ data });
+				}
+				else if constexpr (std::is_same_v<T, ScriptColorValue>)
+				{
+					sol::stack::push(lua, ScriptColor{ data.Rgba });
+				}
+				else if constexpr (std::is_same_v<T, ScriptEntityValue>)
+				{
+					sol::stack::push(lua, ScriptEntity{ &GetScriptEngine(lua), data.Id });
+				}
+				else
+				{
+					static_assert(std::is_same_v<T, ScriptTable>);
+					lua_createtable(lua, 0, static_cast<int>(data.size()));
+					for (const ScriptTableEntry& entry : data)
+					{
+						PushScriptValue(lua, entry.Key);
+						PushScriptValue(lua, entry.Value);
+						lua_rawset(lua, -3);
+					}
+				}
+			},
+			value.Data);
 	}
 
 	Result<ScriptValue> ReadScriptValue(lua_State* lua, int index)

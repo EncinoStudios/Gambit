@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <new>
@@ -51,6 +52,15 @@ namespace Gambit
 	class EnumBuilder;
 	template<typename S>
 	class StructBuilder;
+
+	// A world event type that scripts can read by name (world:Events("CollisionEnter")): the events are a registered
+	// struct in the world's EventQueue of its C++ type. Registered with RegisterWorldEvent (ECS/EventReflection.h).
+	struct EventInfo
+	{
+		const StructInfo* Struct = nullptr; // its name is the event's name
+		// The previous tick's events (EventQueue::View), in emission order.
+		std::function<std::vector<StructValue>(World& world)> Read;
+	};
 
 	// The single source of truth about component types (D-022): every C++ component is registered here once (one
 	// registration function per module, see RegisterEngineTypes), script components are registered at runtime, and
@@ -140,6 +150,13 @@ namespace Gambit
 		// Every registered struct, sorted by name (byte-wise). The span is invalidated by the next registration.
 		[[nodiscard]] std::span<const StructInfo* const> GetStructs() const noexcept { return m_SortedStructs; }
 
+		// Makes the registered struct `name` readable as a world event of that name; use RegisterWorldEvent
+		// (ECS/EventReflection.h), which builds the reader. Registering a name twice or a struct that is not registered
+		// is a programmer error (verified).
+		void AddEvent(std::string_view structName, std::function<std::vector<StructValue>(World& world)> read);
+		// Null when no event type has this name.
+		[[nodiscard]] const EventInfo* FindEvent(std::string_view name) const;
+
 		// Changes with every registration and unregistration, so caches of lookups can tell when to refresh.
 		[[nodiscard]] uint64_t GetGeneration() const noexcept { return m_Generation; }
 
@@ -172,6 +189,7 @@ namespace Gambit
 		std::map<std::string, Ref<StructInfo>, std::less<>> m_Structs; // by name
 		std::unordered_map<uint32_t, Ref<StructInfo>> m_StructsByType;
 		std::vector<const StructInfo*> m_SortedStructs;
+		std::map<std::string, EventInfo, std::less<>> m_Events; // by name
 		std::vector<World*> m_Worlds;
 		uint64_t m_Generation = 0;
 	};

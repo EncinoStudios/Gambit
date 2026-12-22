@@ -20,10 +20,12 @@ struct lua_State;
 
 namespace Gambit
 {
+	class AssetManager;
 	class DebugDrawList;
 	class InputSource;
 	class InputState;
 	class Random;
+	class SceneAsset;
 	class TypeRegistry;
 	class VFS;
 	class World;
@@ -109,6 +111,9 @@ namespace Gambit
 		// The project's files: the scripts and the modules `require` finds. Null: no project scripts (LoadScript still
 		// runs source text).
 		const VFS* Files = nullptr;
+		// The project's assets, which Lua's Instantiate, LoadScene and Data functions load; null: they fail. Its type
+		// registry must be the engine's. Must outlive the engine.
+		AssetManager* Assets = nullptr;
 		std::string ScriptsDirectory = "Scripts";
 		// The project's input mapping, which Lua's Input functions read; null: no actions.
 		Ref<const InputActions> Actions;
@@ -190,6 +195,14 @@ namespace Gambit
 		[[nodiscard]] InputSource* GetInputSource() const noexcept;
 		// The input of the current tick, as Lua's Input functions read it.
 		[[nodiscard]] InputState& GetInput() noexcept;
+
+		// world:LoadScene: the scene replaces the world's entities at the end of the tick's gameplay (before the
+		// Transform phase). A later request before that replaces the earlier one. `path` names it in GetLoadedScenes.
+		void RequestSceneLoad(Ref<const SceneAsset> scene, std::string path);
+		// Carries the pending request out (ScriptSceneSystem calls it); a failure is recorded and keeps the world.
+		void ApplyPendingScene();
+		// The scenes that scripts switched to, in order.
+		[[nodiscard]] std::span<const std::string> GetLoadedScenes() const noexcept;
 
 		// Where Lua's Debug functions draw: the list of the world's RenderExtractionSystem, which the renderer draws,
 		// or a list of the engine's own when the world has none (headless runs), which ScriptRuntime ages.

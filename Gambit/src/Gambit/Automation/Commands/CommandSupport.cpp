@@ -96,6 +96,19 @@ namespace Gambit::CommandSupport
 		return Has(arguments, name) ? arguments.at(std::string(name)).get<bool>() : fallback;
 	}
 
+	ArgumentInfo SceneTemplateArg()
+	{
+		return EnumArg(
+				   "template", { "3D", "Empty" },
+				   "What the scene starts with: a camera, a sun and the sky (3D), or nothing")
+			.WithDefault("3D");
+	}
+
+	SceneTemplate GetSceneTemplate(const Json& arguments)
+	{
+		return GetString(arguments, "template") == "Empty" ? SceneTemplate::Empty : SceneTemplate::Starter3D;
+	}
+
 	// ---- Results ----
 
 	CommandResult Fail(CommandErrorCode code, std::string message)

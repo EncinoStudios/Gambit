@@ -152,7 +152,8 @@ namespace
 
 		void CreateProject() const
 		{
-			const Captured created = Run({ "project", "new", "--directory", Project(), "--name", "Game" });
+			const Captured created =
+				Run({ "project", "new", "--directory", Project(), "--name", "Game", "--template", "Empty" });
 			INFO(created.Err);
 			REQUIRE(created.ExitCode == ExitSuccess);
 		}
@@ -180,7 +181,8 @@ namespace
 TEST_CASE("CLI: an automation command runs against the project and saves what it changed")
 {
 	const Tool tool;
-	const Captured created = tool.Run({ "project", "new", "--directory", tool.Project(), "--name", "Game" });
+	const Captured created =
+		tool.Run({ "project", "new", "--directory", tool.Project(), "--name", "Game", "--template", "Empty" });
 	CHECK(created.ExitCode == ExitSuccess);
 	CHECK(created.Out.starts_with("Created project 'Game' in "));
 	CHECK(std::filesystem::exists(tool.Directory.GetPath() / "Game" / "Game.gproject"));

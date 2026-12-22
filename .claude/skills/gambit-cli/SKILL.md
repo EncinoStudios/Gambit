@@ -36,7 +36,8 @@ gambit sim run --ticks 120 --components Transform    # headless; deterministic s
   nothing. `--dry-run` shows what would happen without writing. Use `--json` when you parse the output; exit codes: 0 ok,
   1 command failed, 2 usage error (fix the command line).
 - The start scene is opened for you; `--scene Scenes/Level2.gscene` picks another. Make scenes with `scene new --path
-  Scenes/Level2.gscene` (saved at the end of the call).
+  Scenes/Level2.gscene` (saved at the end of the call). New scenes and projects start with a camera, a sun and the sky, so
+  that what you add can be seen; `--template Empty` leaves them out (UI scenes, scripts that build everything).
 - **Entities** are a UUID (`0x...`, returned by `entity create` as `uuid`) or a unique name. Duplicate names make the name an
   error that lists the UUIDs; use them. UUIDs are random, so capture them from results rather than predicting them.
 - **Partial values**: `component set --values '{"Weight": 0.5}'` changes only `Weight`; the same holds inside structs and

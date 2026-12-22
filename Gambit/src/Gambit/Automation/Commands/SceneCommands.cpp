@@ -24,8 +24,8 @@ namespace Gambit::Commands
 		CommandResult SceneNew(EditorContext& context, const Json& arguments)
 		{
 			const uint64_t seed = GetUnsigned(arguments, "seed", context.GetProject()->GetSettings().DefaultSeed);
-			Result<SceneDocument*> scene =
-				context.CreateScene(GetString(arguments, "path"), GetString(arguments, "name"), seed);
+			Result<SceneDocument*> scene = context.CreateScene(
+				GetString(arguments, "path"), GetString(arguments, "name"), seed, GetSceneTemplate(arguments));
 			if (!scene)
 			{
 				return Fail(scene.GetError(), CommandErrorCode::InvalidArguments);
@@ -182,7 +182,7 @@ namespace Gambit::Commands
 			registry,
 			CommandInfo{
 				.Name = "scene.new",
-				.Summary = "Create an empty scene in memory",
+				.Summary = "Create a scene in memory",
 				.Description =
 					"The scene is written when it is saved (scene.save; the CLI saves it at the end of a run).",
 				.Arguments = { StringArg(
@@ -193,6 +193,7 @@ namespace Gambit::Commands
 		                       UnsignedArg(
 								   "seed",
 								   "Seed of the scene's random generator (default: the project's default seed)"),
+		                       SceneTemplateArg(),
 		                       BooleanArg("activate", "Make it the active scene").WithDefault(true) },
 				.ResultDescription = "{ path, name, seed, entityCount, active, dirty }",
 				.Flags = CommandFlags::Mutating | CommandFlags::RequiresProject,

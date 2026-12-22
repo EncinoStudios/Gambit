@@ -57,7 +57,7 @@ TEST_CASE("Project: a new project is scaffolded with folders and default files")
 	CHECK(std::filesystem::exists(root / "InputActions.json"));
 	CHECK(std::filesystem::exists(root / "Scenes" / "Main.gscene"));
 
-	// The default input mapping is valid, and the default scene loads and is empty.
+	// The default input mapping is valid, and the default scene loads and can be seen.
 	const Result<InputActions> actions = project.LoadInputActions();
 	REQUIRE(actions.HasValue());
 	CHECK(actions->Find("Move") != InvalidInputAction);
@@ -67,8 +67,14 @@ TEST_CASE("Project: a new project is scaffolded with folders and default files")
 	const Result<SceneMetadata> scene = SceneSerializer::Load(world, project.GetVFS(), "Scenes/Main.gscene", report);
 	REQUIRE(scene.HasValue());
 	CHECK(scene->Name == "Main");
-	CHECK(world.GetEntityCount() == 0);
+	CHECK(world.GetEntityCount() == 3); // a camera, the sun and the sky
 	CHECK(world.GetSeed() == project.GetSettings().DefaultSeed);
+
+	const Ref<Project> bare =
+		*Project::New(directory.GetPath() / "Bare", "Bare", TypeRegistry::Get(), SceneTemplate::Empty);
+	World empty(bare->GetTypeRegistry());
+	REQUIRE(SceneSerializer::Load(empty, bare->GetVFS(), "Scenes/Main.gscene", report).HasValue());
+	CHECK(empty.GetEntityCount() == 0);
 
 	// The VFS is rooted in the project, and the assets are found by a scan.
 	CHECK(project.GetVFS().Exists("Scenes/Main.gscene"));

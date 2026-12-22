@@ -369,6 +369,11 @@ encoding. Bloom is threshold-free (13-tap downsamples, 3x3 tent upsamples, all l
 enters the simulation or its hash. `PostProcess` on a camera applies to it, on an entity without a camera to all
 others; a camera's own replaces the global one as a whole. `Tonemapper` gained `AgX`, `Reinhard` and `None`.
 
+**D-067 New scenes can be seen (T09 review).** Without an `Environment` component and a project default nothing lights
+a scene from all around (D-048), so `project.new` and `scene.new` start with a camera, a sun (`DirectionalLight`) and an
+`Environment` without an asset (the project's default or the built-in sky). `template: "Empty"` leaves them out, for
+scenes of UI or data and for scripts that build everything. `Project::New` never changes a start scene that exists.
+
 **D-060 Lua runtime and sandbox (T11).** Lua 5.4 is compiled from source as C++ (D-091; `lua::lua`: the core and the
 base, coroutine, math, string, table and utf8 libraries; no io, os, debug, package or `linit.c`).
 `Gambit/Scripting/LuaUser.h`, included by `lua.h` through `LUA_USER_H` everywhere, fixes the string hash seed (`luai_makeseed`) and the `table.sort` pivot

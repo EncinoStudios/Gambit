@@ -50,3 +50,9 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES ${GB_TEST_SOURCES})
 # One CTest entry for the whole doctest executable; scripts/test.py runs it directly to get doctest filtering and a
 # summary, CTest is for IDEs and `ctest` users.
 add_test(NAME GambitTests COMMAND GambitTests)
+
+# The unit tests of the Python scripts (scripts/test_*.py). They use neither a network nor a compiler.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME Scripts.UnitTests
+    COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover -s scripts -p "test_*.py"
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

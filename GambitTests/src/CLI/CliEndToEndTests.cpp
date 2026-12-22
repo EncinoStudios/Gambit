@@ -124,8 +124,8 @@ TEST_CASE(
 	CHECK(std::filesystem::exists(gambit.ProjectDirectory() / "Tetris.gproject"));
 
 	// A second scene with a name and a seed; it is saved when the command ends.
-	const Json level =
-		gambit.Call({ "scene", "new", "--path", "Scenes/Level1.gscene", "--name", "Level 1", "--seed", "7" });
+	const Json level = gambit.Call({ "scene", "new", "--path", "Scenes/Level1.gscene", "--name", "Level 1", "--seed",
+	                                 "7", "--template", "Empty" });
 	CHECK(level.at("name") == "Level 1");
 	CHECK(std::filesystem::exists(gambit.ProjectDirectory() / "Scenes" / "Level1.gscene"));
 
@@ -161,7 +161,7 @@ TEST_CASE(
 	CHECK(loadedHat.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 0.5f, 0.0f));
 	Loaded main;
 	LoadScene(main, gambit.ProjectDirectory(), "Scenes/Main.gscene");
-	CHECK(main.Scene->GetEntityCount() == 0); // the other scene was left alone
+	CHECK(main.Scene->GetEntityCount() == 3); // as it was made: the other scene was left alone
 
 	// Edit, undo is per process (nothing to undo in a new one), destroy.
 	gambit.Call({ "component", "set", "--scene", "Scenes/Level1.gscene", "--entity", "Hat", "--component", "Transform",
@@ -183,7 +183,10 @@ TEST_CASE(
 {
 	const Tool gambit;
 	const std::string project = gambit.ProjectDirectory().generic_string();
-	REQUIRE(gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris" }).ExitCode() == 0);
+	REQUIRE(
+		gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris", "--template", "Empty" })
+			.ExitCode()
+		== 0);
 
 	const Run unknownCommand = gambit.Execute({ "frobnicate" });
 	CHECK(unknownCommand.ExitCode() == 2);
@@ -232,7 +235,10 @@ TEST_CASE("CLI: gambit batch, sim run and the command list work as processes" * 
 {
 	const Tool gambit;
 	const std::string project = gambit.ProjectDirectory().generic_string();
-	REQUIRE(gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris" }).ExitCode() == 0);
+	REQUIRE(
+		gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris", "--template", "Empty" })
+			.ExitCode()
+		== 0);
 
 	// A whole scene from standard input, in one process.
 	const std::string script =
@@ -297,7 +303,10 @@ TEST_CASE("CLI: scenes with script components round-trip through gambit" * docte
 {
 	const Tool gambit;
 	const std::string project = gambit.ProjectDirectory().generic_string();
-	REQUIRE(gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris" }).ExitCode() == 0);
+	REQUIRE(
+		gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris", "--template", "Empty" })
+			.ExitCode()
+		== 0);
 	{
 		std::ofstream script(gambit.ProjectDirectory() / "Scripts" / "Spin.lua", std::ios::binary);
 		script << "Component('Spin', { Speed = 1.0, Label = 'none' })\n";

@@ -233,8 +233,8 @@ namespace Gambit
 		return DumpJson(document);
 	}
 
-	Result<Ref<Project>>
-	Project::New(const std::filesystem::path& directory, std::string_view name, TypeRegistry& types)
+	Result<Ref<Project>> Project::New(
+		const std::filesystem::path& directory, std::string_view name, TypeRegistry& types, SceneTemplate startScene)
 	{
 		if (!IsValidProjectName(name))
 		{
@@ -295,6 +295,7 @@ namespace Gambit
 		{
 			World world(types);
 			world.SetSeed(settings.DefaultSeed);
+			ApplySceneTemplate(world, startScene);
 			SceneMetadata metadata;
 			metadata.Name = std::string(DefaultSceneName);
 			if (Result<void> saved = SceneSerializer::Save(world, metadata, vfs, settings.StartScene); !saved)

@@ -23,7 +23,7 @@ namespace Gambit::Commands
 			}
 			Result<Ref<Project>> created = Project::New(
 				FileSystem::FromUtf8(GetString(arguments, "directory")), GetString(arguments, "name"),
-				context.GetTypeRegistry());
+				context.GetTypeRegistry(), GetSceneTemplate(arguments));
 			if (!created)
 			{
 				return Fail(created.GetError());
@@ -32,7 +32,7 @@ namespace Gambit::Commands
 			static_cast<void>(project->GetAssets().Scan());
 			context.SetProject(project);
 
-			// The project starts with an empty scene: open it, so that entity commands work right away.
+			// Open the start scene, so that entity commands work right away.
 			std::string startScene = project->GetSettings().StartScene;
 			LoadReport report;
 			Result<SceneDocument*> scene = context.LoadScene(startScene, report);
@@ -106,10 +106,11 @@ namespace Gambit::Commands
 				.Name = "project.new",
 				.Summary = "Create a project and make it the open one",
 				.Description =
-					"Creates the folders, the .gproject file, a default InputActions.json and an empty start "
-					"scene, which is opened and made active.",
+					"Creates the folders, the .gproject file, a default InputActions.json and a start scene, which is "
+					"opened and made active.",
 				.Arguments = { StringArg("directory", "The project directory (created when missing)").Require(),
-		                       StringArg("name", "The project name; it also names the .gproject file").Require() },
+		                       StringArg("name", "The project name; it also names the .gproject file").Require(),
+		                       SceneTemplateArg() },
 				.ResultDescription = "{ name, directory, file, startScene }",
 				.Flags = CommandFlags::Mutating | CommandFlags::WritesFiles,
 			},

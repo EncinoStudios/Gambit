@@ -120,8 +120,8 @@ A batch may start with `project.new` and no `--project`. Hosts run batches with 
 
 | Area | Commands |
 |---|---|
-| Project | `project.new` (folders, `.gproject`, `InputActions.json`, an empty start scene which is opened), `project.info` |
-| Scenes | `scene.new` (in memory, written on save), `scene.open`, `scene.save` (`all`, `discardUnknown`), `scene.close` (`discard`), `scene.list`, `scene.set-active` |
+| Project | `project.new` (folders, `.gproject`, `InputActions.json`, a start scene which is opened; `template`), `project.info` |
+| Scenes | `scene.new` (in memory, written on save; `template`: `3D` starts with a camera, a sun and the sky, `Empty` with nothing), `scene.open`, `scene.save` (`all`, `discardUnknown`), `scene.close` (`discard`), `scene.list`, `scene.set-active` |
 | Entities | `entity.create` (name, parent, index, components with initial values), `entity.destroy`, `entity.rename`, `entity.reparent` (index, `keepWorldTransform`; cycles refused), `entity.duplicate`, `entity.list` (flat or tree; filter by name, component, parent; paged), `entity.get` (every component as in a scene file), `entity.find` (by name, component, or a field's value) |
 | Components | `component.add`, `component.remove`, `component.get`, `component.set` (partial values; `mergeKey` for drags), `component.types` |
 | Selection, history | `selection.get`, `selection.set` (replace, add, remove), `undo`, `redo` (`steps`) |
@@ -180,7 +180,7 @@ pointer, so closing and reopening scenes is safe.
 ## Example: a tiny scene
 
 ```sh
-gambit project new --directory Tiny --name Tiny
+gambit project new --directory Tiny --name Tiny     # its scene has a camera, a sun and the sky
 cd Tiny
 gambit entity create --name Player --components '{"Transform": {"Translation": [0, 1, 0]}}'
 gambit entity create --name Hat --parent Player
@@ -198,7 +198,7 @@ The same in one process, with `gambit batch --project Tiny build.jsonl`:
 {"command": "sim.run", "args": {"ticks": 60}}
 ```
 
-`Tiny/Scenes/Main.gscene` now holds the two entities (UUIDs, `Parent`, components in name order; format in
+`Tiny/Scenes/Main.gscene` now also holds the two entities (UUIDs, `Parent`, components in name order; format in
 `docs/guides/FileFormats.md`), `Tiny/Comments/0x....json` the comment. Commit them like any source file.
 
 ## Bulk editing and spreadsheets

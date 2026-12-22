@@ -6,6 +6,7 @@
 #include "Gambit/Core/VFS.h"
 #include "Gambit/Input/InputActions.h"
 #include "Gambit/Project/ProjectSettings.h"
+#include "Gambit/Project/SceneTemplate.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 #include "Gambit/Serialization/Json.h"
 #include "Gambit/Serialization/Migration.h"
@@ -46,10 +47,12 @@ namespace Gambit
 		Project& operator=(const Project&) = delete;
 
 		// Creates the project `name` in `directory` (created when missing): the folders of ProjectDirectories, the
-		// file `<name>.gproject`, a default InputActions.json and an empty scene Scenes/Main.gscene. Existing files are
-		// kept; a directory that already has a .gproject file is refused. The assets are not scanned yet.
+		// file `<name>.gproject`, a default InputActions.json and the scene Scenes/Main.gscene made from `startScene`.
+		// Existing files are kept; a directory that already has a .gproject file is refused. The assets are not scanned
+		// yet.
 		[[nodiscard]] static Result<Ref<Project>>
-		New(const std::filesystem::path& directory, std::string_view name, TypeRegistry& types = TypeRegistry::Get());
+		New(const std::filesystem::path& directory, std::string_view name, TypeRegistry& types = TypeRegistry::Get(),
+		    SceneTemplate startScene = SceneTemplate::Starter3D);
 		// Opens the project of a .gproject file, or of the directory that contains exactly one. Mounts the directory
 		// in the project's VFS. Unknown settings are warnings in the log. The assets are not scanned yet: call
 		// GetAssets().Scan().

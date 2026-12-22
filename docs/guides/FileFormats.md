@@ -119,11 +119,12 @@ The reflected struct `ProjectSettings` after `"Version"`. A new project has thes
 ```
 
 Paths are relative to the project directory, with forward slashes; the five directories are distinct. `SimulationHz`
-is 1 to 1000. `Tonemapper` is `ACES`, `AgX`, `KhronosPBRNeutral`, `Reinhard` or `None`; `ExposureEV100` is the exposure of every camera that does
-not set its own (D-046). Version 1 files had a linear `Exposure` multiplier (and called the Khronos tonemapper
-`PBRNeutral`); they load with `ExposureEV100 = 15 - log2(Exposure)` and are written as version 2 when saved. The file is named `<Name>.gproject`; tools accept the file or the
-directory that holds exactly one. `Project::New` also creates the folders, a default `InputActions.json` and an empty
-`Scenes/Main.gscene`, and never overwrites files that exist.
+is 1 to 1000. `Tonemapper` is `ACES`, `AgX`, `KhronosPBRNeutral`, `Reinhard` or `None`; `ExposureEV100` is the exposure
+of every camera that does not set its own (D-046). Version 1 files had a linear `Exposure` multiplier (and called the
+Khronos tonemapper `PBRNeutral`); they load with `ExposureEV100 = 15 - log2(Exposure)` and are written as version 2 when
+saved. The file is named `<Name>.gproject`; tools accept the file or the
+directory that holds exactly one. `Project::New` also creates the folders, a default `InputActions.json` and
+`Scenes/Main.gscene` with a camera, a sun and the sky (D-067; or empty), and never overwrites files that exist.
 
 ## `.meta`
 

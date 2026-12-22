@@ -39,7 +39,38 @@ TEST_CASE("Automation: project.new creates a project and opens its start scene")
 	REQUIRE(fixture.Context.GetActiveScene() != nullptr);
 	CHECK(fixture.Context.GetActiveScene()->Path == "Scenes/Main.gscene");
 	CHECK_FALSE(fixture.Context.GetUndoStack().IsDirty("Scenes/Main.gscene"));
-	CHECK(fixture.Succeed("entity.list").at("total") == 0); // entity commands work right away
+	CHECK(fixture.Succeed("entity.list").at("total") == 3); // entity commands work right away
+}
+
+TEST_CASE("Automation: new scenes start with a camera, a sun and the sky, or empty")
+{
+	AutomationFixture fixture;
+	const std::string root = fixture.Directory.GetPath().generic_string();
+	const auto checkStarter = [&] {
+		for (const char* component : { "Camera", "DirectionalLight", "Environment" })
+		{
+			CAPTURE(component);
+			CHECK(fixture.Succeed("entity.list", Json{ { "component", component } }).at("total") == 1);
+		}
+		CHECK(fixture.Succeed("entity.list").at("total") == 3);
+	};
+	fixture.Succeed("project.new", Json{ { "directory", root + "/Lit" }, { "name", "Lit" } });
+	checkStarter();
+	CHECK(fixture.Succeed("scene.new", J(R"({"path": "Scenes/Level.gscene"})")).at("entityCount") == 3);
+	checkStarter();
+	// The random numbers of the game do not depend on what the tool put into the scene.
+	World untouched(fixture.Context.GetTypeRegistry());
+	untouched.SetSeed(fixture.Context.GetProject()->GetSettings().DefaultSeed);
+	CHECK(fixture.Scene().GetRandom().GetState() == untouched.GetRandom().GetState());
+
+	fixture.Succeed("scene.new", J(R"({"path": "Scenes/Menu.gscene", "template": "Empty"})"));
+	CHECK(fixture.Succeed("entity.list").at("total") == 0);
+	fixture.Reject(
+		"scene.new", J(R"({"path": "Scenes/Other.gscene", "template": "4D"})"), CommandErrorCode::InvalidArguments);
+	fixture.Succeed("scene.save", J(R"({"all": true})"));
+	fixture.Succeed(
+		"project.new", Json{ { "directory", root + "/Bare" }, { "name", "Bare" }, { "template", "Empty" } });
+	CHECK(fixture.Succeed("entity.list").at("total") == 0);
 }
 
 TEST_CASE("Automation: project.new refuses bad names, existing projects and unsaved work")
@@ -69,7 +100,7 @@ TEST_CASE("Automation: project.new refuses bad names, existing projects and unsa
 		J(R"({"directory": ")" + (fixture.Directory.GetPath() / "Second").generic_string()
 	      + R"(", "name": "Second"})"));
 	CHECK(fixture.Context.GetProject()->GetSettings().Name == "Second");
-	CHECK(fixture.Succeed("entity.list").at("total") == 0);
+	CHECK(fixture.Succeed("entity.list").at("total") == 3);
 }
 
 TEST_CASE("Automation: project.info reports the project and its state")
@@ -97,8 +128,8 @@ TEST_CASE("Automation: scenes are created, saved, closed and opened again")
 	AutomationFixture fixture;
 	fixture.CreateProject();
 
-	const Json created =
-		fixture.Succeed("scene.new", J(R"({"path": "Scenes/Level1.gscene", "name": "First level", "seed": 77})"));
+	const Json created = fixture.Succeed(
+		"scene.new", J(R"({"path": "Scenes/Level1.gscene", "name": "First level", "seed": 77, "template": "Empty"})"));
 	CHECK(created.at("path") == "Scenes/Level1.gscene");
 	CHECK(created.at("name") == "First level");
 	CHECK(created.at("seed") == 77);
@@ -140,7 +171,7 @@ TEST_CASE("Automation: scene.save, scene.close and scene.set-active work on name
 {
 	AutomationFixture fixture;
 	fixture.CreateProject();
-	fixture.Succeed("scene.new", J(R"({"path": "Scenes/B.gscene", "activate": false})"));
+	fixture.Succeed("scene.new", J(R"({"path": "Scenes/B.gscene", "activate": false, "template": "Empty"})"));
 	CHECK(fixture.Context.GetActiveScene()->Path == "Scenes/Main.gscene");
 	fixture.Create("InMain");
 	fixture.Succeed("scene.set-active", J(R"({"path": "Scenes/B.gscene"})"));
@@ -281,7 +312,7 @@ TEST_CASE("Automation: scene.list shows open scenes and the scene files of the p
 	fixture.Succeed("scene.new", J(R"({"path": "Scenes/B.gscene"})"));
 	fixture.Succeed("scene.save");
 	fixture.Succeed("scene.close");
-	fixture.Succeed("scene.new", J(R"({"path": "Scenes/C.gscene"})"));
+	fixture.Succeed("scene.new", J(R"({"path": "Scenes/C.gscene", "template": "Empty"})"));
 	fixture.Create("Thing");
 
 	const Json list = fixture.Succeed("scene.list");

@@ -5,6 +5,7 @@
 #include "Gambit/Automation/CommandResult.h"
 #include "Gambit/Automation/EditorContext.h"
 #include "Gambit/ECS/Entity.h"
+#include "Gambit/Project/SceneTemplate.h"
 #include "Gambit/Serialization/EntityData.h"
 
 #include <optional>
@@ -30,6 +31,9 @@ namespace Gambit::CommandSupport
 	// An UnsignedArg argument.
 	[[nodiscard]] uint64_t GetUnsigned(const Json& arguments, std::string_view name, uint64_t fallback = 0);
 	[[nodiscard]] bool GetBool(const Json& arguments, std::string_view name, bool fallback = false);
+	// The argument "template" of the commands that make scenes.
+	[[nodiscard]] ArgumentInfo SceneTemplateArg();
+	[[nodiscard]] SceneTemplate GetSceneTemplate(const Json& arguments);
 
 	// ---- Results ----
 

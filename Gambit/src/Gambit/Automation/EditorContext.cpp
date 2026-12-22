@@ -192,7 +192,8 @@ namespace Gambit
 		return normalized;
 	}
 
-	Result<SceneDocument*> EditorContext::CreateScene(std::string_view path, std::string_view name, uint64_t seed)
+	Result<SceneDocument*>
+	EditorContext::CreateScene(std::string_view path, std::string_view name, uint64_t seed, SceneTemplate content)
 	{
 		Result<std::string> normalized = ResolveAssetPath(path, SceneExtension);
 		if (!normalized)
@@ -211,6 +212,7 @@ namespace Gambit
 		document->Metadata.Name = name.empty() ? StemOf(document->Path) : std::string(name);
 		document->Scene = CreateScope<World>(m_Types);
 		document->Scene->SetSeed(seed);
+		ApplySceneTemplate(*document->Scene, content);
 		m_Undo.MarkDirty(document->Path); // nothing on disk yet
 		m_Scenes.push_back(std::move(document));
 		return m_Scenes.back().get();

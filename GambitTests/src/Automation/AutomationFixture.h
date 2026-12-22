@@ -65,12 +65,13 @@ namespace Gambit::Tests
 
 		[[nodiscard]] std::filesystem::path GetProjectDirectory() const { return Directory.GetPath() / "Project"; }
 
-		// project.new: a project "Test" with its start scene open.
+		// project.new: a project "Test" with its start scene, which is empty, open.
 		void CreateProject()
 		{
 			Succeed(
 				"project.new",
-				J(R"({"directory": ")" + GetProjectDirectory().generic_string() + R"(", "name": "Test"})"));
+				J(R"({"directory": ")" + GetProjectDirectory().generic_string()
+			      + R"(", "name": "Test", "template": "Empty"})"));
 		}
 
 		[[nodiscard]] World& Scene() { return *Context.GetActiveScene()->Scene; }

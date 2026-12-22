@@ -118,9 +118,10 @@ namespace Gambit
 
 		// ---- Scenes ----
 
-		// A new, empty scene that exists only in memory (and is dirty) until it is saved. `path` is a project-relative
-		// .gscene path below one of the asset directories; fails when a file or an open scene has it.
-		[[nodiscard]] Result<SceneDocument*> CreateScene(std::string_view path, std::string_view name, uint64_t seed);
+		// A new scene that exists only in memory (and is dirty) until it is saved. `path` is a project-relative .gscene
+		// path below one of the asset directories; fails when a file or an open scene has it.
+		[[nodiscard]] Result<SceneDocument*>
+		CreateScene(std::string_view path, std::string_view name, uint64_t seed, SceneTemplate content);
 		// Loads the scene file and keeps it open; returns the open scene when it is open already. Warnings of the load
 		// go to `report`.
 		[[nodiscard]] Result<SceneDocument*> LoadScene(std::string_view path, LoadReport& report);

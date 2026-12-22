@@ -7,7 +7,8 @@ Decisions are final unless a later entry supersedes them. Append new entries at 
 
 **D-001 Language & build.** C++20, CMake ≥ 3.24, Ninja. Compilers: MSVC 2022, Clang ≥ 16, GCC ≥ 13,
 AppleClang ≥ 15. Build configurations: `Debug`, `Release`, `Dist`. `Dist` defines `GB_DIST`, strips the
-editor, ImGui debug UI and asserts; it is what `gambit export` ships. Warnings: `-Wall -Wextra -Wpedantic`
+editor, ImGui debug UI and asserts; it is what `gambit export` ships. It uses the Release compiler and linker flags
+(the engine refuses to compile in `Dist` without optimization or `NDEBUG`). Warnings: `-Wall -Wextra -Wpedantic`
 (`/W4` on MSVC), warnings-as-errors for engine code (`GB_WARNINGS_AS_ERRORS`, ON in CI), never for ThirdParty.
 
 **D-002 Repository layout (Hazel-like).**
@@ -406,6 +407,9 @@ between runs.
 - *A world can be full.* It holds `World::MaxEntities` (one million) entities, because EnTT ends the process when its 20-bit
   index runs out. Creating more is an error, which `World:Spawn` and `World:Instantiate` raise. The memory cap covers the
   Lua state only: what a script stores in components is bounded per call by its work, and over time by nothing else.
+  That is accepted: world data belongs to the game, engine systems can grow it the same way, and a budget per world
+  would need every component write counted. So a script that keeps growing its components can
+  still exhaust the machine's memory over many ticks, as a leak in the engine would.
 - *The engine's types are sealed.* Assigning to a type (`Vec3.Dot = f`) is an error, `getmetatable` of an engine value is
   `false`, and a value whose `__gc` a script called is a "destroyed" value that no function accepts.
 - *Nothing depends on addresses or the collector.* Objects carry a serial number, which hashes them as table keys (so

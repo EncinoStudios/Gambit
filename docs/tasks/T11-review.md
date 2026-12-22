@@ -49,6 +49,9 @@ was right already (recursion, handles kept across ticks), and the test of the fu
 
 ## Open decisions
 
+Both are settled: (1) is accepted, see D-064; (2) is fixed in `cmake/GambitConfigurations.cmake`, with a compile-time
+guard in `Core/Assert.cpp`.
+
 1. **What scripts store in the world is not capped.** The memory cap covers the Lua state. Strings and arrays in components
    are bounded per call by the work limit (the worst script tried reached 585 MB) but not over many ticks. A limit per
    string and array field, or a budget per world, would be a rule for all of the engine.

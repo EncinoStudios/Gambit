@@ -4,6 +4,14 @@
 
 #include <cstdio>
 
+// Dist ships to players. CMake knows no default flags for it, so a configuration mistake would go unnoticed otherwise.
+#if defined(GB_DIST) && !defined(NDEBUG)
+#	error "Dist must be built with the Release flags (cmake/GambitConfigurations.cmake): NDEBUG is not defined"
+#endif
+#if defined(GB_DIST) && defined(__GNUC__) && !defined(__OPTIMIZE__)
+#	error "Dist must be built with the Release flags (cmake/GambitConfigurations.cmake): optimization is off"
+#endif
+
 namespace Gambit
 {
 	namespace

@@ -378,6 +378,15 @@ of its own (`AttachProjectScripts`); there a script that fails to load fails the
 on disk while the project is open is refused as a different schema until the project is reopened. `sim.run` succeeds
 when a script fails at run time and reports `scriptErrors` and `loadedScenes`.
 
+**D-063 Reloading script schemas (planned for T20, extends D-062).** `project.reload-scripts` is the only way a changed
+component declaration takes effect while a project is open; the editor runs it before entering play mode and when a
+script file changes outside play mode. It loads the scripts into a new schema engine first and changes nothing when one
+fails to load (the previous schemas stay, the errors are reported). Otherwise it writes the open scene to memory,
+swaps the registered script components and reads the scene back: new fields get their defaults, and values of removed or
+retyped fields are dropped and reported. If values would be dropped, the command refuses and lists them unless called
+with `force`. Undo history that refers to a changed component is cleared. A running simulation world keeps the schemas
+and the engine it started with.
+
 ## Process
 
 **D-090 Checkpointed delivery.** The dev container is ephemeral and unpushed work has been lost, so: tasks run one

@@ -397,6 +397,12 @@ a scene from all around (D-048), so `project.new` and `scene.new` start with a c
 `Environment` without an asset (the project's default or the built-in sky). `template: "Empty"` leaves them out, for
 scenes of UI or data and for scripts that build everything. `Project::New` never changes a start scene that exists.
 
+**D-068 `ClearColor` is a display color (decided for T10).** A camera's `ClearColor` looks the same at every exposure,
+fixed or automatic, because it is chosen by eye as a background and not measured as light. It is written into the HDR
+target divided by the exposure in effect, and pixels that show it are left out of the auto-exposure histogram; a visible
+sky is light and is metered. Two limits of T09 are accepted: rough half-metals lose up to 16 % (D-065; such texels are
+mostly filtered edges), and the `EXPOSURE` line of `.hdr` files is ignored (`Environment.Intensity` sets the scale).
+
 **D-060 Lua runtime and sandbox (T11).** Lua 5.4 is compiled from source as C++ (D-091; `lua::lua`: the core and the
 base, coroutine, math, string, table and utf8 libraries; no io, os, debug, package or `linit.c`).
 `Gambit/Scripting/LuaUser.h`, included by `lua.h` through `LUA_USER_H` everywhere, fixes the string hash seed (`luai_makeseed`) and the `table.sort` pivot

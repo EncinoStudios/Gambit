@@ -2,6 +2,14 @@
 #include "Cli/CommandDispatcher.h"
 
 #include "Gambit/Core/Log.h"
+#include "Gambit/Core/PlatformDetection.h"
+
+#if defined(GB_PLATFORM_WINDOWS)
+#	include <fcntl.h>
+#	include <io.h>
+
+#	include <cstdio>
+#endif
 
 #include <exception>
 #include <iostream>
@@ -11,6 +19,13 @@
 int main(int argc, char** argv)
 {
 	using namespace Gambit;
+
+#if defined(GB_PLATFORM_WINDOWS)
+	// The C runtime would write "\r\n" for every "\n": results and the protocol are the same bytes on every platform.
+	// A failure leaves the stream in text mode, which only affects the line endings.
+	(void)_setmode(_fileno(stdout), _O_BINARY);
+	(void)_setmode(_fileno(stderr), _O_BINARY);
+#endif
 
 	// stdout carries command results (and, for `gambit mcp`, the protocol), so diagnostics go to stderr.
 	LogConfig logConfig;

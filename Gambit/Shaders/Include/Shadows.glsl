@@ -11,7 +11,8 @@ const float GoldenAngle = 2.39996323;
 const float MaxBiasSlope = 5.0;
 // The steepest slope (as a tangent) of the receiver that a filter follows with its reference depth.
 const float MaxReceiverSlope = 20.0;
-const float MaxCascadeTexels = 32.0; // ShadowFilterCapTexels
+// The widest filter of a cascade, as a share of the map (ShadowFilterCap): the margin the maps have around the view.
+const float CascadeFilterCap = 1.0 / 32.0;
 
 struct ShadowSlice
 {
@@ -114,9 +115,44 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 	vec3 tangent;
 	vec3 bitangent;
 	Basis(toSun, tangent, bitangent);
-	float cap = MaxCascadeTexels * texel;
+	float cap = CascadeFilterCap * float(textureSize(sampler2DArray(u_CascadeMaps, u_ShadowSampler), 0).x) * texel;
 	float radius = min(u_Shadow.Sun.z, cap);
 	float layer = float(index);
+
+	// PCSS: the penumbra is as wide as the sun looks from the receiver across the distance to what blocks it.
+	if (uint(u_Shadow.Sun.y) == ShadowFilterPcss)
+	{
+		float spread = u_Shadow.Sun.w;
+		// Blockers as far as the top of the map can reach this far sideways.
+		float above = max(1.0 - ProjectShadow(slice.WorldToShadow, origin).z, 0.0) * range;
+		float search = clamp(spread * above, texel, cap);
+		uint searches = u_Shadow.Samples.y;
+		float distanceSum = 0.0;
+		float blockers = 0.0;
+		for (uint i = 0u; i < searches; ++i)
+		{
+			vec2 disk = VogelDisk(i, searches, rotation) * search;
+			vec3 offset = tangent * disk.x + bitangent * disk.y;
+			vec3 at =
+				ProjectShadow(slice.WorldToShadow, origin + offset + toSun * PlaneShift(offset, normal, NoL));
+			if (!InsideMap(at.xy))
+			{
+				continue;
+			}
+			float stored = textureLod(sampler2DArray(u_CascadeMaps, u_ShadowSampler), vec3(at.xy, layer), 0.0).r;
+			if (stored > at.z + bias)
+			{
+				distanceSum += (stored - at.z) * range;
+				blockers += 1.0;
+			}
+		}
+		if (blockers == 0.0)
+		{
+			return 1.0;
+		}
+		// Not sharper than the bilinear footprint of the map.
+		radius = clamp(spread * distanceSum / blockers, 0.5 * texel, cap);
+	}
 
 	uint count = u_Shadow.Samples.x;
 	float lit = 0.0;

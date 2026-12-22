@@ -148,7 +148,7 @@ namespace Gambit
 			// Rounded up, so that the last bits of the arithmetic cannot change the texel size from frame to frame.
 			radius = std::ceil(radius * 16.0f) / 16.0f;
 			const auto resolution = static_cast<float>(bounded.Resolution);
-			const float margin = static_cast<float>(ShadowFilterCapTexels + 1);
+			const float margin = resolution * ShadowFilterCap + 1.0f;
 			const float halfExtent = radius * resolution / (resolution - 2.0f * margin);
 			cascade.TexelSize = 2.0f * halfExtent / resolution;
 

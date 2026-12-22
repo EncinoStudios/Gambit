@@ -10,8 +10,10 @@
    `Cascades`, `ShadowMap`. Goldens `RendererSphereGrid` and `RendererAlphaModes` changed: their suns cast by default,
    so spheres gained self-shadow terminators and the masked disk casts onto the checker plane.
 
+4. PCSS (blocker search, penumbra from `LightAngularDiameter`); filter cap is 1/32 of the map side.
+
 ## Remaining
-4. PCSS. 5. Spot/point shadows with the budget. 6. GTAO + blur. 7. Timings, docs (guide, D-058, D-059, D-069).
+5. Spot/point shadows with the budget. 6. GTAO + blur. 7. Timings, docs (guide, D-058, D-059, D-069).
 
 ## How to check
 - GCC: `python3 scripts/check.py` (build/Debug). Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`,

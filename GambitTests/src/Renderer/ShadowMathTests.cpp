@@ -82,7 +82,7 @@ TEST_CASE("Renderer: cascades cover their slice of the view and only move in who
 			CHECK(cascade.TexelSize > cascades[i - 1].TexelSize);
 		}
 		// Every corner of the slice is inside the map, with a margin for the filter.
-		const float margin = static_cast<float>(ShadowFilterCapTexels);
+		const float margin = 2048.0f * ShadowFilterCap;
 		for (const float depth : { cascade.SplitNear, cascade.SplitFar })
 		{
 			for (const glm::vec2 corner : { glm::vec2(-1, -1), glm::vec2(1, -1), glm::vec2(-1, 1), glm::vec2(1, 1) })

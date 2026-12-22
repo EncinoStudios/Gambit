@@ -22,8 +22,9 @@ namespace Gambit
 	inline constexpr uint32_t MaxShadowedLocalLights = 8;
 	inline constexpr uint32_t MaxShadowSamples = 64;
 	inline constexpr float MaxShadowBias = 16.0f;
-	// The widest filter and blocker search, in texels: every map keeps a margin of this around what it covers.
-	inline constexpr uint32_t ShadowFilterCapTexels = 32;
+	// The widest filter and blocker search of a cascade, as a share of its map's side (64 texels of 2048): every map
+	// keeps a margin of this around what it covers.
+	inline constexpr float ShadowFilterCap = 1.0f / 32.0f;
 
 	// The settings with every value within its range (that of the reflected field); what is not a number counts as the
 	// default. Scenes and project files can hold anything.

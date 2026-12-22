@@ -26,6 +26,80 @@ namespace
 		}
 		return largest;
 	}
+
+	// The share of a disk of radius 1 that lies on the near side of a straight line at distance `s` from its centre:
+	// what a disk-shaped filter or light sees of a half plane.
+	float DiskShare(float s)
+	{
+		s = std::clamp(s, -1.0f, 1.0f);
+		return 1.0f - (std::acos(s) - s * std::sqrt(1.0f - s * s)) / glm::pi<float>();
+	}
+
+	// A square plate of side 2 at `height`, under a sun at 45 degrees: its shadow covers |x| < 1, |z| < 1. Checks
+	// the edge at z = 1 against the disk profile of a penumbra of radius `radius` (perpendicular to the light, which
+	// lies across the edge's direction on the ground).
+	void CheckPenumbra(GroundScene& ground, float radius)
+	{
+		const Image shadowed = ground.Render();
+		const Image open = ground.RenderUnshadowed();
+		const glm::uvec2 left = GroundScene::PixelOf(-0.5f, 0.0f);
+		const glm::uvec2 right = GroundScene::PixelOf(0.5f, 0.0f);
+		float worst = 0.0f;
+		for (uint32_t y = GroundScene::PixelOf(0.0f, 1.0f - 1.3f * radius).y;
+		     y <= GroundScene::PixelOf(0.0f, 1.0f + 1.3f * radius).y; ++y)
+		{
+			const float z = ((static_cast<float>(y) + 0.5f) / GroundScene::Pixels - 0.5f) * GroundScene::Extent;
+			float visibility = 0.0f;
+			for (uint32_t x = left.x; x < right.x; ++x)
+			{
+				visibility += shadowed.GetPixel(x, y).g / open.GetPixel(x, y).g;
+			}
+			visibility /= static_cast<float>(right.x - left.x);
+			const float expected = DiskShare((z - 1.0f) / radius);
+			CAPTURE(z);
+			CHECK(visibility == doctest::Approx(expected).scale(1.0).epsilon(0.08));
+			worst = std::max(worst, std::abs(visibility - expected));
+		}
+		MESSAGE("penumbra of radius " << radius << ": largest deviation " << worst);
+	}
+}
+
+TEST_CASE("Renderer: PCF penumbrae are as wide as the softness" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	ground.Add(PrimitiveMesh::Plane, Place(glm::vec3(-2.0f, 2.0f, 0.0f), 2.0f));
+	ground.AddSun(glm::vec3(1.0f, -1.0f, 0.0f));
+	ground.Scene.Shadows.FilterSamples = 64;
+	ground.Scene.Shadows.Distance = 20.0f;
+	for (const float softness : { 0.2f, 0.4f })
+	{
+		ground.Scene.DirectionalLights[0].Light.ShadowSoftness = softness;
+		CheckPenumbra(ground, softness);
+	}
+}
+
+TEST_CASE("Renderer: PCSS penumbrae grow with the sun's size and the blocker's distance" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	// Height of the plate and the sun's angular diameter (degrees): twice as large penumbrae from either.
+	for (const auto& [height, diameter] :
+	     { std::pair{ 1.5f, 8.0f }, std::pair{ 1.5f, 16.0f }, std::pair{ 3.0f, 8.0f } })
+	{
+		CAPTURE(height);
+		CAPTURE(diameter);
+		GroundScene ground(device);
+		ground.Add(PrimitiveMesh::Plane, Place(glm::vec3(-height, height, 0.0f), 2.0f));
+		ground.AddSun(glm::vec3(1.0f, -1.0f, 0.0f));
+		ground.Scene.Shadows.FilterSamples = 64;
+		ground.Scene.Shadows.BlockerSamples = 64;
+		ground.Scene.Shadows.Distance = 20.0f;
+		DirectionalLightComponent& sun = ground.Scene.DirectionalLights[0].Light;
+		sun.Filter = ShadowFilter::PCSS;
+		sun.LightAngularDiameter = diameter;
+		// The plate is height * sqrt(2) away along the light.
+		CheckPenumbra(ground, height * std::sqrt(2.0f) * std::tan(0.5f * glm::radians(diameter)));
+	}
 }
 
 TEST_CASE("Renderer: a box's shadow lies where the sun puts it" * doctest::test_suite("gpu"))
@@ -231,4 +305,22 @@ TEST_CASE("Renderer: a sphere's soft shadow on a plane matches its golden image"
 	ground.Scene.DirectionalLights[0].Light.ShadowSoftness = 0.12f;
 	ground.Fixture.Render(ground.Scene, ground.View);
 	CheckGoldenTexture(device, ground.Fixture.Target, "ShadowSpherePcf");
+}
+
+TEST_CASE(
+	"Renderer: a sphere's contact-hardening shadow on a plane matches its golden image" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	// A tall box resting on the ground and a sphere above it: sharp where they touch, soft far from the blocker.
+	ground.Add(
+		PrimitiveMesh::Cube,
+		glm::translate(glm::mat4(1.0f), glm::vec3(-2.0f, 1.5f, -1.5f))
+			* glm::scale(glm::mat4(1.0f), glm::vec3(0.4f, 3.0f, 0.4f)));
+	ground.Add(PrimitiveMesh::Sphere, Place(glm::vec3(-1.0f, 1.6f, 1.2f), 1.4f));
+	ground.AddSun(glm::vec3(1.0f, -1.1f, 0.3f));
+	ground.Scene.DirectionalLights[0].Light.Filter = ShadowFilter::PCSS;
+	ground.Scene.DirectionalLights[0].Light.LightAngularDiameter = 8.0f;
+	ground.Fixture.Render(ground.Scene, ground.View);
+	CheckGoldenTexture(device, ground.Fixture.Target, "ShadowSpherePcss");
 }

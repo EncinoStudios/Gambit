@@ -115,6 +115,8 @@ namespace Gambit
 
 		registry.RegisterEnum<RenderDebugView>("RenderDebugView")
 			.Value("None", RenderDebugView::None)
+			.Value("Cascades", RenderDebugView::Cascades)
+			.Value("ShadowMap", RenderDebugView::ShadowMap)
 			.Value("Normals", RenderDebugView::Normals);
 
 		registry.RegisterComponent<RenderSettingsComponent>("RenderSettings")

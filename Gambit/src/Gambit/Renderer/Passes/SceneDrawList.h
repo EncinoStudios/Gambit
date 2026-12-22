@@ -64,5 +64,6 @@ namespace Gambit
 		const ViewTargets& Targets;
 		const SceneDrawList& Draws;
 		nvrhi::IBindingSet* FrameBindingSet = nullptr;
+		nvrhi::IBindingSet* LightingBindingSet = nullptr; // set 2 of the forward pass: the view's shadows
 	};
 }

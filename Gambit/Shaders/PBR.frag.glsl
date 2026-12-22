@@ -8,6 +8,8 @@
 #include "PBR.glsl"
 #include "SceneData.glsl"
 #include "Environment.glsl"
+#include "MaterialData.glsl"
+#include "Shadows.glsl"
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -24,6 +26,19 @@ vec4 Sample(texture2D image, sampler imageSampler)
 
 void main()
 {
+	// The triangle's own normal (shadow bias works on the surface the maps saw, not on the interpolated normal),
+	// on the side of the surface that is seen. Taken before the alpha test, where derivatives are still defined.
+	vec3 faceNormal = normalize(cross(dFdx(v_WorldPosition), dFdy(v_WorldPosition)));
+	if (any(isnan(faceNormal)))
+	{
+		faceNormal = vec3(0.0);
+	}
+	// (The mesh normal says which side: at silhouettes the view direction is too close to the triangle to tell.)
+	if (dot(faceNormal, gl_FrontFacing ? v_Normal : -v_Normal) < 0.0)
+	{
+		faceNormal = -faceNormal;
+	}
+
 	vec4 baseColor = u_Material.BaseColor * v_Color * Sample(u_BaseColorTexture, u_BaseColorSampler);
 	if (u_Material.AlphaMode == AlphaModeMask && baseColor.a < u_Material.AlphaCutoff)
 	{
@@ -63,6 +78,7 @@ void main()
 	vec2 table = SampleBrdfTable(NoV, roughness);
 	EnergyBalance balance = BalanceEnergy(table, f0);
 	vec3 color = vec3(0.0);
+	bool receivesShadows = u_Draw.NormalMatrix[1].w > 0.5;
 	for (uint index = 0u; index < u_Frame.LightCount; ++index)
 	{
 		GpuLight light = u_Lights.Lights[index];
@@ -85,6 +101,11 @@ void main()
 				float spot = clamp((cosAngle - light.Spot.x) * light.Spot.y, 0.0, 1.0);
 				attenuation *= spot * spot;
 			}
+		}
+		if (receivesShadows && light.Shadow.x >= 0.0 && attenuation > 0.0 && dot(N, L) > 0.0
+			&& type == LightTypeDirectional)
+		{
+			attenuation *= SunVisibility(v_WorldPosition, faceNormal, gl_FragCoord.xy);
 		}
 		color += EvaluateBRDF(N, V, L, diffuseColor, f0, roughness, balance) * light.Color.rgb * attenuation;
 	}

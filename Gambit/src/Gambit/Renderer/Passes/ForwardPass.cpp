@@ -10,13 +10,13 @@ namespace Gambit
 		frame.CommandList.clearTextureFloat(frame.Targets.SceneColor, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		return DrawCommands(
 			frame.CommandList, m_Pipelines, frame.Draws.Opaque, false, frame.Targets.SceneFramebuffer,
-			frame.FrameBindingSet);
+			frame.FrameBindingSet, frame.LightingBindingSet);
 	}
 
 	Result<uint64_t> ForwardPass::ExecuteTransparent(const SceneFrame& frame)
 	{
 		return DrawCommands(
 			frame.CommandList, m_Pipelines, frame.Draws.Transparent, false, frame.Targets.SceneFramebuffer,
-			frame.FrameBindingSet);
+			frame.FrameBindingSet, frame.LightingBindingSet);
 	}
 }

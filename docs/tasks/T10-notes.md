@@ -4,10 +4,14 @@
 1. Follow-up D-068: `ClearColor` is a display color. Forward pass leaves coverage in alpha; `BackgroundPass` runs after
    auto exposure; the histogram skips pixels that show the background. Goldens unchanged.
 
+2. `ShadowSettings`/`AmbientOcclusionSettings` (project `Rendering`, component `RenderSettings`), prepass view normals,
+   debug view `Normals`.
+3. Directional CSM with PCF (`Renderer/Shadows/ShadowMath`, `Passes/ShadowPass`, `Include/Shadows.glsl`), debug views
+   `Cascades`, `ShadowMap`. Goldens `RendererSphereGrid` and `RendererAlphaModes` changed: their suns cast by default,
+   so spheres gained self-shadow terminators and the masked disk casts onto the checker plane.
+
 ## Remaining
-2. `RenderSettings` component + project defaults, normals in the prepass, debug views.
-3. Cascade math + directional shadows (PCF). 4. PCSS. 5. Spot/point shadows with the budget. 6. GTAO + blur.
-7. Timings and docs.
+4. PCSS. 5. Spot/point shadows with the budget. 6. GTAO + blur. 7. Timings, docs (guide, D-058, D-059, D-069).
 
 ## How to check
 - GCC: `python3 scripts/check.py` (build/Debug). Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`,

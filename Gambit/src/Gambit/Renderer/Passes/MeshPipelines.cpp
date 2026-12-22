@@ -38,8 +38,12 @@ namespace Gambit
 	}
 
 	MeshPipelines::MeshPipelines(
-		GraphicsDevice& device, nvrhi::IBindingLayout* frameLayout, nvrhi::IBindingLayout* materialLayout)
-		: m_Device(device), m_FrameLayout(frameLayout), m_MaterialLayout(materialLayout)
+		GraphicsDevice& device, nvrhi::IBindingLayout* frameLayout, nvrhi::IBindingLayout* materialLayout,
+		nvrhi::IBindingLayout* lightingLayout)
+		: m_Device(device),
+		  m_FrameLayout(frameLayout),
+		  m_MaterialLayout(materialLayout),
+		  m_LightingLayout(lightingLayout)
 	{
 		// NVRHI numbers the locations in the order of the attributes. The forward pass reads every attribute: 0
 		// position (stream 0), then those of stream 1 (Gpu::VertexAttributes). The depth prepass declares only what it
@@ -115,6 +119,10 @@ namespace Gambit
 			.setVertexShader(*vertexShader)
 			.addBindingLayout(m_FrameLayout)
 			.addBindingLayout(m_MaterialLayout);
+		if (!depthOnly)
+		{
+			desc.addBindingLayout(m_LightingLayout);
+		}
 		std::string_view pixelShaderName = "PBR.frag";
 		if (depthOnly)
 		{
@@ -164,7 +172,7 @@ namespace Gambit
 
 	Result<void> MeshPipelines::MakeState(
 		nvrhi::GraphicsState& state, MeshPass pass, const DrawCommand& draw, nvrhi::IFramebuffer* framebuffer,
-		nvrhi::IBindingSet* frameBindingSet)
+		nvrhi::IBindingSet* frameBindingSet, nvrhi::IBindingSet* lightingBindingSet)
 	{
 		Result<nvrhi::IGraphicsPipeline*> pipeline =
 			Get(pass, draw.Material->DoubleSided, draw.Mirrored, framebuffer->getFramebufferInfo());
@@ -187,12 +195,16 @@ namespace Gambit
 		                            .setBuffer(draw.Mesh->Indices)
 		                            .setFormat(nvrhi::Format::R32_UINT)
 		                            .setOffset(0));
+		if (pass == MeshPass::ForwardOpaque || pass == MeshPass::ForwardBlend)
+		{
+			state.addBindingSet(lightingBindingSet);
+		}
 		return {};
 	}
 
 	Result<uint64_t> DrawCommands(
 		nvrhi::ICommandList& commandList, MeshPipelines& pipelines, std::span<const DrawCommand> draws, bool depthPass,
-		nvrhi::IFramebuffer* framebuffer, nvrhi::IBindingSet* frameBindingSet)
+		nvrhi::IFramebuffer* framebuffer, nvrhi::IBindingSet* frameBindingSet, nvrhi::IBindingSet* lightingBindingSet)
 	{
 		uint64_t triangles = 0;
 		std::optional<std::tuple<MeshPass, bool, bool, const GpuMaterial*, const GpuMesh*>> current;
@@ -204,7 +216,9 @@ namespace Gambit
 			if (current != key)
 			{
 				nvrhi::GraphicsState state;
-				if (Result<void> made = pipelines.MakeState(state, pass, draw, framebuffer, frameBindingSet); !made)
+				if (Result<void> made =
+				        pipelines.MakeState(state, pass, draw, framebuffer, frameBindingSet, lightingBindingSet);
+				    !made)
 				{
 					return made.GetError();
 				}

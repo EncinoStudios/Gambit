@@ -5,6 +5,7 @@
 // like DepthPrepass.frag.
 
 #include "Normals.glsl"
+#include "MaterialData.glsl"
 #include "SceneData.glsl"
 
 layout(location = 0) in vec3 v_ViewNormal;

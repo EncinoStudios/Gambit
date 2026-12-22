@@ -1,0 +1,57 @@
+#pragma once
+
+#include "Gambit/Math/Bounds.h"
+#include "Gambit/Math/Math.h"
+#include "Gambit/Project/ProjectSettings.h"
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+// The geometry of the shadow maps (D-059): no GPU objects, so that it can be tested on its own. Shadow maps hold
+// reversed depth like the view: 1 nearest to the light, 0 farthest (and where nothing casts).
+
+namespace Gambit
+{
+	inline constexpr uint32_t MaxCascades = 4;
+	inline constexpr uint32_t MinShadowResolution = 1024;
+	inline constexpr uint32_t MaxShadowResolution = 4096;
+	inline constexpr uint32_t MinLocalShadowResolution = 256;
+	inline constexpr uint32_t MaxLocalShadowResolution = 1024;
+	inline constexpr uint32_t MaxShadowedLocalLights = 8;
+	inline constexpr uint32_t MaxShadowSamples = 64;
+	inline constexpr float MaxShadowBias = 16.0f;
+	// The widest filter and blocker search, in texels: every map keeps a margin of this around what it covers.
+	inline constexpr uint32_t ShadowFilterCapTexels = 32;
+
+	// The settings with every value within its range (that of the reflected field); what is not a number counts as the
+	// default. Scenes and project files can hold anything.
+	[[nodiscard]] ShadowSettings BoundedShadowSettings(const ShadowSettings& settings);
+
+	// Where the cascades end, as view depths (distances along the view direction) from `nearDepth` to `farDepth`: a
+	// blend of evenly spaced (lambda 0) and logarithmic (lambda 1) splits, the "practical split scheme". The first
+	// `count` entries are used; the last of them is `farDepth`.
+	[[nodiscard]] std::array<float, MaxCascades>
+	ComputeCascadeSplits(float nearDepth, float farDepth, uint32_t count, float lambda);
+
+	// One cascade of the sun's shadow map.
+	struct ShadowCascade
+	{
+		glm::mat4 WorldToShadow{ 1.0f }; // to clip space: x, y in -1..1, z 1 nearest to the sun
+		float SplitNear = 0.0f;          // the view depths this cascade shades (the start includes the blend band)
+		float SplitFar = 0.0f;
+		float TexelSize = 0.0f;  // world units per texel
+		float DepthRange = 0.0f; // world units from depth 0 to depth 1
+		// The casters that can throw a shadow into the map (indices into the bounds given).
+		std::vector<uint32_t> Casters;
+	};
+
+	// The cascades of a view lit by a sun shining along `sunDirection` (the direction the light travels). Each covers
+	// a sphere around its slice of the view frustum, so its size does not change when the camera turns, and moves in
+	// whole texels, so shadow edges do not crawl when the camera moves. Its depth range reaches up to the casters
+	// between it and the sun. Empty when nothing of the view is within the shadow distance.
+	[[nodiscard]] std::vector<ShadowCascade> ComputeCascades(
+		const glm::mat4& view, const glm::mat4& projection, const glm::vec3& sunDirection,
+		const ShadowSettings& settings, std::span<const AABB> casters);
+}

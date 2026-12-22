@@ -1,8 +1,8 @@
 #ifndef GAMBIT_SCENE_DATA_GLSL
 #define GAMBIT_SCENE_DATA_GLSL
 
-// The data every scene pass shares (SceneRenderer): set 0 holds the view's constants and lights, set 1 the material,
-// push constants the draw. The C++ mirrors are in Renderer/GpuTypes.h; keep both in sync.
+// The data every scene pass shares (SceneRenderer): set 0 holds the view's constants and lights, push constants the
+// draw (materials: MaterialData.glsl; shadows: Shadows.glsl). The C++ mirrors are in Renderer/GpuTypes.h; keep both in sync.
 
 const uint LightTypeDirectional = 0u;
 const uint LightTypePoint = 1u;
@@ -23,6 +23,11 @@ layout(set = 0, binding = 0) uniform FrameConstants
 	float Time;           // seconds of simulated time
 	uint LightCount;
 	uint FramePadding;
+	mat4 WorldFromClip;   // the inverse of ViewProjection
+	uint DebugView;       // RenderDebugView
+	uint DebugEncodeSrgb; // the debug view's target is UNORM
+	uint FramePadding2;
+	uint FramePadding3;
 } u_Frame;
 
 // One punctual light. Colors carry the intensity in physical units, pre-exposed: lux for directional lights, candela
@@ -33,6 +38,7 @@ struct GpuLight
 	vec4 DirectionRange; // xyz: unit direction the light travels (directional, spot); w: range (0: unlimited)
 	vec4 Color;          // rgb: color times intensity times exposure
 	vec4 Spot;           // x: cos(outer angle), y: 1 / max(cos(inner) - cos(outer), 1e-4)
+	vec4 Shadow;         // x: its shadow maps (-1: none), y: filter, z: PCF radius, w: source size (Shadows.glsl)
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer LightBuffer
@@ -56,51 +62,14 @@ layout(push_constant) uniform DrawConstants
 {
 	mat4 Model;
 	// The inverse transpose of the model's 3x3 part, by columns; NormalMatrix[0].w is the sign of the model's
-	// determinant (-1 for mirrored transforms, which flip the bitangent).
+	// determinant (-1 for mirrored transforms, which flip the bitangent), NormalMatrix[1].w is 1 when the draw
+	// receives shadows.
 	vec4 NormalMatrix[3];
 } u_Draw;
-
-layout(set = 1, binding = 0) uniform MaterialConstants
-{
-	vec4 BaseColor;
-	vec4 Emissive; // rgb: emissive color times strength
-	vec4 UVTransform; // xy: tiling, zw: offset
-	float Metallic;
-	float Roughness;
-	float NormalScale;
-	float OcclusionStrength;
-	float AlphaCutoff;
-	uint AlphaMode; // 0 opaque, 1 mask, 2 blend
-	uint Flags;     // MaterialFlag* bits
-	uint MaterialPadding;
-} u_Material;
-
-layout(set = 1, binding = 1) uniform texture2D u_BaseColorTexture;
-layout(set = 1, binding = 2) uniform sampler u_BaseColorSampler;
-layout(set = 1, binding = 3) uniform texture2D u_MetallicRoughnessTexture;
-layout(set = 1, binding = 4) uniform sampler u_MetallicRoughnessSampler;
-layout(set = 1, binding = 5) uniform texture2D u_NormalTexture;
-layout(set = 1, binding = 6) uniform sampler u_NormalSampler;
-layout(set = 1, binding = 7) uniform texture2D u_OcclusionTexture;
-layout(set = 1, binding = 8) uniform sampler u_OcclusionSampler;
-layout(set = 1, binding = 9) uniform texture2D u_EmissiveTexture;
-layout(set = 1, binding = 10) uniform sampler u_EmissiveSampler;
-
-const uint AlphaModeOpaque = 0u;
-const uint AlphaModeMask = 1u;
-const uint AlphaModeBlend = 2u;
-
-// The material has a normal map (without one the interpolated normal is used as it is).
-const uint MaterialFlagNormalTexture = 1u;
 
 mat3 GetNormalMatrix()
 {
 	return mat3(u_Draw.NormalMatrix[0].xyz, u_Draw.NormalMatrix[1].xyz, u_Draw.NormalMatrix[2].xyz);
-}
-
-vec2 TransformUV(vec2 uv)
-{
-	return uv * u_Material.UVTransform.xy + u_Material.UVTransform.zw;
 }
 
 #endif

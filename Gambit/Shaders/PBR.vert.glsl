@@ -3,6 +3,7 @@
 
 // The forward pass's vertex shader: world-space position, normal and tangent frame for lighting, material UVs.
 
+#include "MaterialData.glsl"
 #include "SceneData.glsl"
 
 layout(location = 0) in vec3 a_Position;

@@ -8,9 +8,11 @@
 #include "Gambit/Renderer/GpuTypes.h"
 #include "Gambit/Renderer/Passes/BloomPass.h"
 #include "Gambit/Renderer/Passes/SceneDrawList.h"
+#include "Gambit/Renderer/Passes/ShadowPass.h"
 #include "Gambit/Renderer/Passes/TonemapPass.h"
 #include "Gambit/Renderer/RenderScene.h"
 #include "Gambit/Renderer/RenderView.h"
+#include "Gambit/Renderer/Shadows/ShadowMath.h"
 
 #include <nvrhi/nvrhi.h>
 
@@ -44,6 +46,8 @@ namespace Gambit
 		uint64_t Triangles = 0;   // triangles drawn by the forward pass
 		uint32_t Lights = 0;      // lights in the light buffer
 		uint32_t DebugLines = 0;  // debug lines drawn (the scene's and the engine's shapes)
+		uint32_t Cascades = 0;    // cascades of the sun's shadow drawn
+		uint32_t ShadowDraws = 0; // draw calls into shadow maps
 	};
 
 	// The lights of a scene as the shaders read them (Gpu::Light), with physical intensities converted to
@@ -53,10 +57,15 @@ namespace Gambit
 		std::vector<Gpu::Light> Lights;
 		uint32_t Culled = 0;  // point and spot lights whose range is outside the view
 		uint32_t Dropped = 0; // lights beyond SceneRenderer::MaxLights
+		// The directional light that casts the sun's shadow (one of the scene's) and its place in Lights: the
+		// brightest of those that cast shadows. Null when none does.
+		const RenderDirectionalLight* Sun = nullptr;
+		uint32_t SunIndex = 0;
 	};
 
 	// Renders views of a RenderScene (D-032): never the World. Each Render call records and submits one command list:
 	//
+	//     ShadowPass    (casters of the sun)               -> cascade shadow maps (D-059)
 	//     DepthPrepass  (opaque + masked draws)            -> view depth (D32, reversed: 1 near, 0 far)
 	//     ForwardPass   (opaque + masked draws)            -> HDR scene color (RGBA16F, pre-exposed luminance);
 	//                                                         punctual lights and image-based light
@@ -123,6 +132,9 @@ namespace Gambit
 			nvrhi::BindingSetHandle ExposureBindings;
 			nvrhi::BindingSetHandle BackgroundBindings;
 			nvrhi::BindingSetHandle DebugViewBindings;
+			// Set 2 of this view, made again when the shadow maps were replaced.
+			nvrhi::BindingSetHandle LightingBindings;
+			uint64_t ShadowGeneration = 0;
 		};
 		struct TargetSlot
 		{
@@ -155,17 +167,32 @@ namespace Gambit
 		// What the view's post-processing does this frame, with every setting within its range.
 		[[nodiscard]] static PostFrame
 		PreparePost(const RenderScene& scene, const RenderView& view, const TargetSlot& slot);
-		// Fills m_Draws (and m_Bounds with the world bounds of the drawn submeshes when `collectBounds`).
+		// Fills m_Draws (and m_Bounds with the world bounds of the drawn submeshes when `collectBounds`) and m_Casters
+		// with what casts shadows, in view or not.
 		void BuildDrawList(
 			const RenderScene& scene, const RenderView& view, float alpha, const Frustum& frustum, bool collectBounds,
 			SceneRenderStats& stats);
 		void AddMesh(
 			AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
-			std::span<const AssetHandle> materialOverrides, const RenderView& view, const Frustum& frustum,
-			bool collectBounds, SceneRenderStats& stats);
+			std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows,
+			const RenderView& view, const Frustum& frustum, bool collectBounds, SceneRenderStats& stats);
+		// The shadow maps of the view: what is in them, and the constants and slices the shaders sample them with.
+		struct ShadowFrame
+		{
+			ShadowMapRequirements Requirements;
+			std::vector<ShadowCascade> Cascades;
+			Gpu::ShadowConstants Constants;
+			std::vector<Gpu::ShadowSlice> Slices;
+			std::vector<ShadowMapDraw> Maps;
+		};
+		[[nodiscard]] ShadowFrame PlanShadows(
+			const RenderScene& scene, const RenderView& view, float alpha, const PackedLights& lights,
+			RenderDebugView debugView) const;
+		[[nodiscard]] Result<void> BindLighting(TargetSlot& slot);
 		[[nodiscard]] Result<uint64_t> Record(
 			const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
-			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox);
+			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, const ShadowFrame& shadows,
+			bool skybox, uint32_t& shadowDraws);
 		// Fills the environment's constants and binds its cubemap; true when the skybox is to be drawn.
 		[[nodiscard]] Result<bool> PrepareEnvironment(
 			const RenderScene& scene, const RenderView& view, float exposure, Gpu::FrameConstants& constants);
@@ -177,6 +204,10 @@ namespace Gambit
 		Scope<RenderResources> m_Resources;
 		nvrhi::CommandListHandle m_CommandList;
 		nvrhi::BindingLayoutHandle m_FrameLayout;
+		nvrhi::BindingLayoutHandle m_LightingLayout;
+		nvrhi::BufferHandle m_ShadowConstants;
+		nvrhi::BufferHandle m_ShadowSlices;
+		nvrhi::SamplerHandle m_ShadowSampler;
 		nvrhi::BufferHandle m_FrameConstants;
 		nvrhi::BufferHandle m_LightBuffer;
 		nvrhi::BindingSetHandle m_FrameBindingSet;
@@ -185,6 +216,7 @@ namespace Gambit
 		nvrhi::TextureHandle m_BlackCube; // bound when there is no environment
 		nvrhi::SamplerHandle m_EnvironmentSampler;
 		Scope<MeshPipelines> m_Pipelines;
+		Scope<ShadowPass> m_ShadowPass;
 		Scope<DepthPrepass> m_DepthPrepass;
 		Scope<ForwardPass> m_ForwardPass;
 		Scope<SkyboxPass> m_SkyboxPass;
@@ -199,6 +231,8 @@ namespace Gambit
 		uint64_t m_RenderCount = 0;
 		SceneDrawList m_Draws;
 		std::vector<AABB> m_Bounds;
+		std::vector<DrawCommand> m_Casters; // opaque and masked, sorted like the view's
+		std::vector<AABB> m_CasterBounds;   // of m_Casters
 		DebugDrawList m_ShapeLines;
 		std::vector<DebugLine> m_Lines;
 		uint32_t m_NextOrder = 0;

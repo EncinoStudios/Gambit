@@ -5,6 +5,7 @@
 // for alpha-masked materials. Its input layout holds only these attributes (MeshPipelines), so the locations differ
 // from PBR.vert's.
 
+#include "MaterialData.glsl"
 #include "SceneData.glsl"
 
 layout(location = 0) in vec3 a_Position;

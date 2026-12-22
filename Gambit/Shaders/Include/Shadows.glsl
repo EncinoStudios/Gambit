@@ -1,0 +1,179 @@
+#ifndef GAMBIT_SHADOWS_GLSL
+#define GAMBIT_SHADOWS_GLSL
+
+// Sampling the shadow maps (D-059). The maps hold reversed depth: 1 nearest to the light, 0 where nothing casts, so a
+// point is lit when its depth is at least what the map holds. Comparisons are made on gathered texels, which needs
+// neither comparison samplers nor linear filtering of depth formats. Needs SceneData.glsl.
+
+const uint ShadowFilterPcss = 1u;
+const float GoldenAngle = 2.39996323;
+// The steepest slope that the slope-scaled bias grows with.
+const float MaxBiasSlope = 5.0;
+// The steepest slope (as a tangent) of the receiver that a filter follows with its reference depth.
+const float MaxReceiverSlope = 20.0;
+const float MaxCascadeTexels = 32.0; // ShadowFilterCapTexels
+
+struct ShadowSlice
+{
+	mat4 WorldToShadow;
+	vec4 Params; // cascades: x texel size, y depth range, z far view depth
+};
+
+layout(set = 2, binding = 0) uniform ShadowConstants
+{
+	vec4 SunDirection; // xyz: towards the sun
+	vec4 Sun;          // x: cascades (0: none), y: filter, z: PCF radius, w: tan of half the sun's angle
+	vec4 Range;        // x: the blend band, y: where shadows start fading, z: where they end
+	vec4 Bias;         // x: constant, y: slope, z: normal, in texels
+	uvec4 Samples;     // x: filter, y: blocker search
+} u_Shadow;
+
+layout(std430, set = 2, binding = 1) readonly buffer ShadowSliceBuffer
+{
+	ShadowSlice Slices[];
+} u_Slices;
+
+layout(set = 2, binding = 2) uniform texture2DArray u_CascadeMaps;
+layout(set = 2, binding = 4) uniform sampler u_ShadowSampler; // nearest, clamped
+
+// A rotation per pixel without patterns that the eye picks up (interleaved gradient noise, Jimenez 2014). It does not
+// change over time, so a picture is a function of the scene alone.
+float InterleavedGradientNoise(vec2 pixel)
+{
+	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
+// Point `index` of `count` of a disk of radius 1 (Vogel's spiral: every point stands for the same area).
+vec2 VogelDisk(uint index, uint count, float rotation)
+{
+	float radius = sqrt((float(index) + 0.5) / float(count));
+	float angle = float(index) * GoldenAngle + rotation;
+	return radius * vec2(cos(angle), sin(angle));
+}
+
+// Two unit vectors perpendicular to `normal` and each other.
+void Basis(vec3 normal, out vec3 tangent, out vec3 bitangent)
+{
+	vec3 other = abs(normal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+	tangent = normalize(cross(other, normal));
+	bitangent = cross(normal, tangent);
+}
+
+// How much of the bilinear footprint at `uv` lies at least as near the light as what the map holds there.
+float GatherLit(texture2DArray maps, vec2 uv, float layer, float reference)
+{
+	vec2 size = vec2(textureSize(sampler2DArray(maps, u_ShadowSampler), 0).xy);
+	vec2 texel = uv * size - 0.5;
+	vec2 base = floor(texel);
+	vec2 f = texel - base;
+	// Gathered at the corner the four texels share, so that the hardware picks exactly these.
+	vec4 lit = vec4(lessThanEqual(
+		textureGather(sampler2DArray(maps, u_ShadowSampler), vec3((base + 1.0) / size, layer), 0), vec4(reference)));
+	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
+}
+
+// A point's place in a map: texture coordinates and depth.
+vec3 ProjectShadow(mat4 worldToShadow, vec3 position)
+{
+	vec4 clip = worldToShadow * vec4(position, 1.0);
+	vec3 ndc = clip.xyz / clip.w;
+	return vec3(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y, ndc.z);
+}
+
+bool InsideMap(vec2 uv)
+{
+	return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+}
+
+// How far along the light a filter's sample has to move to stay on the receiver's plane.
+float PlaneShift(vec3 offset, vec3 normal, float NoL)
+{
+	// A surface that faces away from the light has no plane to follow.
+	if (NoL <= 0.0)
+	{
+		return 0.0;
+	}
+	float limit = MaxReceiverSlope * length(offset);
+	return clamp(-dot(offset, normal) / max(NoL, 1e-4), -limit, limit);
+}
+
+// The share of the sun that cascade `index` lets through to `position` on a surface with the normal `normal`.
+float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
+{
+	ShadowSlice slice = u_Slices.Slices[index];
+	float texel = slice.Params.x;
+	float range = slice.Params.y;
+	vec3 toSun = u_Shadow.SunDirection.xyz;
+	float NoL = dot(normal, toSun);
+	float cosine = clamp(NoL, 0.0, 1.0);
+	float sine = sqrt(1.0 - cosine * cosine);
+	float slope = min(sine / max(cosine, 1e-3), MaxBiasSlope);
+	vec3 origin = position + normal * (u_Shadow.Bias.z * texel * sine);
+	float bias = texel * (u_Shadow.Bias.x + u_Shadow.Bias.y * slope) / range;
+
+	vec3 tangent;
+	vec3 bitangent;
+	Basis(toSun, tangent, bitangent);
+	float cap = MaxCascadeTexels * texel;
+	float radius = min(u_Shadow.Sun.z, cap);
+	float layer = float(index);
+
+	uint count = u_Shadow.Samples.x;
+	float lit = 0.0;
+	for (uint i = 0u; i < count; ++i)
+	{
+		vec2 disk = VogelDisk(i, count, rotation) * radius;
+		vec3 offset = tangent * disk.x + bitangent * disk.y;
+		vec3 at = ProjectShadow(slice.WorldToShadow, origin + offset + toSun * PlaneShift(offset, normal, NoL));
+		lit += InsideMap(at.xy) ? GatherLit(u_CascadeMaps, at.xy, layer, at.z + bias) : 1.0;
+	}
+	return lit / float(count);
+}
+
+// The cascade of a view depth; the number of cascades beyond the last one.
+uint SelectCascade(float viewDepth)
+{
+	uint count = uint(u_Shadow.Sun.x);
+	uint index = 0u;
+	while (index < count && viewDepth > u_Slices.Slices[index].Params.z)
+	{
+		++index;
+	}
+	return index;
+}
+
+// How much of the next cascade takes over from cascade `index` at this view depth (0..1).
+float CascadeBlendWeight(uint index, float viewDepth)
+{
+	if (index + 1u >= uint(u_Shadow.Sun.x))
+	{
+		return 0.0;
+	}
+	float end = u_Slices.Slices[index].Params.z;
+	float start = index == 0u ? 0.0 : u_Slices.Slices[index - 1u].Params.z;
+	float band = (end - start) * u_Shadow.Range.x;
+	return band > 0.0 ? clamp((viewDepth - (end - band)) / band, 0.0, 1.0) : 0.0;
+}
+
+// The share of the sun that reaches `position` (1 lit, 0 in shadow). `normal` is the surface's geometric normal,
+// towards the viewer; `pixel` the pixel being shaded.
+float SunVisibility(vec3 position, vec3 normal, vec2 pixel)
+{
+	float viewDepth = -(u_Frame.View * vec4(position, 1.0)).z;
+	uint index = SelectCascade(viewDepth);
+	if (index >= uint(u_Shadow.Sun.x))
+	{
+		return 1.0;
+	}
+	float rotation = 2.0 * 3.14159265 * InterleavedGradientNoise(pixel);
+	float visibility = SampleCascade(index, position, normal, rotation);
+	float blend = CascadeBlendWeight(index, viewDepth);
+	if (blend > 0.0)
+	{
+		visibility = mix(visibility, SampleCascade(index + 1u, position, normal, rotation), blend);
+	}
+	float fadeLength = max(u_Shadow.Range.z - u_Shadow.Range.y, 1e-4);
+	return mix(visibility, 1.0, clamp((viewDepth - u_Shadow.Range.y) / fadeLength, 0.0, 1.0));
+}
+
+#endif

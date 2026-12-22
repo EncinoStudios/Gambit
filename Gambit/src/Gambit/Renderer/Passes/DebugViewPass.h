@@ -13,20 +13,24 @@ namespace Gambit
 	class GraphicsDevice;
 
 	// Writes what a RenderDebugView asks for into the target, instead of the picture. Inputs: the view's depth and
-	// normals. Output: the framebuffer's only color attachment, of the view's size.
+	// normals, set 0 (frame constants, which say what to show) and set 2 (the shadows). Output: the framebuffer's only
+	// color attachment, of the view's size.
 	class DebugViewPass
 	{
 	public:
-		explicit DebugViewPass(GraphicsDevice& device);
+		DebugViewPass(
+			GraphicsDevice& device, nvrhi::IBindingLayout* frameLayout, nvrhi::IBindingLayout* lightingLayout);
 
 		[[nodiscard]] Result<nvrhi::BindingSetHandle> CreateBindings(nvrhi::ITexture* depth, nvrhi::ITexture* normals);
 		[[nodiscard]] Result<void> Execute(
-			nvrhi::ICommandList& commandList, nvrhi::IBindingSet* bindings, RenderDebugView mode,
-			nvrhi::IFramebuffer* output);
+			nvrhi::ICommandList& commandList, nvrhi::IBindingSet* frameBindings, nvrhi::IBindingSet* bindings,
+			nvrhi::IBindingSet* lightingBindings, nvrhi::IFramebuffer* output);
 
 	private:
 		GraphicsDevice& m_Device;
+		nvrhi::BindingLayoutHandle m_FrameLayout;
 		nvrhi::BindingLayoutHandle m_Layout;
+		nvrhi::BindingLayoutHandle m_LightingLayout;
 		// One pipeline per kind of framebuffer.
 		std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>> m_Pipelines;
 	};

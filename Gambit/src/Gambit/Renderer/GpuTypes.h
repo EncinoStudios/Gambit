@@ -24,8 +24,13 @@ namespace Gambit::Gpu
 		float Time = 0.0f;
 		uint32_t LightCount = 0;
 		uint32_t Padding = 0;
+		glm::mat4 WorldFromClip{ 1.0f };
+		uint32_t DebugView = 0;
+		uint32_t DebugEncodeSrgb = 0;
+		uint32_t Padding2 = 0;
+		uint32_t Padding3 = 0;
 	};
-	static_assert(sizeof(FrameConstants) == 464);
+	static_assert(sizeof(FrameConstants) == 544);
 
 	enum class LightType : uint32_t
 	{
@@ -41,8 +46,9 @@ namespace Gambit::Gpu
 		glm::vec4 DirectionRange{ 0.0f };
 		glm::vec4 Color{ 0.0f };
 		glm::vec4 Spot{ 0.0f };
+		glm::vec4 Shadow{ -1.0f, 0.0f, 0.0f, 0.0f }; // x: its shadow maps (-1: none), y: filter, z, w: sizes
 	};
-	static_assert(sizeof(Light) == 64);
+	static_assert(sizeof(Light) == 80);
 
 	// Push constants of every scene draw.
 	struct DrawConstants
@@ -52,6 +58,26 @@ namespace Gambit::Gpu
 			                          glm::vec4(0.0f, 0.0f, 1.0f, 0.0f) };
 	};
 	static_assert(sizeof(DrawConstants) == 112);
+
+	// Set 2, binding 0: the shadows of the view.
+	struct ShadowConstants
+	{
+		glm::vec4 SunDirection{ 0.0f, 1.0f, 0.0f, 0.0f }; // xyz: towards the sun
+		glm::vec4 Sun{ 0.0f };   // x: cascades (0: none), y: filter, z: PCF radius, w: tan of half the sun's angle
+		glm::vec4 Range{ 0.0f }; // x: the blend band (of a cascade), y: where shadows start fading, z: where they end
+		glm::vec4 Bias{ 0.0f };  // x: constant, y: slope, z: normal, in texels
+		glm::uvec4 Samples{ 0 }; // x: filter, y: blocker search
+	};
+	static_assert(sizeof(ShadowConstants) == 80);
+
+	// Set 2, binding 1: a map of the shadow maps; the sun's cascades first, then the local lights' maps.
+	struct ShadowSlice
+	{
+		glm::mat4 WorldToShadow{ 1.0f };
+		glm::vec4 Params{ 0.0f }; // cascades: x texel size, y depth range, z far view depth; local: x texel size per
+		                          // unit of distance
+	};
+	static_assert(sizeof(ShadowSlice) == 80);
 
 	// Set 1, binding 0.
 	struct MaterialConstants
@@ -76,6 +102,11 @@ namespace Gambit::Gpu
 	// Binding slots (D-031: unique per set across resource types).
 	inline constexpr uint32_t FrameSet = 0;
 	inline constexpr uint32_t MaterialSet = 1;
+	inline constexpr uint32_t LightingSet = 2;
+	inline constexpr uint32_t ShadowConstantsSlot = 0;
+	inline constexpr uint32_t ShadowSlicesSlot = 1;
+	inline constexpr uint32_t CascadeMapsSlot = 2;
+	inline constexpr uint32_t ShadowSamplerSlot = 4;
 	inline constexpr uint32_t FrameConstantsSlot = 0;
 	inline constexpr uint32_t LightsSlot = 1;
 	inline constexpr uint32_t DrawConstantsSlot = 2;

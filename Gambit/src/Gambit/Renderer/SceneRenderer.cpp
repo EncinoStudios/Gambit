@@ -6,6 +6,7 @@
 #include "Gambit/RHI/GraphicsDevice.h"
 #include "Gambit/RHI/PipelineUtils.h"
 #include "Gambit/Renderer/EnvironmentMap.h"
+#include "Gambit/Renderer/Internal/Bounded.h"
 #include "Gambit/Renderer/Passes/AutoExposurePass.h"
 #include "Gambit/Renderer/Passes/BackgroundPass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
@@ -31,12 +32,6 @@ namespace Gambit
 		constexpr float MaxAdaptationStep = 1.0f;
 		// cd/m^2 of an environment value of 1: far beyond the surface of the sun, and finite when exposed.
 		constexpr float MaxLuminance = 1e12f;
-
-		// A setting within its range. Scripts and files can hold anything, and NaN passes std::clamp.
-		float Bounded(float value, float low, float high, float fallback)
-		{
-			return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
-		}
 
 		float BoundedEV100(float value, float fallback)
 		{
@@ -68,14 +63,17 @@ namespace Gambit
 			return largest > 0.0f ? glm::vec4(color / largest, 1.0f) : glm::vec4(1.0f);
 		}
 
-		Gpu::DrawConstants MakeDrawConstants(const glm::mat4& world, const glm::mat3& normalMatrix, float sign)
+		Gpu::DrawConstants
+		MakeDrawConstants(const glm::mat4& world, const glm::mat3& normalMatrix, float sign, bool receiveShadows)
 		{
 			Gpu::DrawConstants constants;
 			constants.Model = world;
 			for (int column = 0; column < 3; ++column)
 			{
-				constants.NormalMatrix[column] = glm::vec4(normalMatrix[column], column == 0 ? sign : 0.0f);
+				constants.NormalMatrix[column] = glm::vec4(normalMatrix[column], 0.0f);
 			}
+			constants.NormalMatrix[0].w = sign;
+			constants.NormalMatrix[1].w = receiveShadows ? 1.0f : 0.0f;
 			return constants;
 		}
 
@@ -182,7 +180,38 @@ namespace Gambit
 		const Result<void> bound = BindEnvironment(m_BlackCube);
 		GB_CORE_VERIFY(bound.HasValue(), "{}", bound.GetError().Message);
 
-		m_Pipelines = CreateScope<MeshPipelines>(device, m_FrameLayout, m_Resources->GetMaterialBindingLayout());
+		Result<nvrhi::BindingLayoutHandle> lightingLayout = CreateBindingLayout(
+			device,
+			MakeBindingLayoutDesc(
+				nvrhi::ShaderType::Pixel, Gpu::LightingSet,
+				{ nvrhi::BindingLayoutItem::ConstantBuffer(Gpu::ShadowConstantsSlot),
+		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot),
+		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::CascadeMapsSlot),
+		          nvrhi::BindingLayoutItem::Sampler(Gpu::ShadowSamplerSlot) }));
+		GB_CORE_VERIFY(lightingLayout.HasValue(), "{}", lightingLayout.GetError().Message);
+		m_LightingLayout = *lightingLayout;
+		m_ShadowConstants = nvrhiDevice.createBuffer(nvrhi::BufferDesc()
+		                                                 .setByteSize(sizeof(Gpu::ShadowConstants))
+		                                                 .setIsConstantBuffer(true)
+		                                                 .setInitialState(nvrhi::ResourceStates::ConstantBuffer)
+		                                                 .setKeepInitialState(true)
+		                                                 .setDebugName("Shadow constants"));
+		m_ShadowSlices = nvrhiDevice.createBuffer(
+			nvrhi::BufferDesc()
+				.setByteSize((MaxCascades + MaxShadowedLocalLights * 6) * sizeof(Gpu::ShadowSlice))
+				.setStructStride(sizeof(Gpu::ShadowSlice))
+				.setInitialState(nvrhi::ResourceStates::ShaderResource)
+				.setKeepInitialState(true)
+				.setDebugName("Shadow slices"));
+		m_ShadowSampler = nvrhiDevice.createSampler(
+			nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::ClampToEdge));
+		GB_CORE_VERIFY(
+			m_ShadowConstants != nullptr && m_ShadowSlices != nullptr && m_ShadowSampler != nullptr,
+			"NVRHI could not create the scene renderer's shadow objects");
+
+		m_Pipelines = CreateScope<MeshPipelines>(
+			device, m_FrameLayout, m_Resources->GetMaterialBindingLayout(), m_LightingLayout);
+		m_ShadowPass = CreateScope<ShadowPass>(device, m_Resources->GetMaterialBindingLayout());
 		m_DepthPrepass = CreateScope<DepthPrepass>(*m_Pipelines);
 		m_ForwardPass = CreateScope<ForwardPass>(*m_Pipelines);
 		m_SkyboxPass = CreateScope<SkyboxPass>(device, m_FrameLayout);
@@ -191,7 +220,7 @@ namespace Gambit
 		m_BloomPass = CreateScope<BloomPass>(device);
 		m_TonemapPass = CreateScope<TonemapPass>(device);
 		m_DebugLinePass = CreateScope<DebugLinePass>(device);
-		m_DebugViewPass = CreateScope<DebugViewPass>(device);
+		m_DebugViewPass = CreateScope<DebugViewPass>(device, m_FrameLayout, m_LightingLayout);
 	}
 
 	SceneRenderer::~SceneRenderer() = default;
@@ -474,6 +503,7 @@ namespace Gambit
 			}
 			return true;
 		};
+		float sunStrength = 0.0f;
 		for (const RenderDirectionalLight& directional : scene.DirectionalLights)
 		{
 			const glm::mat4 transform = directional.Transform.Interpolate(alpha);
@@ -482,7 +512,15 @@ namespace Gambit
 			light.DirectionRange = glm::vec4(GetForward(transform), 0.0f);
 			light.Color =
 				glm::vec4(directional.Light.Color * std::max(directional.Light.Illuminance, 0.0f) * exposure, 0.0f);
+			const size_t before = packed.Lights.size();
 			add(light);
+			const float strength = glm::dot(glm::vec3(light.Color), glm::vec3(0.2126f, 0.7152f, 0.0722f));
+			if (directional.Light.CastShadows && packed.Lights.size() > before && strength > sunStrength)
+			{
+				sunStrength = strength;
+				packed.Sun = &directional;
+				packed.SunIndex = static_cast<uint32_t>(before);
+			}
 		}
 		for (const RenderSpotLight& spot : scene.SpotLights)
 		{
@@ -566,8 +604,8 @@ namespace Gambit
 
 	void SceneRenderer::AddMesh(
 		AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
-		std::span<const AssetHandle> materialOverrides, const RenderView& view, const Frustum& frustum,
-		bool collectBounds, SceneRenderStats& stats)
+		std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows, const RenderView& view,
+		const Frustum& frustum, bool collectBounds, SceneRenderStats& stats)
 	{
 		const GpuMesh* mesh = m_Resources->GetMesh(meshHandle);
 		if (mesh == nullptr)
@@ -582,7 +620,7 @@ namespace Gambit
 		}
 		const glm::mat3 normalMatrix = glm::transpose(glm::inverse(linear));
 		const float sign = determinant < 0.0f ? -1.0f : 1.0f;
-		const Gpu::DrawConstants constants = MakeDrawConstants(world, normalMatrix, sign);
+		const Gpu::DrawConstants constants = MakeDrawConstants(world, normalMatrix, sign, receiveShadows);
 
 		uint32_t first = 0;
 		auto count = static_cast<uint32_t>(mesh->Submeshes.size());
@@ -617,11 +655,6 @@ namespace Gambit
 			// releases what nobody asks for).
 			const GpuMaterial& material = m_Resources->GetMaterial(materialHandle);
 			const AABB bounds = submesh.Bounds.Transformed(world);
-			if (!frustum.Intersects(bounds))
-			{
-				++stats.CulledDraws;
-				continue;
-			}
 			DrawCommand draw;
 			draw.Mesh = mesh;
 			draw.SubmeshIndex = index;
@@ -633,7 +666,17 @@ namespace Gambit
 			// The view-space depth of the bounds' center: the sort distance of perspective and orthographic views.
 			draw.Distance = -(view.View * glm::vec4(bounds.GetCenter(), 1.0f)).z;
 			draw.Order = m_NextOrder++;
-			(draw.Material->Alpha == AlphaMode::Blend ? m_Draws.Transparent : m_Draws.Opaque).push_back(draw);
+			// What is out of view can still throw a shadow into it. Blended surfaces cast none.
+			if (castShadows && material.Alpha != AlphaMode::Blend)
+			{
+				m_Casters.push_back(draw);
+			}
+			if (!frustum.Intersects(bounds))
+			{
+				++stats.CulledDraws;
+				continue;
+			}
+			(material.Alpha == AlphaMode::Blend ? m_Draws.Transparent : m_Draws.Opaque).push_back(draw);
 			if (collectBounds)
 			{
 				m_Bounds.push_back(bounds);
@@ -647,6 +690,8 @@ namespace Gambit
 	{
 		m_Draws.Clear();
 		m_Bounds.clear();
+		m_Casters.clear();
+		m_CasterBounds.clear();
 		m_NextOrder = 0;
 		for (const RenderDrawItem& item : scene.DrawItems)
 		{
@@ -673,16 +718,93 @@ namespace Gambit
 				{
 					if (node.Mesh.IsValid())
 					{
-						AddMesh(node.Mesh, world * node.ModelTransform, -1, {}, view, frustum, collectBounds, stats);
+						AddMesh(
+							node.Mesh, world * node.ModelTransform, -1, {}, item.CastShadows, item.ReceiveShadows, view,
+							frustum, collectBounds, stats);
 					}
 				}
 				continue;
 			}
-			AddMesh(item.Mesh, world, item.SubmeshIndex, item.MaterialOverrides, view, frustum, collectBounds, stats);
+			AddMesh(
+				item.Mesh, world, item.SubmeshIndex, item.MaterialOverrides, item.CastShadows, item.ReceiveShadows,
+				view, frustum, collectBounds, stats);
 		}
 		std::ranges::sort(m_Draws.Opaque, OpaqueBefore);
 		std::ranges::sort(m_Draws.Transparent, TransparentBefore);
+		std::ranges::sort(m_Casters, OpaqueBefore);
+		for (const DrawCommand& caster : m_Casters)
+		{
+			m_CasterBounds.push_back(
+				caster.Mesh->Submeshes[caster.SubmeshIndex].Bounds.Transformed(caster.Constants.Model));
+		}
 		stats.DrawCalls = static_cast<uint32_t>(m_Draws.Opaque.size() + m_Draws.Transparent.size());
+	}
+
+	SceneRenderer::ShadowFrame SceneRenderer::PlanShadows(
+		const RenderScene& scene, const RenderView& view, float alpha, const PackedLights& lights,
+		RenderDebugView debugView) const
+	{
+		const ShadowSettings settings = BoundedShadowSettings(scene.Shadows);
+		ShadowFrame frame;
+		frame.Constants.Bias = glm::vec4(settings.ConstantBias, settings.SlopeBias, settings.NormalBias, 0.0f);
+		frame.Constants.Samples = glm::uvec4(settings.FilterSamples, settings.BlockerSamples, 0, 0);
+		if (!settings.Enabled)
+		{
+			return frame;
+		}
+		// Without casters there is nothing to look up, unless the maps themselves are to be shown.
+		const bool shown = debugView == RenderDebugView::Cascades || debugView == RenderDebugView::ShadowMap;
+		if (lights.Sun != nullptr && (!m_Casters.empty() || shown))
+		{
+			const glm::vec3 direction = GetForward(lights.Sun->Transform.Interpolate(alpha));
+			frame.Cascades = ComputeCascades(view.View, view.Projection, direction, settings, m_CasterBounds);
+		}
+		if (!frame.Cascades.empty())
+		{
+			const DirectionalLightComponent& sun = lights.Sun->Light;
+			const float softness = Bounded(sun.ShadowSoftness, 0.0f, 10.0f, DirectionalLightComponent{}.ShadowSoftness);
+			const float diameter =
+				Bounded(sun.LightAngularDiameter, 0.0f, 30.0f, DirectionalLightComponent{}.LightAngularDiameter);
+			const float end = frame.Cascades.back().SplitFar;
+			frame.Constants.SunDirection = glm::vec4(-GetForward(lights.Sun->Transform.Interpolate(alpha)), 0.0f);
+			frame.Constants.Sun = glm::vec4(
+				static_cast<float>(frame.Cascades.size()), static_cast<float>(sun.Filter), softness,
+				std::tan(0.5f * glm::radians(diameter)));
+			frame.Constants.Range = glm::vec4(settings.CascadeBlend, end * (1.0f - settings.DistanceFade), end, 0.0f);
+			frame.Requirements.Cascades = static_cast<uint32_t>(frame.Cascades.size());
+			frame.Requirements.CascadeResolution = settings.Resolution;
+			frame.Requirements.CascadeFormat =
+				settings.DepthFormat == ShadowDepthFormat::D16 ? nvrhi::Format::D16 : nvrhi::Format::D32;
+			for (uint32_t index = 0; index < frame.Cascades.size(); ++index)
+			{
+				const ShadowCascade& cascade = frame.Cascades[index];
+				frame.Slices.push_back({ cascade.WorldToShadow,
+				                         glm::vec4(cascade.TexelSize, cascade.DepthRange, cascade.SplitFar, 0.0f) });
+				frame.Maps.push_back({ false, index, cascade.WorldToShadow, cascade.Casters });
+			}
+		}
+		return frame;
+	}
+
+	Result<void> SceneRenderer::BindLighting(TargetSlot& slot)
+	{
+		if (slot.Post.LightingBindings && slot.Post.ShadowGeneration == m_ShadowPass->GetGeneration())
+		{
+			return {};
+		}
+		Result<nvrhi::BindingSetHandle> set = CreateBindingSet(
+			m_Device, m_LightingLayout,
+			{ nvrhi::BindingSetItem::ConstantBuffer(Gpu::ShadowConstantsSlot, m_ShadowConstants),
+		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot, m_ShadowSlices),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::CascadeMapsSlot, m_ShadowPass->GetCascadeMaps()),
+		      nvrhi::BindingSetItem::Sampler(Gpu::ShadowSamplerSlot, m_ShadowSampler) });
+		if (!set)
+		{
+			return set.GetError();
+		}
+		slot.Post.LightingBindings = *set;
+		slot.Post.ShadowGeneration = m_ShadowPass->GetGeneration();
+		return {};
 	}
 
 	Result<SceneRenderStats>
@@ -719,7 +841,7 @@ namespace Gambit
 		BuildDrawList(scene, view, alpha, frustum, showBounds, stats);
 
 		const float exposure = ExposureFromEV100(post.Tonemap.PreExposureEV100);
-		const PackedLights lights = PackLights(scene, alpha, exposure, &frustum);
+		PackedLights lights = PackLights(scene, alpha, exposure, &frustum);
 		if (lights.Dropped != 0 && !m_ReportedLightOverflow)
 		{
 			m_ReportedLightOverflow = true;
@@ -737,6 +859,24 @@ namespace Gambit
 		constants.Exposure = exposure;
 		constants.Time = static_cast<float>(scene.GetTime(alpha));
 		constants.LightCount = stats.Lights;
+		constants.WorldFromClip = glm::inverse(viewProjection);
+		constants.DebugView = static_cast<uint32_t>(post.DebugView);
+		constants.DebugEncodeSrgb = TonemapPass::NeedsSrgbEncoding(targetInfo.colorFormats[0]) ? 1u : 0u;
+
+		const ShadowFrame shadows = PlanShadows(scene, view, alpha, lights, post.DebugView);
+		if (!shadows.Cascades.empty())
+		{
+			lights.Lights[lights.SunIndex].Shadow.x = 0.0f;
+		}
+		stats.Cascades = static_cast<uint32_t>(shadows.Cascades.size());
+		if (Result<void> prepared = m_ShadowPass->Prepare(shadows.Requirements); !prepared)
+		{
+			return prepared.GetError();
+		}
+		if (Result<void> bound = BindLighting(**slot); !bound)
+		{
+			return bound.GetError();
+		}
 		Result<bool> skybox = PrepareEnvironment(scene, view, exposure, constants);
 		if (!skybox)
 		{
@@ -758,7 +898,8 @@ namespace Gambit
 		m_Lines.insert(m_Lines.end(), m_ShapeLines.GetLines().begin(), m_ShapeLines.GetLines().end());
 		stats.DebugLines = static_cast<uint32_t>(m_Lines.size());
 
-		Result<uint64_t> triangles = Record(view, **slot, post, target, constants, lights.Lights, *skybox);
+		Result<uint64_t> triangles =
+			Record(view, **slot, post, target, constants, lights.Lights, shadows, *skybox, stats.ShadowDraws);
 		if (!triangles)
 		{
 			return triangles.GetError();
@@ -774,7 +915,8 @@ namespace Gambit
 
 	Result<uint64_t> SceneRenderer::Record(
 		const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
-		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox)
+		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, const ShadowFrame& shadows,
+		bool skybox, uint32_t& shadowDraws)
 	{
 		const ViewTargets& targets = slot.Targets;
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
@@ -803,7 +945,19 @@ namespace Gambit
 			{
 				commandList.writeBuffer(m_LightBuffer, lights.data(), lights.size_bytes());
 			}
-			const SceneFrame frame{ commandList, targets, m_Draws, m_FrameBindingSet };
+			commandList.writeBuffer(m_ShadowConstants, &shadows.Constants, sizeof(shadows.Constants));
+			if (!shadows.Slices.empty())
+			{
+				commandList.writeBuffer(
+					m_ShadowSlices, shadows.Slices.data(), shadows.Slices.size() * sizeof(Gpu::ShadowSlice));
+			}
+			Result<uint32_t> shadowCalls = m_ShadowPass->Execute(commandList, shadows.Maps, m_Casters);
+			if (!shadowCalls)
+			{
+				return shadowCalls.GetError();
+			}
+			shadowDraws = *shadowCalls;
+			const SceneFrame frame{ commandList, targets, m_Draws, m_FrameBindingSet, slot.Post.LightingBindings };
 			if (Result<uint64_t> depth = m_DepthPrepass->Execute(frame); !depth)
 			{
 				return depth.GetError();
@@ -873,8 +1027,9 @@ namespace Gambit
 				}
 			}
 			// Without the view's depth, which the pass reads instead.
-			else if (Result<void> shown =
-			             m_DebugViewPass->Execute(commandList, slot.Post.DebugViewBindings, post.DebugView, colorOnly);
+			else if (Result<void> shown = m_DebugViewPass->Execute(
+						 commandList, m_FrameBindingSet, slot.Post.DebugViewBindings, slot.Post.LightingBindings,
+						 colorOnly);
 			         !shown)
 			{
 				return shown.GetError();

@@ -9,6 +9,7 @@
 #include "Gambit/Renderer/Passes/DepthPrepass.h"
 #include "Gambit/Renderer/Passes/ForwardPass.h"
 #include "Gambit/Renderer/Passes/MeshPipelines.h"
+#include "Gambit/Renderer/Passes/SkyboxPass.h"
 #include "Gambit/Renderer/Passes/TonemapPass.h"
 #include "Gambit/Renderer/RenderResources.h"
 
@@ -107,7 +108,10 @@ namespace Gambit
 				nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel, Gpu::FrameSet,
 				{ nvrhi::BindingLayoutItem::ConstantBuffer(Gpu::FrameConstantsSlot),
 		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::LightsSlot),
-		          nvrhi::BindingLayoutItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)) }));
+		          nvrhi::BindingLayoutItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)),
+		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::EnvironmentCubeSlot),
+		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::BrdfLutSlot),
+		          nvrhi::BindingLayoutItem::Sampler(Gpu::EnvironmentSamplerSlot) }));
 		GB_CORE_VERIFY(frameLayout.HasValue(), "{}", frameLayout.GetError().Message);
 		m_FrameLayout = *frameLayout;
 
@@ -126,22 +130,96 @@ namespace Gambit
 		GB_CORE_VERIFY(
 			m_FrameConstants != nullptr && m_LightBuffer != nullptr,
 			"NVRHI could not create the scene renderer's buffers");
-		Result<nvrhi::BindingSetHandle> frameSet = CreateBindingSet(
-			device, m_FrameLayout,
-			{ nvrhi::BindingSetItem::ConstantBuffer(Gpu::FrameConstantsSlot, m_FrameConstants),
-		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::LightsSlot, m_LightBuffer),
-		      nvrhi::BindingSetItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)) });
-		GB_CORE_VERIFY(frameSet.HasValue(), "{}", frameSet.GetError().Message);
-		m_FrameBindingSet = *frameSet;
+		m_EnvironmentSampler = nvrhiDevice.createSampler(
+			nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::ClampToEdge));
+		m_BlackCube = nvrhiDevice.createTexture(nvrhi::TextureDesc()
+		                                            .setDimension(nvrhi::TextureDimension::TextureCube)
+		                                            .setWidth(1)
+		                                            .setHeight(1)
+		                                            .setArraySize(6)
+		                                            .setFormat(EnvironmentBaker::CubeFormat)
+		                                            .setInitialState(nvrhi::ResourceStates::ShaderResource)
+		                                            .setKeepInitialState(true)
+		                                            .setDebugName("Black cube"));
+		GB_CORE_VERIFY(
+			m_EnvironmentSampler != nullptr && m_BlackCube != nullptr,
+			"NVRHI could not create the scene renderer's environment objects");
+		m_CommandList->open();
+		for (uint32_t face = 0; face < 6; ++face)
+		{
+			constexpr std::array<uint16_t, 4> Black = {};
+			m_CommandList->writeTexture(m_BlackCube, face, 0, Black.data(), sizeof(Black));
+		}
+		m_CommandList->close();
+		nvrhiDevice.executeCommandList(m_CommandList);
+		m_BrdfLut = m_Resources->GetBrdfLut();
+		const Result<void> bound = BindEnvironment(m_BlackCube);
+		GB_CORE_VERIFY(bound.HasValue(), "{}", bound.GetError().Message);
 
 		m_Pipelines = CreateScope<MeshPipelines>(device, m_FrameLayout, m_Resources->GetMaterialBindingLayout());
 		m_DepthPrepass = CreateScope<DepthPrepass>(*m_Pipelines);
 		m_ForwardPass = CreateScope<ForwardPass>(*m_Pipelines);
+		m_SkyboxPass = CreateScope<SkyboxPass>(device, m_FrameLayout);
 		m_TonemapPass = CreateScope<TonemapPass>(device);
 		m_DebugLinePass = CreateScope<DebugLinePass>(device);
 	}
 
 	SceneRenderer::~SceneRenderer() = default;
+
+	Result<void> SceneRenderer::BindEnvironment(nvrhi::ITexture* cube)
+	{
+		if (cube == m_BoundCube)
+		{
+			return {};
+		}
+		Result<nvrhi::BindingSetHandle> set = CreateBindingSet(
+			m_Device, m_FrameLayout,
+			{ nvrhi::BindingSetItem::ConstantBuffer(Gpu::FrameConstantsSlot, m_FrameConstants),
+		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::LightsSlot, m_LightBuffer),
+		      nvrhi::BindingSetItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::EnvironmentCubeSlot, cube),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::BrdfLutSlot, m_BrdfLut),
+		      nvrhi::BindingSetItem::Sampler(Gpu::EnvironmentSamplerSlot, m_EnvironmentSampler) });
+		if (!set)
+		{
+			return set.GetError();
+		}
+		m_FrameBindingSet = *set;
+		m_BoundCube = cube;
+		return {};
+	}
+
+	Result<bool> SceneRenderer::PrepareEnvironment(
+		const RenderScene& scene, const RenderView& view, float exposure, Gpu::FrameConstants& constants)
+	{
+		const RenderEnvironment& environment = scene.Environment;
+		const GpuEnvironment* baked =
+			environment.Map.IsValid() ? m_Resources->GetEnvironment(environment.Map) : nullptr;
+		if (baked == nullptr)
+		{
+			if (Result<void> bound = BindEnvironment(m_BlackCube); !bound)
+			{
+				return bound.GetError();
+			}
+			return false;
+		}
+		if (Result<void> bound = BindEnvironment(baked->Radiance); !bound)
+		{
+			return bound.GetError();
+		}
+		const float scale = std::max(environment.Intensity, 0.0f) * exposure;
+		const float yaw = glm::radians(environment.Rotation);
+		const auto lastLevel = static_cast<float>(baked->LevelCount - 1);
+		constants.Environment = glm::vec4(scale, std::cos(yaw), std::sin(yaw), lastLevel);
+		constants.Skybox = glm::vec4(std::clamp(environment.SkyboxBlur, 0.0f, 1.0f) * lastLevel);
+		for (size_t index = 0; index < baked->Irradiance.size(); ++index)
+		{
+			constants.Irradiance[index] = glm::vec4(baked->Irradiance[index], 0.0f);
+		}
+		// Rays from the eye: the view without its translation.
+		constants.SkyFromClip = glm::inverse(view.Projection * glm::mat4(glm::mat3(view.View)));
+		return environment.SkyboxVisible;
+	}
 
 	const ViewTargets* SceneRenderer::FindViewTargets(uint64_t viewId) const
 	{
@@ -482,11 +560,14 @@ namespace Gambit
 		constants.Projection = view.Projection;
 		constants.ViewProjection = viewProjection;
 		constants.CameraPosition = glm::vec4(view.GetPosition(), 1.0f);
-		constants.AmbientRadiance =
-			glm::vec4(scene.Environment.AmbientColor * scene.Environment.AmbientLuminance * exposure, 0.0f);
 		constants.Exposure = exposure;
 		constants.Time = static_cast<float>(scene.GetTime(alpha));
 		constants.LightCount = stats.Lights;
+		Result<bool> skybox = PrepareEnvironment(scene, view, exposure, constants);
+		if (!skybox)
+		{
+			return skybox.GetError();
+		}
 
 		m_Lines.clear();
 		if (view.DrawDebugLines)
@@ -503,7 +584,7 @@ namespace Gambit
 		m_Lines.insert(m_Lines.end(), m_ShapeLines.GetLines().begin(), m_ShapeLines.GetLines().end());
 		stats.DebugLines = static_cast<uint32_t>(m_Lines.size());
 
-		Result<uint64_t> triangles = Record(view, **targets, target, constants, lights.Lights);
+		Result<uint64_t> triangles = Record(view, **targets, target, constants, lights.Lights, *skybox);
 		if (!triangles)
 		{
 			return triangles.GetError();
@@ -514,7 +595,7 @@ namespace Gambit
 
 	Result<uint64_t> SceneRenderer::Record(
 		const RenderView& view, const ViewTargets& targets, nvrhi::IFramebuffer* target,
-		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights)
+		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox)
 	{
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
 		// The target's color with the view's depth, for the overlays that are depth tested. Made per call: targets
@@ -541,10 +622,22 @@ namespace Gambit
 			{
 				return depth.GetError();
 			}
-			Result<uint64_t> shaded = m_ForwardPass->Execute(frame);
-			if (!shaded)
+			Result<uint64_t> opaque = m_ForwardPass->ExecuteOpaque(frame);
+			if (!opaque)
 			{
-				return shaded.GetError();
+				return opaque.GetError();
+			}
+			if (skybox)
+			{
+				if (Result<void> sky = m_SkyboxPass->Execute(frame); !sky)
+				{
+					return sky.GetError();
+				}
+			}
+			Result<uint64_t> transparent = m_ForwardPass->ExecuteTransparent(frame);
+			if (!transparent)
+			{
+				return transparent.GetError();
 			}
 			if (Result<void> tonemapped = m_TonemapPass->Execute(commandList, targets.SceneColor, overlay); !tonemapped)
 			{
@@ -555,7 +648,7 @@ namespace Gambit
 			{
 				return lines.GetError();
 			}
-			return shaded;
+			return *opaque + *transparent;
 		};
 		Result<uint64_t> recorded = record();
 		commandList.close();

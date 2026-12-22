@@ -7,6 +7,7 @@
 #include "Gambit/ECS/Systems/TransformSystem.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Renderer/DebugDraw.h"
+#include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/MeshFactory.h"
 #include "Gambit/Renderer/RenderScene.h"
 #include "Gambit/Renderer/RenderView.h"
@@ -389,12 +390,47 @@ TEST_CASE("Renderer: extraction hands the debug lines to the render scene")
 	world.Scene.Tick(Tick60);
 	world.Scene.Tick(Tick60);
 	CHECK(world.Extraction->GetRenderScene().DebugLines.empty());
+}
 
-	RenderEnvironment environment;
-	environment.AmbientLuminance = 3.0f;
-	world.Extraction->SetEnvironment(environment);
-	world.Scene.Tick(Tick60);
-	CHECK(world.Extraction->GetRenderScene().Environment.AmbientLuminance == 3.0f);
+TEST_CASE("Renderer: extraction resolves the scene's environment")
+{
+	ExtractionWorld world;
+	const auto extracted = [&]() {
+		world.Scene.Tick(Tick60);
+		return world.Extraction->GetRenderScene().Environment;
+	};
+	// Nothing names one: there is none.
+	CHECK_FALSE(extracted().Map.IsValid());
+	RenderingSettings rendering;
+	rendering.Environment = AssetHandle(0xd0);
+	world.Extraction->SetRenderingSettings(rendering);
+	CHECK(extracted().Map == AssetHandle(0xd0));
+
+	// The component of the smallest UUID wins, whatever the order of creation.
+	Entity second = world.Scene.CreateEntityWithUUID(UUID(20), "Second");
+	second.AddComponent<EnvironmentComponent>().Environment = AssetHandle(0xb);
+	Entity first = world.Scene.CreateEntityWithUUID(UUID(10), "First");
+	EnvironmentComponent& settings = first.AddComponent<EnvironmentComponent>();
+	settings.Intensity = 3.0f;
+	settings.Rotation = 90.0f;
+	settings.SkyboxVisible = false;
+	settings.SkyboxBlur = 0.25f;
+	RenderEnvironment environment = extracted();
+	CHECK(environment.Map == AssetHandle(0xd0)); // names none: the project's default
+	CHECK(environment.Intensity == 3.0f);
+	CHECK(environment.Rotation == 90.0f);
+	CHECK_FALSE(environment.SkyboxVisible);
+	CHECK(environment.SkyboxBlur == 0.25f);
+
+	// Without a project default it gets the built-in sky.
+	world.Extraction->SetRenderingSettings({});
+	CHECK(extracted().Map == EnvironmentMap::SkyHandle);
+
+	// An inactive entity's component does not apply.
+	world.Scene.SetEnabled(first, false);
+	environment = extracted();
+	CHECK(environment.Map == AssetHandle(0xb));
+	CHECK(environment.Intensity == DefaultEnvironmentIntensity);
 }
 
 TEST_CASE("Renderer: engine debug shapes outline lights and camera frusta")
@@ -432,8 +468,8 @@ TEST_CASE("Renderer: engine debug shapes outline lights and camera frusta")
 TEST_CASE("Renderer: render components are reflected and round-trip through scene files")
 {
 	EngineTypes types;
-	constexpr std::array<const char*, 5> Names = { "MeshRenderer", "Camera", "DirectionalLight", "PointLight",
-		                                           "SpotLight" };
+	constexpr std::array<const char*, 6> Names = { "MeshRenderer", "Camera",    "DirectionalLight",
+		                                           "PointLight",   "SpotLight", "Environment" };
 	for (const char* name : Names)
 	{
 		CAPTURE(name);

@@ -1,11 +1,12 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-// Forward PBR shading (glTF 2.0 metallic-roughness) of punctual lights in physical units plus a uniform ambient
-// light. The output is pre-exposed HDR luminance; alpha follows the material's alpha mode.
+// Forward PBR shading (glTF 2.0 metallic-roughness) of punctual lights in physical units plus the image-based
+// light of the environment. The output is pre-exposed HDR luminance; alpha follows the material's alpha mode.
 
 #include "PBR.glsl"
 #include "SceneData.glsl"
+#include "Environment.glsl"
 
 layout(location = 0) in vec3 v_WorldPosition;
 layout(location = 1) in vec3 v_Normal;
@@ -84,9 +85,7 @@ void main()
 	}
 
 	float occlusion = mix(1.0, Sample(u_OcclusionTexture, u_OcclusionSampler).r, u_Material.OcclusionStrength);
-	float NoV = max(dot(N, V), 1e-4);
-	vec3 ambient = (diffuseColor + EnvironmentBRDFApprox(f0, roughness, NoV)) * u_Frame.AmbientRadiance.rgb;
-	color += ambient * occlusion;
+	color += EvaluateEnvironment(N, V, diffuseColor, f0, roughness, occlusion);
 	color += u_Material.Emissive.rgb * Sample(u_EmissiveTexture, u_EmissiveSampler).rgb * u_Frame.Exposure;
 
 	o_Color = vec4(color, alpha);

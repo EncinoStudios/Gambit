@@ -351,6 +351,15 @@ assets and is never exported. `GAMBIT_AUTHOR` names the author on the command li
 that the `TypeRegistry` owns and outlives, so a struct can hold a `std::vector` of itself (blend trees) without a reference
 cycle that would never be freed.
 
+**D-048 Image-based lighting (T09, details D-033).** Diffuse irradiance is SH9, projected on the CPU when the `.hdr`
+loads (9 constants in the frame buffer, no second cubemap). The specular cube (RGBA16F, `CubeSize` texels, default 512)
+has up to 6 GGX-prefiltered levels for perceptual roughness level/(levels-1). The BRDF table is integrated by sampling
+visible normals in a fragment pass (RG16F storage images are optional in Vulkan). Image-based light compensates the
+energy lost to multiple scattering (Fdez-Aguera); punctual lights do not yet. An environment value of 1 is `Intensity`
+cd/m² (default 10000). One `Environment` component applies per scene: the active entity with the smallest UUID; a
+component without an asset gets the project default or the built-in sky; a scene without a component gets the project
+default, and without that no environment. Environment values are clamped to 0..65504.
+
 **D-060 Lua runtime and sandbox (T11).** Lua 5.4 is compiled from source as C++ (D-091; `lua::lua`: the core and the
 base, coroutine, math, string, table and utf8 libraries; no io, os, debug, package or `linit.c`).
 `Gambit/Scripting/LuaUser.h`, included by `lua.h` through `LUA_USER_H` everywhere, fixes the string hash seed (`luai_makeseed`) and the `table.sort` pivot

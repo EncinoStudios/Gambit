@@ -69,7 +69,7 @@ Data flows one way (D-032, D-044): components → `RenderExtractionSystem` (PreR
   it stands still in edit ticks). `Snap(entity)` drops one entity's previous transform (a teleport or respawn shows no
   motion) and `ResetHistory()` all of them and the previous time (after loading a scene). Its `DebugDrawList`
   (`GetDebugDraw()`) collects debug lines with durations in seconds of ticks; it is presentation state, never
-  simulation state. `SetEnvironment` sets the uniform ambient light (until T09's IBL).
+  simulation state. It resolves the scene's environment (below).
 - **A view** (`RenderView`): an id (`ViewId`), view and projection matrices (`MakeProjection`: reversed depth), clear
   color, `ExposureEV100`, debug options (`DrawDebugLines`, `Shapes`: bounds, lights, cameras).
   `RenderView::FromCamera(camera, alpha, aspect)` builds one from a scene camera (its id is the camera entity's UUID);
@@ -89,7 +89,8 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
 `DepthPrepass` (opaque and masked draws → D32 depth, cleared to 0) → `ForwardPass` (opaque/masked against the prepass's
-depth with `GreaterOrEqual`, then blended draws back to front → `RGBA16F` scene color, pre-exposed) → `TonemapPass`
+depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed) → `SkyboxPass` (the environment where the depth is
+still empty) → `ForwardPass` again (blended draws back to front) → `TonemapPass`
 (temporary fitted ACES, sRGB-encoded for UNORM targets; T09 replaces it) → `DebugLinePass` (depth-tested lines, then
 overlay lines, into the target with the view's depth). Each view id has view targets of its own (HDR scene color and
 depth, `FindViewTargets(viewId)`), sized like its target and replaced when that size changes; the targets of views not
@@ -111,16 +112,35 @@ emissive). Vertex streams: positions alone (stream 0), then normal, tangent, UV0
 **Shading** (`PBR.frag`, `Include/PBR.glsl`): glTF metallic-roughness, GGX + height-correlated Smith + Schlick +
 Lambert (Filament's formulation, roughness clamped to 0.045); normal maps in MikkTSpace (D-037) with `NormalScale` (the
 vertex shader normalizes the transformed normal and tangent, so scaled draws shade like unscaled ones);
-occlusion scales the ambient light only; emissive color × strength is a luminance (cd/m², pre-exposed like everything
+occlusion dims the environment's light only; emissive color × strength is a luminance (cd/m², pre-exposed like everything
 else). Alpha: `Opaque` ignores alpha, `Mask` discards below `AlphaCutoff` in both passes, `Blend` blends over
 what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided materials
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
 
+## Environment lighting (D-048)
+
+- **Which environment.** The `Environment` component of the active entity with the smallest UUID: `Environment` (an
+  `.hdr` asset; null = the project's `Rendering.Environment`, else the built-in procedural sky), `Intensity` (cd/m² of
+  a value of 1, default 10000), `Rotation` (yaw in degrees, counter-clockwise seen from above), `SkyboxVisible`,
+  `SkyboxBlur` (0..1). Without a component the project's default applies, and without that nothing lights the scene
+  from all around.
+- **Orientation.** The middle of an equirectangular image is seen looking along -Z, its right half towards +X, its top
+  row straight up (`EquirectFromDirection`).
+- **Loading** projects the diffuse irradiance onto 9 spherical harmonics (CPU). The first use bakes on the GPU
+  (`EnvironmentBaker`, compute): the cubemap and its mips, then up to 6 levels prefiltered with GGX for roughness
+  0, 0.2, ... 1. One BRDF table (256², `RG16F`) serves every environment.
+- **Shading** (`Include/Environment.glsl`): split sum, with the energy that bounces between microfacets given back
+  (a white metal in a white sky returns it all); material occlusion dims the diffuse part, and a specular occlusion
+  term derived from it the reflection. Screen-space occlusion (T10) multiplies into the same `ambientOcclusion`.
+- **Adding HDRIs**: `python3 scripts/fetch_hdri.py <polyhaven_name> [--res 1k|2k|4k]`; two come with the repository in
+  `Projects/Shared/Environments/` (`ATTRIBUTION.md`).
+
 ### Assets the renderer draws
 
 | Asset | Source | Notes |
 |---|---|---|
+| `EnvironmentMap` | `.hdr` equirectangular images, built-in `Environments/Sky` | import setting `CubeSize` (power of two, default 512) |
 | `Texture2D` | `.png` `.jpg` `.tga` `.bmp` (stb_image, through the VFS), glTF images | RGBA8 (sRGB or linear per `TextureImportSettings`), mips generated on the GPU (`GenerateMips.frag`, box filter in linear space, odd sizes weighted); HDR data decodes to RGBA32F (`.hdr` files are `Environment` assets, T09) |
 | `MeshSource` | glTF meshes, `MeshFactory` | CPU `MeshData` (streams, 32-bit indices, submeshes with material slots, bounds); uploaded as `GpuMesh` |
 | `Material` | `.gmat`, glTF materials | reflected struct `Material` (see FileFormats.md); `SetData` bumps the version and the GPU copy follows |

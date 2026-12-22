@@ -12,6 +12,11 @@ fetch script, docs.
   SH9 projected on the CPU at load), `EnvironmentBaker` (compute: cube + mips + 6 prefiltered levels; BRDF table by a
   fullscreen pass with visible-normal sampling), `RenderResources::GetEnvironment/GetBrdfLut`; golden
   `EnvironmentCubeFaces` (checked by eye: all faces upright and unmirrored).
+- Checkpoint 3: `Environment` component, IBL in `PBR.frag`, `SkyboxPass`, goldens `RendererIblSpheres`,
+  `RendererSkyboxRotated/Blurred`; `RendererSphereGrid/TexturedModel/DebugLines` regenerated (the BRDF table replaces
+  Karis' fit; checked by eye). HDRIs, `ATTRIBUTION.md` and `scripts/fetch_hdri.py` (+ its tests) already committed.
+  `GB_UPDATE_GOLDEN=1` without a filter also rewrites `DMathReference.inl`: restore it.
+  `quarry_01_1k.hdr` is not committed: no reachable source states its origin (studio_small_03 instead).
 
 ## Findings
 - Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`, then `cmake --build build/Clang -j 4` and

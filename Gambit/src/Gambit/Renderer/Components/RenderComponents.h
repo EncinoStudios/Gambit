@@ -78,7 +78,23 @@ namespace Gambit
 		float OuterConeAngle = 30.0f; // degrees from the axis where it has faded out
 	};
 
+	// cd/m^2 of an environment value of 1, the default: a sky that gives a surface some 15000 lux, under the default
+	// exposure of daylight.
+	inline constexpr float DefaultEnvironmentIntensity = 10000.0f;
+
+	// The sky around the scene and the image-based light it sheds (D-048). One applies per scene: the active entity
+	// with the smallest UUID that has one.
+	struct EnvironmentComponent
+	{
+		// An Environment asset (.hdr); null uses the project's default environment, or the built-in sky.
+		UUID Environment;
+		float Intensity = DefaultEnvironmentIntensity; // cd/m^2 of a value of 1 in the environment
+		float Rotation = 0.0f;                         // degrees about +Y (yaw)
+		bool SkyboxVisible = true;                     // drawn behind the scene (the camera's ClearColor otherwise)
+		float SkyboxBlur = 0.0f;                       // 0 sharp, 1 as blurred as the roughest reflection
+	};
+
 	// Registers the enum "ProjectionType" and the components "MeshRenderer", "Camera", "DirectionalLight",
-	// "PointLight" and "SpotLight".
+	// "PointLight", "SpotLight" and "Environment".
 	void RegisterRenderComponents(TypeRegistry& registry);
 }

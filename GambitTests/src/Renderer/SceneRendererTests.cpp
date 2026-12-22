@@ -1,6 +1,6 @@
 #include <doctest/doctest.h>
 
-#include "Renderer/RendererTestSupport.h"
+#include "Renderer/RenderFixture.h"
 #include "TestSupport.h"
 #include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
@@ -34,80 +34,6 @@ using namespace Gambit::Tests;
 namespace
 {
 	constexpr float Pi = std::numbers::pi_v<float>;
-
-	nvrhi::TextureHandle CreateTarget(GraphicsDevice& device, uint32_t width, uint32_t height, nvrhi::Format format)
-	{
-		nvrhi::TextureHandle texture =
-			device.GetNvrhiDevice()->createTexture(nvrhi::TextureDesc()
-		                                               .setWidth(width)
-		                                               .setHeight(height)
-		                                               .setFormat(format)
-		                                               .setIsRenderTarget(true)
-		                                               .setInitialState(nvrhi::ResourceStates::ShaderResource)
-		                                               .setKeepInitialState(true)
-		                                               .setDebugName("Test render target"));
-		REQUIRE(texture != nullptr);
-		return texture;
-	}
-
-	Image ReadBack(GraphicsDevice& device, nvrhi::ITexture* texture, uint32_t mipLevel = 0)
-	{
-		Result<Image> image = device.ReadbackTexture(texture, mipLevel);
-		const std::string problem = image.HasValue() ? std::string() : image.GetError().Message;
-		REQUIRE_MESSAGE(image.HasValue(), problem);
-		return std::move(*image);
-	}
-
-	// A project, a scene renderer on the shared device and a target to render into.
-	struct RenderFixture
-	{
-		RendererProject Project;
-		SceneRenderer Renderer;
-		nvrhi::TextureHandle Target;
-		nvrhi::FramebufferHandle Framebuffer;
-		uint64_t NextHandle = 0x7000;
-
-		RenderFixture(
-			GraphicsDevice& device, uint32_t width, uint32_t height, nvrhi::Format format = nvrhi::Format::SRGBA8_UNORM)
-			: Renderer(device, Project.Assets), Target(CreateTarget(device, width, height, format))
-		{
-			Framebuffer =
-				device.GetNvrhiDevice()->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(Target));
-			REQUIRE(Framebuffer != nullptr);
-		}
-
-		[[nodiscard]] float GetAspectRatio() const
-		{
-			return static_cast<float>(Target->getDesc().width) / static_cast<float>(Target->getDesc().height);
-		}
-
-		// A material (or texture) for this test only: a built-in asset with a handle of its own.
-		AssetHandle AddMaterial(const MaterialData& data)
-		{
-			const AssetHandle handle(NextHandle++);
-			Project.Assets.RegisterBuiltinAsset(
-				handle, AssetType::Material, std::format("Test/{}", handle.ToString()),
-				[data] { return Ref<Asset>(CreateRef<Material>(data)); });
-			return handle;
-		}
-
-		AssetHandle AddTexture(const Image& image, const TextureImportSettings& settings)
-		{
-			const AssetHandle handle(NextHandle++);
-			Project.Assets.RegisterBuiltinAsset(
-				handle, AssetType::Texture, std::format("Test/{}", handle.ToString()),
-				[image, settings] { return Ref<Asset>(CreateRef<Texture2D>(image, settings)); });
-			return handle;
-		}
-
-		SceneRenderStats Render(const RenderScene& scene, const RenderView& view, float alpha = 1.0f)
-		{
-			Result<SceneRenderStats> stats = Renderer.Render(scene, view, alpha, Framebuffer);
-			const std::string problem = stats.HasValue() ? std::string() : stats.GetError().Message;
-			REQUIRE_MESSAGE(stats.HasValue(), problem);
-			return *stats;
-		}
-	};
 
 	// The shared device with a smaller texture size limit: forwards everything else.
 	class LimitedGraphicsDevice final : public GraphicsDevice
@@ -154,50 +80,6 @@ namespace
 		GraphicsDeviceInfo m_Info;
 	};
 
-	RenderDrawItem MakeDraw(AssetHandle mesh, const glm::mat4& transform, std::vector<AssetHandle> overrides = {})
-	{
-		RenderDrawItem item;
-		item.Mesh = mesh;
-		item.Transform.Previous = transform;
-		item.Transform.Current = transform;
-		item.MaterialOverrides = std::move(overrides);
-		return item;
-	}
-
-	glm::mat4 Place(const glm::vec3& translation, float scale = 1.0f, const glm::quat& rotation = glm::quat(1, 0, 0, 0))
-	{
-		return ComposeTransform(translation, rotation, glm::vec3(scale));
-	}
-
-	// A light (or camera) whose -Z axis points along `direction`.
-	glm::mat4 Facing(const glm::vec3& position, const glm::vec3& direction)
-	{
-		const glm::vec3 forward = glm::normalize(direction);
-		const glm::vec3 up = std::abs(forward.y) > 0.99f ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-		return glm::inverse(glm::lookAtRH(position, position + forward, up));
-	}
-
-	RenderView MakeView(const glm::vec3& eye, const glm::vec3& target, const CameraComponent& camera, float aspect)
-	{
-		RenderView view;
-		const glm::vec3 forward = glm::normalize(target - eye);
-		const glm::vec3 up = std::abs(forward.y) > 0.99f ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-		view.View = glm::lookAtRH(eye, target, up);
-		view.Projection = MakeProjection(camera, aspect);
-		view.ClearColor = camera.ClearColor;
-		view.ExposureEV100 = 0.0f;
-		return view;
-	}
-
-	RenderDirectionalLight MakeSun(const glm::vec3& direction, float illuminance, const glm::vec3& color = glm::vec3(1))
-	{
-		RenderDirectionalLight sun;
-		sun.Transform.Previous = sun.Transform.Current = Facing(glm::vec3(0.0f), direction);
-		sun.Light.Illuminance = illuminance;
-		sun.Light.Color = color;
-		return sun;
-	}
-
 	// The fitted ACES curve of the temporary tonemap pass (Tonemap.frag).
 	float TonemapAces(float x)
 	{
@@ -228,7 +110,7 @@ namespace
 		point.Light.Range = 0.0f;
 		point.Transform.Previous = point.Transform.Current = Place(glm::vec3(1.5f, 1.5f, 2.0f));
 		scene.PointLights.push_back(point);
-		scene.Environment.AmbientLuminance = 0.1f;
+		scene.Environment = fixture.AmbientSky(0.1f);
 		return scene;
 	}
 
@@ -590,12 +472,13 @@ TEST_CASE("Renderer: a lit plane has the luminance the BRDF gives" * doctest::te
 	}
 	SUBCASE("uniform ambient light")
 	{
-		scene.Environment.AmbientLuminance = 0.5f;
+		scene.Environment = fixture.AmbientSky(0.5f);
 		fixture.Render(scene, view);
-		// Lambert reflects the radiance times the albedo; the specular part adds Karis' fit, about 0.04 here.
+		// A white furnace: what a white surface does not reflect it scatters, so it returns the sky's luminance
+		// times its albedo (the specular part keeps the energy it takes from the diffuse one).
 		const float luminance = centerLuminance().r / exposure;
-		CHECK(luminance > 0.5f);
-		CHECK(luminance < 0.5f * 1.06f);
+		CHECK(luminance > 0.5f * 0.98f);
+		CHECK(luminance < 0.5f * 1.02f);
 	}
 	SUBCASE("emissive")
 	{
@@ -685,9 +568,12 @@ TEST_CASE("Renderer: a textured glTF model from a world matches its golden image
 	auto extraction = CreateScope<RenderExtractionSystem>();
 	RenderExtractionSystem& extractor = *extraction;
 	REQUIRE(world.GetScheduler().AddSystem(std::move(extraction)).HasValue());
-	RenderEnvironment environment;
-	environment.AmbientLuminance = 0.3f;
-	extractor.SetEnvironment(environment);
+	const RenderEnvironment sky = fixture.AmbientSky(0.3f);
+	Entity environment = world.CreateEntity("Environment");
+	EnvironmentComponent& lighting = environment.AddComponent<EnvironmentComponent>();
+	lighting.Environment = sky.Map;
+	lighting.Intensity = sky.Intensity;
+	lighting.SkyboxVisible = sky.SkyboxVisible;
 
 	Entity crate = world.CreateEntity("Crate");
 	crate.AddComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(15.0f), glm::vec3(1, 0, 0));
@@ -767,7 +653,7 @@ TEST_CASE("Renderer: alpha-masked and blended materials match their golden image
 			{ fixture.AddMaterial(blended) }));
 	}
 	scene.DirectionalLights.push_back(MakeSun(glm::vec3(0.2f, -0.3f, -1.0f), 1.5f));
-	scene.Environment.AmbientLuminance = 0.25f;
+	scene.Environment = fixture.AmbientSky(0.25f);
 
 	CameraComponent camera;
 	camera.VerticalFOV = 50.0f;
@@ -791,7 +677,7 @@ TEST_CASE("Renderer: debug lines and engine shapes match their golden image" * d
 	bulb.Light.Range = 0.6f;
 	bulb.Transform.Previous = bulb.Transform.Current = Place(glm::vec3(-1.2f, 0.9f, 0.0f));
 	scene.PointLights.push_back(bulb);
-	scene.Environment.AmbientLuminance = 0.3f;
+	scene.Environment = fixture.AmbientSky(0.3f);
 
 	DebugDrawList lines;
 	// A red line through the cube: hidden where the cube covers it. A green one over everything.
@@ -920,7 +806,7 @@ TEST_CASE("Renderer: mirrored transforms keep their front faces" * doctest::test
 	// the mirrored sphere would show its inside.
 	RenderScene scene;
 	scene.DirectionalLights.push_back(MakeSun(glm::vec3(0.0f, -1.0f, -1.0f), 2.0f));
-	scene.Environment.AmbientLuminance = 0.2f;
+	scene.Environment = fixture.AmbientSky(0.2f);
 	CameraComponent camera;
 	camera.VerticalFOV = 30.0f;
 	const RenderView view = MakeView(glm::vec3(0.0f, 1.0f, 4.0f), glm::vec3(0.0f), camera, 1.0f);

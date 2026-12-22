@@ -4,6 +4,7 @@
 
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
+#include "Gambit/Renderer/EnvironmentMap.h"
 
 #include <atomic>
 
@@ -18,6 +19,40 @@ namespace Gambit
 		}
 
 		// Unique across extraction systems, so a renderer that moves to another world notices. Presentation state.
+		// The scene's environment: the component of the active entity with the smallest UUID, else the project's
+		// default. A component that names none gets the default or, without one, the built-in sky.
+		RenderEnvironment ExtractEnvironment(World& world, const RenderingSettings& rendering)
+		{
+			const EnvironmentComponent* chosen = nullptr;
+			UUID chosenEntity;
+			for (auto [handle, id, environment] : world.View<IDComponent, EnvironmentComponent>().each())
+			{
+				if (chosen == nullptr || id.ID < chosenEntity)
+				{
+					chosen = &environment;
+					chosenEntity = id.ID;
+				}
+			}
+			RenderEnvironment result;
+			result.Map = rendering.Environment;
+			if (chosen != nullptr)
+			{
+				if (chosen->Environment.IsValid())
+				{
+					result.Map = chosen->Environment;
+				}
+				else if (!result.Map.IsValid())
+				{
+					result.Map = EnvironmentMap::SkyHandle;
+				}
+				result.Intensity = chosen->Intensity;
+				result.Rotation = chosen->Rotation;
+				result.SkyboxVisible = chosen->SkyboxVisible;
+				result.SkyboxBlur = chosen->SkyboxBlur;
+			}
+			return result;
+		}
+
 		uint64_t NextHistoryEpoch() noexcept
 		{
 			static std::atomic<uint64_t> s_Epoch = 0;
@@ -63,7 +98,7 @@ namespace Gambit
 		m_Scene.Tick = world.GetTick();
 		m_Scene.Time = world.GetTime();
 		m_Scene.PreviousTime = m_PreviousTime.value_or(m_Scene.Time);
-		m_Scene.Environment = m_Environment;
+		m_Scene.Environment = ExtractEnvironment(world, m_Rendering);
 		m_Scene.HistoryEpoch = m_HistoryEpoch;
 		m_Scene.Rendering = m_Rendering;
 

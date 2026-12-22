@@ -26,6 +26,7 @@ namespace Gambit
 	class GraphicsDevice;
 	class MeshPipelines;
 	class RenderResources;
+	class SkyboxPass;
 	class TonemapPass;
 
 	// What one SceneRenderer::Render call drew.
@@ -51,8 +52,10 @@ namespace Gambit
 	// Renders views of a RenderScene (D-032): never the World. Each Render call records and submits one command list:
 	//
 	//     DepthPrepass  (opaque + masked draws)            -> view depth (D32, reversed: 1 near, 0 far)
-	//     ForwardPass   (opaque + masked, then blended     -> HDR scene color (RGBA16F, pre-exposed luminance)
-	//                    back to front; lights, ambient)
+	//     ForwardPass   (opaque + masked draws)            -> HDR scene color (RGBA16F, pre-exposed luminance);
+	//                                                         punctual lights and image-based light
+	//     SkyboxPass    (where no surface is)              -> the environment as the background
+	//     ForwardPass   (blended draws, back to front)     -> over both
 	//     TonemapPass   (temporary until T09's post chain) -> the target's color attachment
 	//     DebugLinePass (scene debug lines, engine shapes) -> the target, depth-tested against the view depth
 	//
@@ -117,7 +120,12 @@ namespace Gambit
 			bool collectBounds, SceneRenderStats& stats);
 		[[nodiscard]] Result<uint64_t> Record(
 			const RenderView& view, const ViewTargets& targets, nvrhi::IFramebuffer* target,
-			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights);
+			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox);
+		// Fills the environment's constants and binds its cubemap; true when the skybox is to be drawn.
+		[[nodiscard]] Result<bool> PrepareEnvironment(
+			const RenderScene& scene, const RenderView& view, float exposure, Gpu::FrameConstants& constants);
+		// The frame binding set with `cube` as the environment's cubemap (kept while the cube stays the same).
+		[[nodiscard]] Result<void> BindEnvironment(nvrhi::ITexture* cube);
 
 		GraphicsDevice& m_Device;
 		AssetManager& m_Assets;
@@ -127,9 +135,14 @@ namespace Gambit
 		nvrhi::BufferHandle m_FrameConstants;
 		nvrhi::BufferHandle m_LightBuffer;
 		nvrhi::BindingSetHandle m_FrameBindingSet;
+		nvrhi::ITexture* m_BoundCube = nullptr; // the cubemap of m_FrameBindingSet, which keeps it alive
+		nvrhi::TextureHandle m_BrdfLut;
+		nvrhi::TextureHandle m_BlackCube; // bound when there is no environment
+		nvrhi::SamplerHandle m_EnvironmentSampler;
 		Scope<MeshPipelines> m_Pipelines;
 		Scope<DepthPrepass> m_DepthPrepass;
 		Scope<ForwardPass> m_ForwardPass;
+		Scope<SkyboxPass> m_SkyboxPass;
 		Scope<TonemapPass> m_TonemapPass;
 		Scope<DebugLinePass> m_DebugLinePass;
 

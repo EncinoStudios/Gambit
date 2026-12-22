@@ -16,13 +16,16 @@ namespace Gambit::Gpu
 		glm::mat4 Projection{ 1.0f };
 		glm::mat4 ViewProjection{ 1.0f };
 		glm::vec4 CameraPosition{ 0.0f };
-		glm::vec4 AmbientRadiance{ 0.0f };
+		glm::mat4 SkyFromClip{ 1.0f };
+		glm::vec4 Environment{ 0.0f }; // x: intensity times exposure, y: cos(rotation), z: sin, w: last level
+		glm::vec4 Skybox{ 0.0f };      // x: level the skybox shows
+		glm::vec4 Irradiance[9] = {};  // IrradianceSH9 of the environment
 		float Exposure = 1.0f;
 		float Time = 0.0f;
 		uint32_t LightCount = 0;
 		uint32_t Padding = 0;
 	};
-	static_assert(sizeof(FrameConstants) == 240);
+	static_assert(sizeof(FrameConstants) == 464);
 
 	enum class LightType : uint32_t
 	{
@@ -76,6 +79,9 @@ namespace Gambit::Gpu
 	inline constexpr uint32_t FrameConstantsSlot = 0;
 	inline constexpr uint32_t LightsSlot = 1;
 	inline constexpr uint32_t DrawConstantsSlot = 2;
+	inline constexpr uint32_t EnvironmentCubeSlot = 3;
+	inline constexpr uint32_t BrdfLutSlot = 4;
+	inline constexpr uint32_t EnvironmentSamplerSlot = 5;
 	inline constexpr uint32_t MaterialConstantsSlot = 0;
 	// Texture n of a material (base color, metallic-roughness, normal, occlusion, emissive) is at 1 + 2n, its sampler
 	// at 2 + 2n.

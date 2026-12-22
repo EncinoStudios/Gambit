@@ -44,18 +44,6 @@ vec3 EvaluateBRDF(vec3 N, vec3 V, vec3 L, vec3 diffuseColor, vec3 f0, float roug
 	return (diffuse + specular) * NoL;
 }
 
-// Karis' analytic fit of the split-sum environment BRDF (f0 * A + B), for the uniform ambient light until
-// image-based lighting (T09) brings the real lookup table.
-vec3 EnvironmentBRDFApprox(vec3 f0, float roughness, float NoV)
-{
-	const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-	const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-	vec4 r = roughness * c0 + c1;
-	float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
-	vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
-	return f0 * ab.x + ab.y;
-}
-
 // Inverse-square falloff that fades to zero at `range` (Karis); range 0 is unlimited.
 float DistanceAttenuation(float distanceSquared, float range)
 {

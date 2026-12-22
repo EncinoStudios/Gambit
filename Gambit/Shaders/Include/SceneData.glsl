@@ -14,7 +14,11 @@ layout(set = 0, binding = 0) uniform FrameConstants
 	mat4 Projection;
 	mat4 ViewProjection;
 	vec4 CameraPosition;  // xyz: world position of the eye
-	vec4 AmbientRadiance; // rgb: luminance of the uniform ambient light (cd/m^2), pre-exposed
+	mat4 SkyFromClip;     // clip space to directions from the eye
+	vec4 Environment;     // x: luminance of an environment value of 1, pre-exposed; y, z: cos, sin of its yaw;
+	                      // w: the prefiltered cubemap's last level
+	vec4 Skybox;          // x: the level the skybox shows
+	vec4 Irradiance[9];   // the environment's irradiance / pi as spherical harmonics (EnvironmentMap.h)
 	float Exposure;       // multiplies every luminance: 1 / (1.2 * 2^EV100)
 	float Time;           // seconds of simulated time
 	uint LightCount;
@@ -35,6 +39,18 @@ layout(std430, set = 0, binding = 1) readonly buffer LightBuffer
 {
 	GpuLight Lights[];
 } u_Lights;
+
+layout(set = 0, binding = 3) uniform textureCube u_EnvironmentCube; // prefiltered, level = roughness
+layout(set = 0, binding = 4) uniform texture2D u_BrdfLut;
+layout(set = 0, binding = 5) uniform sampler u_EnvironmentSampler;
+
+// A world direction in the environment's own frame (turned back by its yaw).
+vec3 ToEnvironment(vec3 direction)
+{
+	float c = u_Frame.Environment.y;
+	float s = u_Frame.Environment.z;
+	return vec3(c * direction.x - s * direction.z, direction.y, s * direction.x + c * direction.z);
+}
 
 layout(push_constant) uniform DrawConstants
 {

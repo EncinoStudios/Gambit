@@ -69,5 +69,20 @@ namespace Gambit
 			.Field(
 				"OuterConeAngle", &SpotLightComponent::OuterConeAngle, Attr::Range{ 0.0, 89.0 },
 				Attr::Tooltip{ "Degrees from the axis where the light has faded out" });
+
+		registry.RegisterComponent<EnvironmentComponent>("Environment")
+			.Field(
+				"Environment", &EnvironmentComponent::Environment, Attr::AssetType{ "Environment" },
+				Attr::Tooltip{ "An .hdr environment; null for the project's default or the built-in sky" })
+			.Field(
+				"Intensity", &EnvironmentComponent::Intensity, Attr::Range{ 0.0, 1000000.0 },
+				Attr::Tooltip{ "cd/m^2 of a value of 1 in the environment" })
+			.Field(
+				"Rotation", &EnvironmentComponent::Rotation, Attr::Range{ -360.0, 360.0 },
+				Attr::Tooltip{ "Degrees about +Y" })
+			.Field("SkyboxVisible", &EnvironmentComponent::SkyboxVisible)
+			.Field(
+				"SkyboxBlur", &EnvironmentComponent::SkyboxBlur, Attr::Range{ 0.0, 1.0 },
+				Attr::Tooltip{ "0 sharp, 1 fully blurred" });
 	}
 }

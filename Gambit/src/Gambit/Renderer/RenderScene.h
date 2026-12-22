@@ -65,12 +65,14 @@ namespace Gambit
 		SpotLightComponent Light;
 	};
 
-	// Scene-wide lighting that is not a light entity. A uniform ambient light until image-based lighting replaces it
-	// (T09).
+	// The environment of a scene (D-048): the sky around it and the image-based light it sheds.
 	struct RenderEnvironment
 	{
-		glm::vec3 AmbientColor{ 1.0f }; // linear RGB
-		float AmbientLuminance = 0.0f;  // cd/m^2 of the uniform sky that lights everything from all directions
+		AssetHandle Map; // an Environment asset; null: no sky and no light from all around
+		float Intensity = DefaultEnvironmentIntensity;
+		float Rotation = 0.0f; // degrees about +Y
+		bool SkyboxVisible = true;
+		float SkyboxBlur = 0.0f; // 0..1
 	};
 
 	// What the renderer needs to know about a world, copied from its components by the RenderExtractionSystem (D-032).

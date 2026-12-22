@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace Gambit
 {
@@ -50,7 +51,13 @@ namespace Gambit
 		glm::mat4 View{ 1.0f };                         // world to view space (looking along -Z)
 		glm::mat4 Projection{ 1.0f };                   // view to clip space, reversed depth (MakeProjection)
 		glm::vec4 ClearColor{ 0.0f, 0.0f, 0.0f, 1.0f }; // linear RGBA behind everything
-		float ExposureEV100 = 15.0f;
+		float ExposureEV100 = 15.0f;                    // when Post does not say otherwise
+		// The post-processing (D-049); without it: ExposureEV100, the project's tonemapper, no bloom, no grading.
+		std::optional<PostProcessComponent> Post;
+		// The view jumped (a cut): adapt to what it shows now instead of from what it showed before.
+		bool ResetHistory = false;
+		// Seconds since the view's last frame, for adaptation; measured when not given.
+		std::optional<float> DeltaTime;
 		bool DrawDebugLines = true; // the scene's debug lines
 		DebugShapes Shapes = DebugShapes::None;
 

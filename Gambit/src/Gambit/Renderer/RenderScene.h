@@ -8,6 +8,7 @@
 #include "Gambit/Renderer/DebugDraw.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace Gambit
@@ -31,6 +32,8 @@ namespace Gambit
 		RenderTransform Transform; // camera to world
 		CameraComponent Camera;
 		float ExposureEV100 = 15.0f; // what this camera is exposed with (D-046)
+		// The camera's own post-processing, else the scene's global one.
+		std::optional<PostProcessComponent> Post{};
 	};
 
 	struct RenderDrawItem
@@ -85,6 +88,8 @@ namespace Gambit
 		std::vector<RenderPointLight> PointLights;
 		std::vector<RenderSpotLight> SpotLights;
 		RenderEnvironment Environment;
+		// The post-processing of cameras without their own, for views that are not made from a scene camera.
+		std::optional<PostProcessComponent> Post{};
 		std::vector<DebugLine> DebugLines;
 		uint64_t Tick = 0;         // the world's tick when it was extracted
 		double Time = 0.0;         // the world's simulated seconds when it was extracted

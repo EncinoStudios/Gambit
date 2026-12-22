@@ -57,6 +57,7 @@ namespace Gambit
 	void RenderScene::Clear()
 	{
 		Cameras.clear();
+		Post.reset();
 		DrawItems.clear();
 		DirectionalLights.clear();
 		PointLights.clear();

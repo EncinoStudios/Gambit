@@ -468,8 +468,8 @@ TEST_CASE("Renderer: engine debug shapes outline lights and camera frusta")
 TEST_CASE("Renderer: render components are reflected and round-trip through scene files")
 {
 	EngineTypes types;
-	constexpr std::array<const char*, 6> Names = { "MeshRenderer", "Camera",    "DirectionalLight",
-		                                           "PointLight",   "SpotLight", "Environment" };
+	constexpr std::array<const char*, 7> Names = { "MeshRenderer", "Camera",      "DirectionalLight", "PointLight",
+		                                           "SpotLight",    "Environment", "PostProcess" };
 	for (const char* name : Names)
 	{
 		CAPTURE(name);
@@ -618,4 +618,36 @@ TEST_CASE("Renderer: extraction gives cameras the project's exposure")
 	world.Scene.Tick(Tick60);
 	CHECK(scene.Rendering.ExposureEV100 == 9.5f);
 	CHECK(RenderView::FromCamera(scene.Cameras[0], 1.0f, 1.0f).ExposureEV100 == 9.5f);
+}
+
+TEST_CASE("Renderer: extraction gives each camera its post-processing or the global one")
+{
+	ExtractionWorld world;
+	const auto addCamera = [&](uint64_t id) {
+		Entity camera = world.Scene.CreateEntityWithUUID(UUID(id), "Camera");
+		camera.AddComponent<TransformComponent>();
+		camera.AddComponent<CameraComponent>();
+		return camera;
+	};
+	const Entity plain = addCamera(1);
+	Entity own = addCamera(2);
+	own.AddComponent<PostProcessComponent>().Contrast = 1.5f;
+	world.Scene.Tick(Tick60);
+	// A camera's component is not global: the other camera and views of their own get none.
+	CHECK_FALSE(world.Extraction->GetRenderScene().Post.has_value());
+	CHECK_FALSE(world.Extraction->GetRenderScene().Cameras[0].Post.has_value());
+
+	// Of the entities without a camera the one with the smallest UUID is the global volume.
+	world.Scene.CreateEntityWithUUID(UUID(9), "Later").AddComponent<PostProcessComponent>().Saturation = 0.5f;
+	world.Scene.CreateEntityWithUUID(UUID(8), "Global").AddComponent<PostProcessComponent>().Saturation = 0.25f;
+	world.Scene.Tick(Tick60);
+	const RenderScene& scene = world.Extraction->GetRenderScene();
+	REQUIRE(scene.Post.has_value());
+	CHECK(scene.Post->Saturation == 0.25f);
+	REQUIRE(scene.Cameras.size() == 2);
+	CHECK(scene.Cameras[0].Post->Saturation == 0.25f);
+	CHECK(scene.Cameras[1].Post->Saturation == 1.0f);
+	CHECK(scene.Cameras[1].Post->Contrast == 1.5f);
+	CHECK(RenderView::FromCamera(scene.Cameras[1], 1.0f, 1.0f).Post->Contrast == 1.5f);
+	CHECK(plain.IsValid());
 }

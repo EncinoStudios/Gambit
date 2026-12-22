@@ -5,12 +5,12 @@
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/RHI/GraphicsDevice.h"
 #include "Gambit/RHI/PipelineUtils.h"
+#include "Gambit/Renderer/Passes/AutoExposurePass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
 #include "Gambit/Renderer/Passes/DepthPrepass.h"
 #include "Gambit/Renderer/Passes/ForwardPass.h"
 #include "Gambit/Renderer/Passes/MeshPipelines.h"
 #include "Gambit/Renderer/Passes/SkyboxPass.h"
-#include "Gambit/Renderer/Passes/TonemapPass.h"
 #include "Gambit/Renderer/RenderResources.h"
 
 namespace Gambit
@@ -21,6 +21,11 @@ namespace Gambit
 		constexpr float MaxDebugFrustumDepth = 100.0f;
 		// Above this angle a spot light's cone is a hemisphere: tan() and the cone shape degenerate.
 		constexpr float MaxSpotAngle = 89.0f;
+		// Auto exposure measures what it has not yet decided, so the scene is pre-exposed for dim-to-bright content
+		// that half floats hold well.
+		constexpr float AutoPreExposureEV100 = 10.0f;
+		// A frame that took longer (a stall, a hidden window) adapts no further than this.
+		constexpr float MaxAdaptationStep = 1.0f;
 
 		glm::vec3 GetPosition(const glm::mat4& transform)
 		{
@@ -160,6 +165,8 @@ namespace Gambit
 		m_DepthPrepass = CreateScope<DepthPrepass>(*m_Pipelines);
 		m_ForwardPass = CreateScope<ForwardPass>(*m_Pipelines);
 		m_SkyboxPass = CreateScope<SkyboxPass>(device, m_FrameLayout);
+		m_AutoExposurePass = CreateScope<AutoExposurePass>(device);
+		m_BloomPass = CreateScope<BloomPass>(device);
 		m_TonemapPass = CreateScope<TonemapPass>(device);
 		m_DebugLinePass = CreateScope<DebugLinePass>(device);
 	}
@@ -227,7 +234,7 @@ namespace Gambit
 		return found != m_Targets.end() ? &found->Targets : nullptr;
 	}
 
-	Result<ViewTargets*> SceneRenderer::AcquireTargets(uint64_t viewId, glm::uvec2 size)
+	Result<SceneRenderer::TargetSlot*> SceneRenderer::AcquireTargets(uint64_t viewId, glm::uvec2 size)
 	{
 		// The targets of views that stopped rendering go (the GPU keeps them until the frames using them are done).
 		std::erase_if(m_Targets, [this, viewId](const TargetSlot& slot) {
@@ -237,7 +244,7 @@ namespace Gambit
 		if (found != m_Targets.end() && found->Targets.Size == size)
 		{
 			found->LastUsed = m_RenderCount;
-			return &found->Targets;
+			return &*found;
 		}
 
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
@@ -270,15 +277,119 @@ namespace Gambit
 		{
 			return Error::Format("NVRHI could not create the {}x{} view framebuffers (see the log)", size.x, size.y);
 		}
+		// The exposure carries over a resize; everything else is made for the new size.
+		nvrhi::BufferHandle exposure = found != m_Targets.end() ? found->Exposure : nullptr;
+		if (!exposure)
+		{
+			exposure = device.createBuffer(nvrhi::BufferDesc()
+			                                   .setByteSize(sizeof(float))
+			                                   .setStructStride(sizeof(float))
+			                                   .setCanHaveUAVs(true)
+			                                   .setInitialState(nvrhi::ResourceStates::ShaderResource)
+			                                   .setKeepInitialState(true)
+			                                   .setDebugName("Exposure"));
+			if (!exposure)
+			{
+				return Error("NVRHI could not create the view's exposure buffer (see the log)");
+			}
+		}
+		ViewPost post;
+		Result<BloomChain> bloom = m_BloomPass->CreateChain(targets.SceneColor, exposure);
+		if (!bloom)
+		{
+			return bloom.GetError();
+		}
+		post.Bloom = std::move(*bloom);
+		Result<nvrhi::BindingSetHandle> tonemap =
+			m_TonemapPass->CreateBindings(targets.SceneColor, post.Bloom.GetResult(), exposure);
+		if (!tonemap)
+		{
+			return tonemap.GetError();
+		}
+		post.TonemapBindings = *tonemap;
+		Result<nvrhi::BindingSetHandle> adapt = m_AutoExposurePass->CreateBindings(targets.SceneColor, exposure);
+		if (!adapt)
+		{
+			return adapt.GetError();
+		}
+		post.ExposureBindings = *adapt;
+
 		if (found == m_Targets.end())
 		{
-			m_Targets.push_back({ viewId, {}, m_RenderCount });
+			m_Targets.push_back({});
 			found = std::prev(m_Targets.end());
+			found->ViewId = viewId;
 		}
 		// A resized view replaces its targets.
 		found->Targets = std::move(targets);
+		found->Post = std::move(post);
+		found->Exposure = std::move(exposure);
 		found->LastUsed = m_RenderCount;
-		return &found->Targets;
+		return &*found;
+	}
+
+	SceneRenderer::PostFrame
+	SceneRenderer::PreparePost(const RenderScene& scene, const RenderView& view, TargetSlot& slot)
+	{
+		const PostProcessComponent* settings = view.Post ? &*view.Post : nullptr;
+		PostFrame frame;
+		TonemapSettings& tonemap = frame.Tonemap;
+		tonemap.Operator = scene.Rendering.Tonemap;
+		tonemap.PreExposureEV100 = view.ExposureEV100;
+		if (settings != nullptr)
+		{
+			if (settings->Exposure == ExposureMode::Manual)
+			{
+				tonemap.PreExposureEV100 = settings->ExposureEV100;
+			}
+			frame.AutoExposure = settings->Exposure == ExposureMode::Auto;
+			if (settings->OverrideTonemapper)
+			{
+				tonemap.Operator = settings->Tonemap;
+			}
+			tonemap.ExposureCompensation = settings->ExposureCompensation;
+			tonemap.BloomIntensity = settings->BloomIntensity;
+			tonemap.Contrast = settings->Contrast;
+			tonemap.Saturation = settings->Saturation;
+			tonemap.Temperature = settings->Temperature;
+			tonemap.Tint = settings->Tint;
+		}
+
+		const auto now = std::chrono::steady_clock::now();
+		const float elapsed = view.DeltaTime
+			? *view.DeltaTime
+			: (slot.LastFrame ? std::chrono::duration<float>(now - *slot.LastFrame).count() : 0.0f);
+		slot.LastFrame = now;
+		if (frame.AutoExposure)
+		{
+			frame.MinEV100 = std::min(settings->AutoMinEV100, settings->AutoMaxEV100);
+			frame.MaxEV100 = std::max(settings->AutoMinEV100, settings->AutoMaxEV100);
+			tonemap.PreExposureEV100 = std::clamp(AutoPreExposureEV100, frame.MinEV100, frame.MaxEV100);
+			const bool continuing = slot.Adapting && !view.ResetHistory && slot.HistoryEpoch == scene.HistoryEpoch;
+			const float step = std::clamp(elapsed, 0.0f, MaxAdaptationStep);
+			frame.Restart = !continuing;
+			frame.Blend = continuing ? 1.0f - std::exp(-step * std::max(settings->AdaptationSpeed, 0.0f)) : 1.0f;
+		}
+		slot.Adapting = frame.AutoExposure;
+		slot.HistoryEpoch = scene.HistoryEpoch;
+		return frame;
+	}
+
+	Result<float> SceneRenderer::ReadExposureEV100(uint64_t viewId)
+	{
+		const auto found = std::ranges::find(m_Targets, viewId, &TargetSlot::ViewId);
+		if (found == m_Targets.end())
+		{
+			return Error("the view was not rendered recently");
+		}
+		Result<Buffer> bytes = m_Device.ReadbackBuffer(found->Exposure, 0, sizeof(float));
+		if (!bytes)
+		{
+			return bytes.GetError();
+		}
+		float value = 0.0f;
+		std::memcpy(&value, bytes->Data(), sizeof(value));
+		return value;
 	}
 
 	PackedLights
@@ -532,11 +643,12 @@ namespace Gambit
 		++m_RenderCount;
 		m_Resources->BeginFrame();
 		const glm::uvec2 size(targetInfo.width, targetInfo.height);
-		Result<ViewTargets*> targets = AcquireTargets(view.ViewId, size);
-		if (!targets)
+		Result<TargetSlot*> slot = AcquireTargets(view.ViewId, size);
+		if (!slot)
 		{
-			return targets.GetError();
+			return slot.GetError();
 		}
+		const PostFrame post = PreparePost(scene, view, **slot);
 
 		SceneRenderStats stats;
 		const glm::mat4 viewProjection = view.Projection * view.View;
@@ -544,7 +656,7 @@ namespace Gambit
 		const bool showBounds = HasFlag(view.Shapes, DebugShapes::Bounds);
 		BuildDrawList(scene, view, alpha, frustum, showBounds, stats);
 
-		const float exposure = ExposureFromEV100(view.ExposureEV100);
+		const float exposure = ExposureFromEV100(post.Tonemap.PreExposureEV100);
 		const PackedLights lights = PackLights(scene, alpha, exposure, &frustum);
 		if (lights.Dropped != 0 && !m_ReportedLightOverflow)
 		{
@@ -584,7 +696,7 @@ namespace Gambit
 		m_Lines.insert(m_Lines.end(), m_ShapeLines.GetLines().begin(), m_ShapeLines.GetLines().end());
 		stats.DebugLines = static_cast<uint32_t>(m_Lines.size());
 
-		Result<uint64_t> triangles = Record(view, **targets, target, constants, lights.Lights, *skybox);
+		Result<uint64_t> triangles = Record(view, **slot, post, target, constants, lights.Lights, *skybox);
 		if (!triangles)
 		{
 			return triangles.GetError();
@@ -594,9 +706,10 @@ namespace Gambit
 	}
 
 	Result<uint64_t> SceneRenderer::Record(
-		const RenderView& view, const ViewTargets& targets, nvrhi::IFramebuffer* target,
+		const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
 		const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox)
 	{
+		const ViewTargets& targets = slot.Targets;
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
 		// The target's color with the view's depth, for the overlays that are depth tested. Made per call: targets
 		// such as back buffers must not be kept across frames.
@@ -639,7 +752,35 @@ namespace Gambit
 			{
 				return transparent.GetError();
 			}
-			if (Result<void> tonemapped = m_TonemapPass->Execute(commandList, targets.SceneColor, overlay); !tonemapped)
+			// Exposed with exactly what the scene was pre-exposed with, unless adapting carries it over. A new
+			// adaptation starts there too (an all black picture says nothing).
+			if (!post.AutoExposure || post.Restart)
+			{
+				commandList.writeBuffer(slot.Exposure, &post.Tonemap.PreExposureEV100, sizeof(float));
+			}
+			if (post.AutoExposure)
+			{
+				const AutoExposureSettings adaptation{ post.Tonemap.PreExposureEV100, post.MinEV100, post.MaxEV100,
+					                                   post.Blend };
+				if (Result<void> adapted =
+				        m_AutoExposurePass->Execute(commandList, slot.Post.ExposureBindings, targets.Size, adaptation);
+				    !adapted)
+				{
+					return adapted.GetError();
+				}
+			}
+			if (post.Tonemap.BloomIntensity > 0.0f)
+			{
+				if (Result<void> bloomed =
+				        m_BloomPass->Execute(commandList, slot.Post.Bloom, post.Tonemap.PreExposureEV100);
+				    !bloomed)
+				{
+					return bloomed.GetError();
+				}
+			}
+			if (Result<void> tonemapped =
+			        m_TonemapPass->Execute(commandList, slot.Post.TonemapBindings, post.Tonemap, overlay);
+			    !tonemapped)
 			{
 				return tonemapped.GetError();
 			}

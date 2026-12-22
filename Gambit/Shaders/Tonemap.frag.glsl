@@ -2,37 +2,62 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
 
-// A temporary output pass until the HDR post chain (T09): the fitted ACES curve (Narkowicz 2015) maps the pre-exposed
-// scene color to [0, 1], encoded as sRGB for UNORM targets (sRGB targets encode in hardware).
+// The output pass (D-049): exposes the pre-exposed scene color, mixes the bloom in, grades and tone maps it, and
+// encodes it as sRGB for UNORM targets (sRGB targets encode in hardware).
 
 #include "ColorSpace.glsl"
+#include "Exposure.glsl"
+#include "Tonemapping.glsl"
 
 layout(set = 0, binding = 0) uniform texture2D u_SceneColor;
+layout(set = 0, binding = 1) uniform texture2D u_Bloom;
+layout(set = 0, binding = 2) uniform sampler u_Sampler; // linear, clamped
+
+layout(std430, set = 0, binding = 3) readonly buffer ExposureBuffer
+{
+	float EV100;
+} u_Exposure;
 
 layout(push_constant) uniform TonemapConstants
 {
 	uint EncodeSrgb;
+	uint Operator;
+	float PreExposureEV100;
+	float ExposureCompensation;
+	float BloomIntensity;
+	float Contrast;
+	float Saturation;
+	float Temperature;
+	float Tint;
 } u_Tonemap;
 
 layout(location = 0) in vec2 v_UV;
 
 layout(location = 0) out vec4 o_Color;
 
-vec3 TonemapACESFitted(vec3 x)
-{
-	const float a = 2.51;
-	const float b = 0.03;
-	const float c = 2.43;
-	const float d = 0.59;
-	const float e = 0.14;
-	return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
+const float MiddleGrey = 0.18;
 
 void main()
 {
-	vec3 color = texelFetch(u_SceneColor, ivec2(gl_FragCoord.xy), 0).rgb;
-	// A NaN or infinity from a broken asset must not spread through later passes.
-	color = mix(color, vec3(0.0), bvec3(any(isnan(color)) || any(isinf(color))));
-	color = TonemapACESFitted(max(color, vec3(0.0)));
+	vec3 color = Sanitize(texelFetch(u_SceneColor, ivec2(gl_FragCoord.xy), 0).rgb);
+	if (u_Tonemap.BloomIntensity > 0.0)
+	{
+		vec3 bloom = Sanitize(textureLod(sampler2D(u_Bloom, u_Sampler), v_UV, 0.0).rgb);
+		color = mix(color, bloom, u_Tonemap.BloomIntensity);
+	}
+	color *= exp2(u_Tonemap.PreExposureEV100 - u_Exposure.EV100 + u_Tonemap.ExposureCompensation);
+
+	// White balance: warmer takes from blue and gives to red, a positive tint takes from green; a grey keeps its
+	// luminance.
+	vec3 balance = vec3(
+		1.0 + 0.25 * u_Tonemap.Temperature, 1.0 - 0.25 * u_Tonemap.Tint, 1.0 - 0.25 * u_Tonemap.Temperature);
+	color *= balance / Luminance(balance);
+	color = max(mix(vec3(Luminance(color)), color, u_Tonemap.Saturation), vec3(0.0));
+	if (u_Tonemap.Contrast != 1.0)
+	{
+		color = MiddleGrey * pow(color / MiddleGrey, vec3(u_Tonemap.Contrast));
+	}
+
+	color = Tonemap(u_Tonemap.Operator, color);
 	o_Color = vec4(u_Tonemap.EncodeSrgb != 0u ? LinearToSrgb(color) : color, 1.0);
 }

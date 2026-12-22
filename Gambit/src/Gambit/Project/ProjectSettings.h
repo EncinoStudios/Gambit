@@ -15,7 +15,10 @@ namespace Gambit
 	enum class Tonemapper : uint8_t
 	{
 		ACES,
-		KhronosPBRNeutral
+		KhronosPBRNeutral,
+		AgX,
+		Reinhard,
+		None // clamps: for looking at the values themselves
 	};
 
 	// The range of exposure values (EV100) that settings and components accept.

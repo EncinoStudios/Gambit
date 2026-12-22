@@ -6,13 +6,17 @@
 #include "Gambit/Math/Math.h"
 #include "Gambit/Renderer/DebugDraw.h"
 #include "Gambit/Renderer/GpuTypes.h"
+#include "Gambit/Renderer/Passes/BloomPass.h"
 #include "Gambit/Renderer/Passes/SceneDrawList.h"
+#include "Gambit/Renderer/Passes/TonemapPass.h"
 #include "Gambit/Renderer/RenderScene.h"
 #include "Gambit/Renderer/RenderView.h"
 
 #include <nvrhi/nvrhi.h>
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <vector>
@@ -20,6 +24,7 @@
 namespace Gambit
 {
 	class AssetManager;
+	class AutoExposurePass;
 	class DebugLinePass;
 	class DepthPrepass;
 	class ForwardPass;
@@ -27,7 +32,6 @@ namespace Gambit
 	class MeshPipelines;
 	class RenderResources;
 	class SkyboxPass;
-	class TonemapPass;
 
 	// What one SceneRenderer::Render call drew.
 	struct SceneRenderStats
@@ -56,7 +60,9 @@ namespace Gambit
 	//                                                         punctual lights and image-based light
 	//     SkyboxPass    (where no surface is)              -> the environment as the background
 	//     ForwardPass   (blended draws, back to front)     -> over both
-	//     TonemapPass   (temporary until T09's post chain) -> the target's color attachment
+	//     AutoExposure  (ExposureMode Auto: histogram)     -> the view's exposure buffer
+	//     BloomPass     (BloomIntensity > 0)               -> the view's bloom chain
+	//     TonemapPass   (exposure, bloom, grading, curve)  -> the target's color attachment
 	//     DebugLinePass (scene debug lines, engine shapes) -> the target, depth-tested against the view depth
 	//
 	// Draw items are interpolated between their previous and current tick with `alpha`, culled against the view
@@ -91,6 +97,10 @@ namespace Gambit
 		// Releases every view target (they are recreated on demand).
 		void ReleaseViewTargets() noexcept { m_Targets.clear(); }
 
+		// The EV100 the view's latest frame was shown with (before compensation), read back from the GPU, waiting for
+		// it: for tools and tests, not for every frame.
+		[[nodiscard]] Result<float> ReadExposureEV100(uint64_t viewId);
+
 		// The lights of `scene` at `alpha` for a view with this exposure, the point and spot lights with a range that
 		// lies outside `frustum` left out (when one is given), at most MaxLights (directional lights first).
 		[[nodiscard]] static PackedLights
@@ -101,15 +111,40 @@ namespace Gambit
 			const RenderScene& scene, DebugShapes shapes, float alpha, float aspectRatio, DebugDrawList& list);
 
 	private:
+		// What the post chain of a view reads and writes besides its targets.
+		struct ViewPost
+		{
+			BloomChain Bloom;
+			nvrhi::BindingSetHandle TonemapBindings;
+			nvrhi::BindingSetHandle ExposureBindings;
+		};
 		struct TargetSlot
 		{
 			uint64_t ViewId = 0;
 			ViewTargets Targets;
+			ViewPost Post;
 			uint64_t LastUsed = 0;
+			// What carries over from frame to frame: the exposure (one float) and what it adapted from.
+			nvrhi::BufferHandle Exposure;
+			bool Adapting = false; // the buffer holds an adapted exposure of the history below
+			uint64_t HistoryEpoch = 0;
+			std::optional<std::chrono::steady_clock::time_point> LastFrame;
+		};
+		// The post-processing of one frame of a view.
+		struct PostFrame
+		{
+			TonemapSettings Tonemap;
+			bool AutoExposure = false;
+			bool Restart = false; // adaptation has no history to continue
+			float MinEV100 = 0.0f;
+			float MaxEV100 = 0.0f;
+			float Blend = 1.0f;
 		};
 
 		// The targets of the view, made (again) when it has none of this size.
-		[[nodiscard]] Result<ViewTargets*> AcquireTargets(uint64_t viewId, glm::uvec2 size);
+		[[nodiscard]] Result<TargetSlot*> AcquireTargets(uint64_t viewId, glm::uvec2 size);
+		// What the view's post-processing does this frame, updating what it carries over.
+		[[nodiscard]] static PostFrame PreparePost(const RenderScene& scene, const RenderView& view, TargetSlot& slot);
 		// Fills m_Draws (and m_Bounds with the world bounds of the drawn submeshes when `collectBounds`).
 		void BuildDrawList(
 			const RenderScene& scene, const RenderView& view, float alpha, const Frustum& frustum, bool collectBounds,
@@ -119,7 +154,7 @@ namespace Gambit
 			std::span<const AssetHandle> materialOverrides, const RenderView& view, const Frustum& frustum,
 			bool collectBounds, SceneRenderStats& stats);
 		[[nodiscard]] Result<uint64_t> Record(
-			const RenderView& view, const ViewTargets& targets, nvrhi::IFramebuffer* target,
+			const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
 			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, bool skybox);
 		// Fills the environment's constants and binds its cubemap; true when the skybox is to be drawn.
 		[[nodiscard]] Result<bool> PrepareEnvironment(
@@ -143,6 +178,8 @@ namespace Gambit
 		Scope<DepthPrepass> m_DepthPrepass;
 		Scope<ForwardPass> m_ForwardPass;
 		Scope<SkyboxPass> m_SkyboxPass;
+		Scope<AutoExposurePass> m_AutoExposurePass;
+		Scope<BloomPass> m_BloomPass;
 		Scope<TonemapPass> m_TonemapPass;
 		Scope<DebugLinePass> m_DebugLinePass;
 

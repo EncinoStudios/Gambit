@@ -360,6 +360,12 @@ cd/m² (default 10000). One `Environment` component applies per scene: the activ
 component without an asset gets the project default or the built-in sky; a scene without a component gets the project
 default, and without that no environment. Environment values are clamped to 0..65504.
 
+**D-049 Post chain (T09).** Order: exposure, bloom, white balance, saturation, contrast, tonemapping, sRGB
+encoding. Bloom is threshold-free (13-tap downsamples, 3x3 tent upsamples, all levels weighted equally, mixed in by
+`BloomIntensity`). Auto exposure is a GPU histogram and GPU adaptation (no readback); it is presentation only and never
+enters the simulation or its hash. `PostProcess` on a camera applies to it, on an entity without a camera to all
+others; a camera's own replaces the global one as a whole. `Tonemapper` gained `AgX`, `Reinhard` and `None`.
+
 **D-060 Lua runtime and sandbox (T11).** Lua 5.4 is compiled from source as C++ (D-091; `lua::lua`: the core and the
 base, coroutine, math, string, table and utf8 libraries; no io, os, debug, package or `linit.c`).
 `Gambit/Scripting/LuaUser.h`, included by `lua.h` through `LUA_USER_H` everywhere, fixes the string hash seed (`luai_makeseed`) and the `table.sort` pivot

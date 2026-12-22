@@ -35,6 +35,7 @@ namespace Gambit
 		view.Projection = MakeProjection(camera.Camera, aspectRatio);
 		view.ClearColor = camera.Camera.ClearColor;
 		view.ExposureEV100 = camera.ExposureEV100;
+		view.Post = camera.Post;
 		return view;
 	}
 

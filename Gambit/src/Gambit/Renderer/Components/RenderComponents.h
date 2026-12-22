@@ -2,6 +2,7 @@
 
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Math/Math.h"
+#include "Gambit/Project/ProjectSettings.h"
 
 #include <cstdint>
 #include <numbers>
@@ -94,7 +95,35 @@ namespace Gambit
 		float SkyboxBlur = 0.0f;                       // 0 sharp, 1 as blurred as the roughest reflection
 	};
 
+	// How a camera finds its exposure.
+	enum class ExposureMode : uint8_t
+	{
+		Project, // the project's Rendering.ExposureEV100 (or what the view asks for)
+		Manual,  // the component's ExposureEV100
+		Auto     // measured from the picture and adapted over time (presentation only)
+	};
+
+	// The post-processing of a camera (D-049). On a camera's entity it applies to that camera; on an entity without a
+	// camera it applies to every camera that has none of its own (the one with the smallest UUID when there are more).
+	struct PostProcessComponent
+	{
+		ExposureMode Exposure = ExposureMode::Project;
+		float ExposureEV100 = 15.0f;       // Manual
+		float ExposureCompensation = 0.0f; // stops brighter, in every mode
+		float AutoMinEV100 = -4.0f;        // the range Auto stays in
+		float AutoMaxEV100 = 20.0f;
+		float AdaptationSpeed = 3.0f; // per second: the difference to the measured exposure shrinks by e^-speed
+		float BloomIntensity = 0.04f; // the share of the picture that is scattered; 0 turns bloom off
+		bool OverrideTonemapper = false;
+		Tonemapper Tonemap = Tonemapper::ACES; // with OverrideTonemapper; else the project's
+		float Contrast = 1.0f;                 // around middle grey
+		float Saturation = 1.0f;
+		float Temperature = 0.0f; // -1 cooler .. 1 warmer
+		float Tint = 0.0f;        // -1 greener .. 1 more magenta
+	};
+
 	// Registers the enum "ProjectionType" and the components "MeshRenderer", "Camera", "DirectionalLight",
-	// "PointLight", "SpotLight" and "Environment".
+	// "PointLight", "SpotLight", "Environment" and "PostProcess" and the enum "ExposureMode" (after "Tonemapper",
+	// which RegisterProjectTypes registers).
 	void RegisterRenderComponents(TypeRegistry& registry);
 }

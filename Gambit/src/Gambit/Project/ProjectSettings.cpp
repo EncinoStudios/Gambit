@@ -109,7 +109,10 @@ namespace Gambit
 	{
 		registry.RegisterEnum<Tonemapper>("Tonemapper")
 			.Value("ACES", Tonemapper::ACES)
-			.Value("KhronosPBRNeutral", Tonemapper::KhronosPBRNeutral);
+			.Value("KhronosPBRNeutral", Tonemapper::KhronosPBRNeutral)
+			.Value("AgX", Tonemapper::AgX)
+			.Value("Reinhard", Tonemapper::Reinhard)
+			.Value("None", Tonemapper::None);
 
 		registry.RegisterStruct<ProjectDirectories>("ProjectDirectories")
 			.Field("Assets", &ProjectDirectories::Assets, Attr::Tooltip{ "Imported assets with their .meta files" })

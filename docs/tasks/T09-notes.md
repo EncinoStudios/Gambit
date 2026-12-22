@@ -17,6 +17,8 @@ fetch script, docs.
   Karis' fit; checked by eye). HDRIs, `ATTRIBUTION.md` and `scripts/fetch_hdri.py` (+ its tests) already committed.
   `GB_UPDATE_GOLDEN=1` without a filter also rewrites `DMathReference.inl`: restore it.
   `quarry_01_1k.hdr` is not committed: no reachable source states its origin (studio_small_03 instead).
+- Checkpoint 4: `PostProcess` component, `AutoExposurePass`, `BloomPass`, extended `TonemapPass`; goldens
+  `Tonemapper*` and `RendererBloom` (checked by eye).
 
 ## Findings
 - Clang: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang`, then `cmake --build build/Clang -j 4` and

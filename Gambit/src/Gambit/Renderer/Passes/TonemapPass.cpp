@@ -12,6 +12,14 @@ namespace Gambit
 		struct TonemapConstants
 		{
 			uint32_t EncodeSrgb = 0;
+			uint32_t Operator = 0;
+			float PreExposureEV100 = 0.0f;
+			float ExposureCompensation = 0.0f;
+			float BloomIntensity = 0.0f;
+			float Contrast = 1.0f;
+			float Saturation = 1.0f;
+			float Temperature = 0.0f;
+			float Tint = 0.0f;
 		};
 	}
 
@@ -22,10 +30,14 @@ namespace Gambit
 			device,
 			MakeBindingLayoutDesc(
 				nvrhi::ShaderType::Pixel, 0,
-				{ nvrhi::BindingLayoutItem::Texture_SRV(0),
-		          nvrhi::BindingLayoutItem::PushConstants(1, sizeof(TonemapConstants)) }));
+				{ nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::Texture_SRV(1),
+		          nvrhi::BindingLayoutItem::Sampler(2), nvrhi::BindingLayoutItem::StructuredBuffer_SRV(3),
+		          nvrhi::BindingLayoutItem::PushConstants(4, sizeof(TonemapConstants)) }));
 		GB_CORE_VERIFY(layout.HasValue(), "{}", layout.GetError().Message);
 		m_Layout = *layout;
+		m_Sampler = device.GetNvrhiDevice()->createSampler(
+			nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::ClampToEdge));
+		GB_CORE_VERIFY(m_Sampler != nullptr, "NVRHI could not create a sampler");
 	}
 
 	bool TonemapPass::NeedsSrgbEncoding(nvrhi::Format format) noexcept
@@ -53,8 +65,19 @@ namespace Gambit
 		return m_Pipelines.back().second.Get();
 	}
 
-	Result<void>
-	TonemapPass::Execute(nvrhi::ICommandList& commandList, nvrhi::ITexture* sceneColor, nvrhi::IFramebuffer* output)
+	Result<nvrhi::BindingSetHandle>
+	TonemapPass::CreateBindings(nvrhi::ITexture* sceneColor, nvrhi::ITexture* bloom, nvrhi::IBuffer* exposure)
+	{
+		return CreateBindingSet(
+			m_Device, m_Layout,
+			{ nvrhi::BindingSetItem::Texture_SRV(0, sceneColor), nvrhi::BindingSetItem::Texture_SRV(1, bloom),
+		      nvrhi::BindingSetItem::Sampler(2, m_Sampler), nvrhi::BindingSetItem::StructuredBuffer_SRV(3, exposure),
+		      nvrhi::BindingSetItem::PushConstants(4, sizeof(TonemapConstants)) });
+	}
+
+	Result<void> TonemapPass::Execute(
+		nvrhi::ICommandList& commandList, nvrhi::IBindingSet* bindings, const TonemapSettings& settings,
+		nvrhi::IFramebuffer* output)
 	{
 		const nvrhi::FramebufferInfoEx& info = output->getFramebufferInfo();
 		if (info.colorFormats.size() != 1)
@@ -66,22 +89,18 @@ namespace Gambit
 		{
 			return pipeline.GetError();
 		}
-		if (m_BindingSet == nullptr || m_BoundSceneColor != sceneColor)
-		{
-			Result<nvrhi::BindingSetHandle> set = CreateBindingSet(
-				m_Device, m_Layout,
-				{ nvrhi::BindingSetItem::Texture_SRV(0, sceneColor),
-			      nvrhi::BindingSetItem::PushConstants(1, sizeof(TonemapConstants)) });
-			if (!set)
-			{
-				return set.GetError();
-			}
-			m_BindingSet = *set;
-			m_BoundSceneColor = sceneColor;
-		}
-		const TonemapConstants constants{ NeedsSrgbEncoding(info.colorFormats[0]) ? 1u : 0u };
+		TonemapConstants constants;
+		constants.EncodeSrgb = NeedsSrgbEncoding(info.colorFormats[0]) ? 1u : 0u;
+		constants.Operator = static_cast<uint32_t>(settings.Operator);
+		constants.PreExposureEV100 = settings.PreExposureEV100;
+		constants.ExposureCompensation = settings.ExposureCompensation;
+		constants.BloomIntensity = std::clamp(settings.BloomIntensity, 0.0f, 1.0f);
+		constants.Contrast = std::max(settings.Contrast, 0.0f);
+		constants.Saturation = std::max(settings.Saturation, 0.0f);
+		constants.Temperature = std::clamp(settings.Temperature, -1.0f, 1.0f);
+		constants.Tint = std::clamp(settings.Tint, -1.0f, 1.0f);
 		DrawFullscreenTriangle(
-			commandList, MakeGraphicsState(*pipeline, output).addBindingSet(m_BindingSet),
+			commandList, MakeGraphicsState(*pipeline, output).addBindingSet(bindings),
 			std::as_bytes(std::span(&constants, 1)));
 		return {};
 	}

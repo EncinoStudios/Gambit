@@ -90,8 +90,7 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
 `DepthPrepass` (opaque and masked draws → D32 depth, cleared to 0) → `ForwardPass` (opaque/masked against the prepass's
 depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed) → `SkyboxPass` (the environment where the depth is
-still empty) → `ForwardPass` again (blended draws back to front) → `TonemapPass`
-(temporary fitted ACES, sRGB-encoded for UNORM targets; T09 replaces it) → `DebugLinePass` (depth-tested lines, then
+still empty) → `ForwardPass` again (blended draws back to front) → the post chain (below) → `DebugLinePass` (depth-tested lines, then
 overlay lines, into the target with the view's depth). Each view id has view targets of its own (HDR scene color and
 depth, `FindViewTargets(viewId)`), sized like its target and replaced when that size changes; the targets of views not
 rendered for `TargetIdleRenders` renders are released, so an editor viewport and a game view can render in one frame.
@@ -117,6 +116,24 @@ else). Alpha: `Opaque` ignores alpha, `Mask` discards below `AlphaCutoff` in bot
 what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided materials
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
+
+## Post-processing (D-049)
+
+`AutoExposurePass` (only in `Auto` mode) → `BloomPass` (only with bloom) → `TonemapPass`: exposure, bloom mixed in,
+white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for UNORM targets.
+
+- **`PostProcess` component.** On a camera's entity it applies to that camera; on an entity without a camera to every
+  camera without its own (smallest UUID wins). Fields: `ExposureMode` (`Project`: the project's
+  `Rendering.ExposureEV100`; `Manual`: `ExposureEV100`; `Auto`), `ExposureCompensation` (stops brighter),
+  `AutoMinEV100`/`AutoMaxEV100`/`AdaptationSpeed`, `BloomIntensity` (0 = off), `OverrideTonemapper` + `Tonemapper`
+  (`ACES`, `AgX`, `KhronosPBRNeutral`, `Reinhard`, `None`), `Contrast`, `Saturation`, `Temperature`, `Tint`. Without the
+  component: project exposure and tonemapper, no bloom, no grading.
+- **Auto exposure** is presentation only and runs on the GPU: a log-luminance histogram, the mean of its 10th to 90th
+  percentile (black left out) shown as middle grey, approached by `1 - e^(-speed * dt)` per frame. It starts afresh on
+  the view's first frame, on `RenderView::ResetHistory` and when the scene's history is reset (`World:LoadScene`).
+  `RenderView::DeltaTime` overrides the measured frame time. In this mode the scene is pre-exposed at EV100 10 (within
+  the allowed range), and a camera's `ClearColor` is in those pre-exposed units.
+- `SceneRenderer::ReadExposureEV100(viewId)` reads the exposure back (tools and tests; it waits for the GPU).
 
 ## Environment lighting (D-048)
 

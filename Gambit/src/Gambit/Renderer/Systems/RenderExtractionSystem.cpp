@@ -53,6 +53,23 @@ namespace Gambit
 			return result;
 		}
 
+		// The post-processing for cameras without their own: that of the active entity without a camera that has the
+		// smallest UUID.
+		std::optional<PostProcessComponent> ExtractGlobalPost(World& world)
+		{
+			std::optional<PostProcessComponent> chosen;
+			UUID chosenEntity;
+			for (auto [handle, id, post] : world.View<IDComponent, PostProcessComponent>().each())
+			{
+				if ((!chosen || id.ID < chosenEntity) && !world.TryGetEntity(id.ID).HasComponent<CameraComponent>())
+				{
+					chosen = post;
+					chosenEntity = id.ID;
+				}
+			}
+			return chosen;
+		}
+
 		uint64_t NextHistoryEpoch() noexcept
 		{
 			static std::atomic<uint64_t> s_Epoch = 0;
@@ -102,11 +119,16 @@ namespace Gambit
 		m_Scene.HistoryEpoch = m_HistoryEpoch;
 		m_Scene.Rendering = m_Rendering;
 
+		m_Scene.Post = ExtractGlobalPost(world);
 		for (auto [handle, id, transform, camera] :
 		     world.View<IDComponent, WorldTransformComponent, CameraComponent>().each())
 		{
+			const Entity entity = world.TryGetEntity(id.ID);
+			const std::optional<PostProcessComponent> post = entity.HasComponent<PostProcessComponent>()
+				? std::optional(entity.GetComponent<PostProcessComponent>())
+				: m_Scene.Post;
 			m_Scene.Cameras.push_back(
-				{ id.ID, makeTransform(id.ID, transform.Matrix), camera, m_Rendering.ExposureEV100 });
+				{ id.ID, makeTransform(id.ID, transform.Matrix), camera, m_Rendering.ExposureEV100, post });
 		}
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())

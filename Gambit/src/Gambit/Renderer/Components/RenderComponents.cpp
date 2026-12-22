@@ -84,5 +84,34 @@ namespace Gambit
 			.Field(
 				"SkyboxBlur", &EnvironmentComponent::SkyboxBlur, Attr::Range{ 0.0, 1.0 },
 				Attr::Tooltip{ "0 sharp, 1 fully blurred" });
+
+		registry.RegisterEnum<ExposureMode>("ExposureMode")
+			.Value("Project", ExposureMode::Project)
+			.Value("Manual", ExposureMode::Manual)
+			.Value("Auto", ExposureMode::Auto);
+
+		const Attr::Range exposureRange{ MinExposureEV100, MaxExposureEV100 };
+		registry.RegisterComponent<PostProcessComponent>("PostProcess")
+			.Field("ExposureMode", &PostProcessComponent::Exposure)
+			.Field(
+				"ExposureEV100", &PostProcessComponent::ExposureEV100, exposureRange,
+				Attr::Tooltip{ "Manual exposure; 15 is bright daylight" })
+			.Field(
+				"ExposureCompensation", &PostProcessComponent::ExposureCompensation, Attr::Range{ -16.0, 16.0 },
+				Attr::Tooltip{ "Stops brighter" })
+			.Field("AutoMinEV100", &PostProcessComponent::AutoMinEV100, exposureRange)
+			.Field("AutoMaxEV100", &PostProcessComponent::AutoMaxEV100, exposureRange)
+			.Field(
+				"AdaptationSpeed", &PostProcessComponent::AdaptationSpeed, Attr::Range{ 0.0, 100.0 },
+				Attr::Tooltip{ "How fast auto exposure follows, per second" })
+			.Field(
+				"BloomIntensity", &PostProcessComponent::BloomIntensity, Attr::Range{ 0.0, 1.0 },
+				Attr::Tooltip{ "The share of the light that glows; 0 turns bloom off" })
+			.Field("OverrideTonemapper", &PostProcessComponent::OverrideTonemapper)
+			.Field("Tonemapper", &PostProcessComponent::Tonemap)
+			.Field("Contrast", &PostProcessComponent::Contrast, Attr::Range{ 0.0, 2.0 })
+			.Field("Saturation", &PostProcessComponent::Saturation, Attr::Range{ 0.0, 2.0 })
+			.Field("Temperature", &PostProcessComponent::Temperature, Attr::Range{ -1.0, 1.0 })
+			.Field("Tint", &PostProcessComponent::Tint, Attr::Range{ -1.0, 1.0 });
 	}
 }

@@ -27,7 +27,7 @@ namespace Gambit
 		template<typename E>
 		E CheckCode(const sol::object& value, std::string_view what, int64_t first, E count)
 		{
-			const std::optional<int64_t> code = Bindings::ToInteger(value);
+			const std::optional<int64_t> code = ToInteger(value);
 			if (!code.has_value() || *code < first || *code >= static_cast<int64_t>(count))
 			{
 				ThrowScriptError("Input: expected a {0} constant ({0}.<name>)", what);
@@ -52,7 +52,7 @@ namespace Gambit
 			{
 				return { 0, MaxGamepads };
 			}
-			const std::optional<int64_t> index = Bindings::ToInteger(value);
+			const std::optional<int64_t> index = ToInteger(value);
 			if (!index.has_value() || *index < 1 || *index > static_cast<int64_t>(MaxGamepads))
 			{
 				ThrowScriptError("Input: a gamepad is a number from 1 to {}, or nil for any", MaxGamepads);

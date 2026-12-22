@@ -1,10 +1,14 @@
 #include <doctest/doctest.h>
 
 #include "Scripting/ScriptTestSupport.h"
+#include "TestUtils/ProcessLocale.h"
+
+#include "Gambit/Scripting/LuaBindings.h"
 
 #include <array>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // What scripts must not be able to do (D-064): run for longer than their budget in a single call from the engine, use
@@ -62,6 +66,11 @@ TEST_CASE("Scripting: the watchdog counts the work of library functions that loo
 		Attack{ "compiling", "local s = '--' .. string.rep('x', 1e6) while true do load(s) end" },
 		Attack{ "copying strings", "local s = string.rep('x', 1e6) while true do local _ = s .. 'y' end" },
 		Attack{ "unpacking", "while true do pcall(table.unpack, {}, 1, 900000) end" },
+		Attack{ "formatting numbers", "while true do string.format('%99.99f', 1e308) end" },
+		Attack{ "looking up long names", "local v, s = Vec3(), string.rep('x', 1e6) while true do local _ = v[s] end" },
+		Attack{ "an enum of many names", "local names = {} for i = 1, 5000 do names[i] = 'N' .. i end Enum(names)" },
+		Attack{ "a component of many fields",
+		        "local fields = {} for i = 1, 5000 do fields['F' .. i] = 0.0 end Component('Wide', fields)" },
 	};
 	for (const Attack& attack : Attacks)
 	{
@@ -167,6 +176,7 @@ TEST_CASE(
 	ScriptFixture fixture;
 	ScriptEngineSpecification specification = fixture.MakeSpecification();
 	specification.Limits.MemoryBytes = size_t{ 6 } << 20;
+	specification.Limits.InstructionsPerCall = 1'000'000'000; // the full collections near the limit are work too
 	ScriptEngine& engine = fixture.Create(std::move(specification));
 	const Result<void> loaded = engine.LoadScript("Scripts/Main.lua", R"lua(
 local i = 0
@@ -281,6 +291,30 @@ return result
 		== ScriptValue(int64_t{ 100 }));
 }
 
+// Lua keeps the strings that the API gets as C strings in a small cache. Keyed by their addresses, it created a varying
+// number of string objects, and with it varying hashes for the objects created later.
+TEST_CASE("Scripting: the objects that Lua creates do not depend on the addresses of C strings")
+{
+	const auto run = [](bool sameAddress) {
+		ScriptFixture fixture;
+		lua_State* lua = fixture.Create().GetLuaState();
+		const std::string text = "a string that is too long for the table of interned strings of Lua";
+		std::vector<std::string> copies(64, text);
+		for (const std::string& copy : copies)
+		{
+			lua_pushstring(lua, sameAddress ? copies.front().c_str() : copy.c_str());
+			lua_pop(lua, 1);
+		}
+		const size_t used = fixture.Engine->GetMemoryUsage();
+		const std::vector<std::string> order =
+			Strings(fixture.Eval("local set, order = {}, {} for i = 1, 50 do set[{}] = i end "
+		                         "for _, index in pairs(set) do order[#order + 1] = tostring(index) end return order"));
+		REQUIRE(order.size() == 50);
+		return std::pair(used, order);
+	};
+	CHECK(run(true) == run(false));
+}
+
 TEST_CASE("Scripting: require and declarations work inside coroutines")
 {
 	ScriptFixture fixture;
@@ -352,5 +386,41 @@ TEST_CASE("Scripting: recursion through the engine's functions is an error" * do
 		fixture.Create();
 		CHECK(Contains(fixture.EvalError(attack.Code), "overflow"));
 		CHECK(fixture.Eval("return 1 + 1") == ScriptValue(int64_t{ 2 }));
+	}
+}
+
+TEST_CASE("Scripting: the locale of the process does not reach scripts")
+{
+	ScriptFixture fixture;
+	fixture.Create();
+	const auto evaluate = [&] {
+		return Strings(fixture.Eval(R"lua(
+local text = 1.5 .. "|" .. string.format("%.2f", 0.25) .. "|" .. tostring(tonumber("2.5")) .. "|"
+	.. tostring(tonumber("2,5")) .. "|" .. tostring(("\xE4"):match("%a")) .. "|" .. ("\xE4"):upper():byte()
+return { text, tostring("Z" < "a"), tostring(0 / 0), string.format("%f %g", 0 / 0, -(0 / 0)) }
+)lua"));
+	};
+	const std::vector<std::string> expected = { "1.5|0.25|2.5|nil|nil|228", "true", "nan", "nan nan" };
+	CHECK(evaluate() == expected);
+	const ProcessLocale german("de_DE.ISO-8859-1", "de_DE.ISO8859-1", "de_DE.UTF-8", "de-DE");
+	if (!german.IsSet())
+	{
+		MESSAGE("skipped: this machine has no German locale");
+		return;
+	}
+	CHECK(evaluate() == expected);
+}
+
+TEST_CASE("Scripting: an object of the engine is not taken for a table")
+{
+	ScriptFixture fixture;
+	fixture.Create();
+	for (const char* code : { "Enum(Vec3())", "Component('X', Vec3())", "System('X', Vec3())", "Test('X', ...)",
+	                          "Component('X', { A = Array(Vec3()) })", "Component('X', { A = Array(Int, Vec3()) })",
+	                          "(...):Spawn(Vec3())", "(...):Spawn('X', ...)", "(...):Spawn('X', { Health = Vec3() })",
+	                          "(...):Emit('X', ...)", "SortedPairs(Vec3())", "Table.Copy(Vec3())" })
+	{
+		INFO(code);
+		CHECK_FALSE(fixture.EvalError(code).empty());
 	}
 }

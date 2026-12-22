@@ -36,10 +36,12 @@ namespace Gambit
 
 		// The work of a declaration (CountScriptWork).
 		constexpr uint64_t DeclarationWork = 1000;
+		constexpr uint64_t FieldWork = 100;
 
-		void CheckLoading(ScriptEngine& engine, std::string_view function)
+		// `existing` declarations of the kind are searched for the name.
+		void CheckLoading(ScriptEngine& engine, std::string_view function, size_t existing)
 		{
-			CountScriptWork(engine, DeclarationWork);
+			CountScriptWork(engine, DeclarationWork + existing);
 			if (engine.IsLoadingFinished())
 			{
 				ThrowScriptError(
@@ -61,7 +63,7 @@ namespace Gambit
 			spec.Type = type;
 			spec.Default = value.get_type() == sol::type::lua_nil
 				? MakeZeroValue(type)
-				: Bindings::ConvertToField(engine, value, type, FieldType::None, spec.Attributes, name);
+				: ConvertToField(engine, value, type, FieldType::None, spec.Attributes, name);
 			return spec;
 		}
 
@@ -78,7 +80,7 @@ namespace Gambit
 			for (size_t index = 0; index < args.size(); ++index)
 			{
 				const sol::object part = args[index];
-				const FieldValue value = Bindings::ConvertToField(
+				const FieldValue value = ConvertToField(
 					engine, part, FieldType::Float, FieldType::None, {},
 					std::format("{} component {}", name, index + 1));
 				color[static_cast<int>(index)] = *std::get_if<float>(&value);
@@ -102,7 +104,7 @@ namespace Gambit
 			return spec;
 		}
 
-		ScriptFieldSpec MakeEnumSpec(const sol::table& names, sol::object defaultValue)
+		ScriptFieldSpec MakeEnumSpec(const sol::lua_table& names, sol::object defaultValue)
 		{
 			const std::optional<std::string> defaultName =
 				GetOptionalArgument<std::string>(defaultValue, "Enum: default", "the name of a value");
@@ -112,8 +114,10 @@ namespace Gambit
 			{
 				ThrowScriptError("Enum: expected a list of value names, such as Enum({{\"Idle\", \"Run\"}})");
 			}
+			ScriptEngine& engine = GetScriptEngine(names.lua_state());
 			for (size_t index = 1; index <= count; ++index)
 			{
+				CountScriptWork(engine, index); // the names before it are searched
 				const sol::object name = names.raw_get<sol::object>(index);
 				if (name.get_type() != sol::type::string || !TypeRegistry::IsValidName(name.as<std::string_view>()))
 				{
@@ -202,7 +206,7 @@ namespace Gambit
 			spec.Attributes.AssetType = element.Attributes.AssetType;
 			spec.Default = values.get_type() == sol::type::lua_nil
 				? MakeZeroValue(FieldType::Array, element.Type)
-				: Bindings::ConvertToField(engine, values, FieldType::Array, element.Type, spec.Attributes, "Array");
+				: ConvertToField(engine, values, FieldType::Array, element.Type, spec.Attributes, "Array");
 			return spec;
 		}
 
@@ -216,7 +220,7 @@ namespace Gambit
 			const auto infer = [&](FieldType type) {
 				ScriptFieldSpec spec;
 				spec.Type = type;
-				spec.Default = Bindings::ConvertToField(engine, value, type, FieldType::None, spec.Attributes, name);
+				spec.Default = ConvertToField(engine, value, type, FieldType::None, spec.Attributes, name);
 				return spec;
 			};
 			switch (value.get_type())
@@ -260,10 +264,10 @@ namespace Gambit
 				name, sol::type_name(value.lua_state(), value.get_type()));
 		}
 
-		void DeclareComponent(std::string_view name, sol::table fields, sol::this_state lua)
+		void DeclareComponent(std::string_view name, sol::lua_table fields, sol::this_state lua)
 		{
 			ScriptEngine& engine = GetScriptEngine(lua);
-			CheckLoading(engine, "Component");
+			CheckLoading(engine, "Component", GetDeclarations(engine).Components.size());
 			Bindings::ScriptDeclarations& declarations = GetDeclarations(engine);
 			for (const ScriptComponentDeclaration& existing : declarations.Components)
 			{
@@ -284,6 +288,7 @@ namespace Gambit
 				{
 					ThrowScriptError("Component '{}': fields are named by strings", name);
 				}
+				CountScriptWork(engine, FieldWork + schema.Fields.size()); // the registry searches them for the name
 				const std::string fieldName = key.as<std::string>();
 				ScriptFieldSpec spec = FieldSpecOf(engine, value, std::format("{}.{}", name, fieldName));
 				schema.Fields.push_back(DynamicFieldSchema{ fieldName, spec.Type, spec.ElementType,
@@ -304,8 +309,8 @@ namespace Gambit
 		constexpr std::array<std::string_view, 5> TestKeys = { "Run", "Scene", "Tags", "Timeout", "Seed" };
 
 		template<size_t N>
-		void
-		CheckKeys(const sol::table& definition, const std::array<std::string_view, N>& allowed, std::string_view what)
+		void CheckKeys(
+			const sol::lua_table& definition, const std::array<std::string_view, N>& allowed, std::string_view what)
 		{
 			for (const auto& [key, value] : definition)
 			{
@@ -338,7 +343,7 @@ namespace Gambit
 		}
 
 		sol::function OptionalFunction(
-			ScriptEngine& engine, const sol::table& definition, std::string_view key, std::string_view what)
+			ScriptEngine& engine, const sol::lua_table& definition, std::string_view key, std::string_view what)
 		{
 			const sol::object value = definition.raw_get<sol::object>(key);
 			if (value.get_type() == sol::type::lua_nil)
@@ -363,10 +368,10 @@ namespace Gambit
 			return names;
 		}
 
-		void DeclareSystem(std::string_view name, sol::table definition, sol::this_state lua)
+		void DeclareSystem(std::string_view name, sol::lua_table definition, sol::this_state lua)
 		{
 			ScriptEngine& engine = GetScriptEngine(lua);
-			CheckLoading(engine, "System");
+			CheckLoading(engine, "System", GetDeclarations(engine).Systems.size());
 			const std::string what = std::format("System '{}'", name);
 			if (!TypeRegistry::IsValidName(name))
 			{
@@ -403,7 +408,7 @@ namespace Gambit
 			if (order.get_type() != sol::type::lua_nil)
 			{
 				const FieldValue value =
-					Bindings::ConvertToField(engine, order, FieldType::Int32, FieldType::None, {}, what + " Order");
+					ConvertToField(engine, order, FieldType::Int32, FieldType::None, {}, what + " Order");
 				declaration.Order = *std::get_if<int32_t>(&value);
 			}
 			const sol::object editMode = definition.raw_get<sol::object>("RunInEditMode");
@@ -428,10 +433,10 @@ namespace Gambit
 			declarations.SystemFunctions.push_back(std::move(functions));
 		}
 
-		void DeclareTest(std::string_view name, sol::table definition, sol::this_state lua)
+		void DeclareTest(std::string_view name, sol::lua_table definition, sol::this_state lua)
 		{
 			ScriptEngine& engine = GetScriptEngine(lua);
-			CheckLoading(engine, "Test");
+			CheckLoading(engine, "Test", GetDeclarations(engine).Tests.size());
 			if (name.empty() || !IsValidUtf8(name))
 			{
 				ThrowScriptError("Test: the name must be a non-empty UTF-8 string");
@@ -468,7 +473,7 @@ namespace Gambit
 			if (tags.get_type() != sol::type::lua_nil)
 			{
 				const FieldValue value =
-					Bindings::ConvertToField(engine, tags, FieldType::Array, FieldType::String, {}, what + " Tags");
+					ConvertToField(engine, tags, FieldType::Array, FieldType::String, {}, what + " Tags");
 				declaration.Tags = *std::get_if<std::vector<std::string>>(&value);
 			}
 			for (const auto& [key, target] :
@@ -477,7 +482,7 @@ namespace Gambit
 				const sol::object value = definition.raw_get<sol::object>(key);
 				if (value.get_type() != sol::type::lua_nil)
 				{
-					const FieldValue number = Bindings::ConvertToField(
+					const FieldValue number = ConvertToField(
 						engine, value, FieldType::UInt64, FieldType::None, {}, std::format("{} {}", what, key));
 					*target = *std::get_if<uint64_t>(&number);
 				}

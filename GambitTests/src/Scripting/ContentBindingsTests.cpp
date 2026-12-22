@@ -288,3 +288,107 @@ TEST_CASE("Scripting: engine events are read by their struct name")
 	                 "a.Force, a.Kind, a.Points[1] + a.Points[2], a.Normal, b.Target == nil, b.Kind, #b.Points }")
 		== fixture.Eval("return { 2, 'Target', 2.5, 'Sharp', 7, Vec3(0, 1, 0), true, 'Blunt', 0 }"));
 }
+
+TEST_CASE("Scripting: handles kept across ticks follow their entity or raise an error")
+{
+	ContentFixture fixture;
+	// The script keeps handles of every kind in locals, which nothing refreshes, while the storage behind them moves.
+	ScriptEngine& engine = fixture.Start(R"lua(
+Component("Bag", { Offset = Vec3(), Words = Array(String), Points = Array(Vec3) })
+local kept = {}
+System("Keeper", {
+	OnUpdate = function(world)
+		if world.Tick == 1 then
+			world:LoadScene("Scenes/Level2.gscene")
+		elseif world.Tick == 2 then
+			local door = world:Find("Door")
+			local bag = door:Add("Bag", { Words = { "a", "b" }, Points = { Vec3(1, 1, 1), Vec3(2, 2, 2) } })
+			kept = { Door = door, Bag = bag, Offset = bag.Offset, Words = bag.Words, Point = bag.Points[2],
+				Place = door:Get("Transform").Translation }
+			for i = 1, 5000 do world:Spawn("Filler", { Bag = {}, Transform = {} }) end -- the storage grows
+		elseif world.Tick == 3 then
+			assert(kept.Door:IsValid() and kept.Bag.Words[2] == "b" and kept.Point.x == 2 and kept.Place.z == 5)
+			kept.Offset.x = 7
+			assert(world:Find("Door"):Get("Bag").Offset.x == 7)
+			for e in world:Query("Bag") do if e ~= kept.Door then e:Destroy() end end -- and shrinks
+		elseif world.Tick == 4 then
+			assert(kept.Bag.Words[1] == "a" and kept.Offset.x == 7)
+			world:LoadScene("Scenes/Level2.gscene") -- the same UUIDs without a Bag
+		elseif world.Tick == 5 then
+			assert(kept.Door:IsValid() and kept.Place.z == 5 and not kept.Door:Has("Bag"))
+			for _, use in ipairs({
+				function() return kept.Bag.Offset end, function() kept.Bag.Offset = Vec3() end,
+				function() return kept.Offset.x end, function() kept.Offset.x = 1 end,
+				function() return kept.Words[1] end, function() kept.Words[1] = "c" end, function() return #kept.Words end,
+				function() return kept.Point.x end, function() kept.Point.x = 1 end,
+			}) do
+				local ok, message = pcall(use)
+				assert(not ok and message:find("no longer has a Bag component", 1, true), message)
+			end
+			kept.Door:Destroy()
+		elseif world.Tick == 6 then
+			assert(not kept.Door:IsValid())
+			for _, use in ipairs({
+				function() return kept.Door.Name end, function() kept.Door:Add("Bag") end,
+				function() return kept.Bag.Offset end, function() return kept.Offset.x end,
+				function() return #kept.Words end, function() kept.Place.x = 1 end,
+			}) do
+				local ok, message = pcall(use)
+				assert(not ok and message:find("no longer exists", 1, true), message)
+			end
+		end
+	end,
+})
+)lua");
+	fixture.Tick(7);
+	CHECK(engine.GetErrors().empty());
+	CHECK(engine.GetLoadedScenes().size() == 2);
+}
+
+TEST_CASE("Scripting: a simulation that loads scenes and instantiates prefabs replays identically")
+{
+	ContentFixture fixture;
+	const auto run = [&](uint64_t seed) {
+		fixture.Engine.reset();
+		fixture.Scene = CreateScope<World>(fixture.Types);
+		fixture.Scene->SetSeed(seed);
+		REQUIRE(fixture.Scene->GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+		ScriptEngine& engine = fixture.Start(R"lua(
+System("Director", {
+	OnUpdate = function(world)
+		if world.Tick % 20 == 1 then
+			world:LoadScene("Scenes/Level2.gscene")
+		else
+			local crate = world:Instantiate("Assets/Crate.gprefab", { Position = world.Random:InsideUnitSphere() })
+			world:Emit("Crate", { Entity = crate.UUID, Place = crate:Get("Transform").Translation })
+		end
+		-- The order in which a table with entities as keys is visited must not depend on their addresses.
+		local crates = {}
+		for e in world:Query("Health") do crates[e] = true end
+		local order = 0
+		for e in pairs(crates) do
+			order = order + 1
+			e:Get("Health").Current = order
+			e:Get("Transform").Translation.y = math.random()
+		end
+		for _, event in ipairs(world:Events("Crate")) do
+			local e = world:FindByUUID(event.Entity)
+			if e ~= nil and world.Random:Bool(0.3) then e:Destroy() end
+		end
+	end,
+})
+)lua");
+		std::vector<uint64_t> hashes;
+		for (int tick = 0; tick < 100; ++tick)
+		{
+			fixture.Tick();
+			hashes.push_back(fixture.Scene->ComputeStateHash());
+		}
+		CHECK(engine.GetErrors().empty());
+		CHECK(engine.GetLoadedScenes().size() == 5);
+		return hashes;
+	};
+	const std::vector<uint64_t> first = run(99);
+	CHECK(first == run(99));
+	CHECK(first != run(100));
+}

@@ -32,6 +32,9 @@ function(gambit_configure_target target)
             /W4 /permissive- /utf-8 /EHsc /Zc:__cplusplus /Zc:preprocessor
             /fp:precise /bigobj)
         target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+        # The main thread of an executable gets the 8 MB that Linux and macOS give it instead of 1 MB: a script may
+        # recurse through 200 levels of C++ (Lua's limit) before Lua reports a stack overflow (D-064).
+        target_link_options(${target} PRIVATE /STACK:8388608)
         if(GB_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
         endif()

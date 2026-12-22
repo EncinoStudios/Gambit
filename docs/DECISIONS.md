@@ -395,7 +395,8 @@ between runs.
   patch only does what `LuaUser.h` cannot: the hooks below, and the determinism items.
 - *The watchdog counts work.* One unit is one VM instruction. Library functions that loop in C (`string.rep`, patterns,
   `table.move`, `sort`, `concat`, ...), allocations, copies, compilation, raised errors and yields report units, and so do
-  the engine's functions whose cost depends on the world or on their arguments (`CountScriptWork`).
+  the engine's functions whose cost depends on the world or on their arguments (`CountScriptWork`; reading a string from
+  Lua counts by itself, through a `lua_tolstring` macro).
   `ScriptLimits::InstructionsPerCall` is the budget for all of it. The watchdog also runs inside message handlers and
   `__close` metamethods (Lua turns hooks off while one raises; the patch keeps them on).
 - *The memory cap never fails in a `noexcept` function.* sol2 takes references and stack space in those, so `luaL_ref` and
@@ -405,7 +406,10 @@ between runs.
   `false`, and a value whose `__gc` a script called is a "destroyed" value that no function accepts.
 - *Nothing depends on addresses or the collector.* Objects carry a serial number, which hashes them as table keys (so
   `next` visits them in the same order in every run); `tostring` prints "(address hidden)" and `string.format("%p")` is an
-  error; tables never become weak, not even when `__mode` is set after `setmetatable`.
+  error; tables never become weak, not even when `__mode` is set after `setmetatable`. Script calls run in the "C" locale
+  (`ScopedClassicLocale`), whatever the process has, and every NaN prints as "nan".
+- *Recursion ends in Lua's "stack overflow".* Lua allows 200 nested calls through C++, which need up to 2 MB of native
+  stack in a debug build; the executables have 8 MB on every platform.
 
 ## Process
 

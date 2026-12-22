@@ -5,7 +5,7 @@ description: Add or change a function, type, constant or event of Gambit's Lua s
 
 # Add to the Lua API
 
-Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-091.
+Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091.
 
 ## 1. Bind it
 
@@ -21,7 +21,14 @@ Rules that keep scripts safe (each has bitten us):
 - **Never `noexcept`** on a bound function or anything that calls the Lua API: Lua errors are C++ exceptions (D-091)
   and would end the process. No `catch (...)` that swallows between a binding and Lua.
 - Optional arguments are `sol::object` parameters read with `GetOptionalArgument<T>` (sol2's `optional<T>` takes a wrong
-  type for a missing one). Integers: `Bindings::ToInteger`, not `is<int64_t>()`.
+  type for a missing one). Integers: `ToInteger`, not `is<int64_t>()`. Tables: `sol::lua_table` parameters, or
+  `get_type() == sol::type::table` (a `sol::table` takes any userdata and crashes when it is read).
+- Assets by path or handle: `RequireAsset<T>`. Values for a component field: `ConvertToField`. Entities to return:
+  `MakeEntityObject`. The `==` of a usertype: `EqualTo<T>`.
+- A call whose cost grows with the world, an argument or an asset reports it with `CountScriptWork(engine, units)`
+  before it does the work, so that the watchdog stops a script that repeats it (D-064).
+- Keep no `sol::` reference beyond the call, unless it was made on the engine's main thread: the script may be running in a
+  coroutine, which is collected.
 - Reject NaN/infinity and invalid UTF-8 before they reach components.
 - Return live data as handles or proxies that re-validate (`ScriptEntity`, `FieldBinding`), never as pointers.
 - Determinism (D-011): no clocks, no `std::sin` and friends (use `DMath`), no unordered iteration that scripts see,

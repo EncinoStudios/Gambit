@@ -454,7 +454,7 @@ namespace Gambit
 			int64_t last = 0;
 			for (const auto& [key, element] : table)
 			{
-				const std::optional<int64_t> position = Bindings::ToInteger(key);
+				const std::optional<int64_t> position = ToInteger(key);
 				if (!position.has_value() || *position < 1)
 				{
 					ThrowScriptError("{}: an array is a sequence (keys 1 to n without holes)", type.Name);
@@ -727,8 +727,7 @@ namespace Gambit
 				case FieldType::Entity:
 				{
 					const UUID id = *std::get_if<UUID>(&value);
-					return id.IsValid() ? Bindings::MakeEntityObject(lua, engine, id)
-										: sol::make_object(lua, sol::lua_nil);
+					return id.IsValid() ? MakeEntityObject(lua, engine, id) : sol::make_object(lua, sol::lua_nil);
 				}
 				case FieldType::AssetHandle:
 				{
@@ -843,7 +842,7 @@ namespace Gambit
 		// The 1-based index of an array access, as a 0-based one.
 		size_t ArrayIndex(const ValueType& type, const sol::stack_object& key)
 		{
-			const std::optional<int64_t> index = Bindings::ToInteger(key);
+			const std::optional<int64_t> index = ToInteger(key);
 			if (!index.has_value())
 			{
 				ThrowScriptError("{}: arrays are indexed by integers from 1", type.Name);
@@ -1036,6 +1035,13 @@ namespace Gambit
 		}
 	}
 
+	FieldValue ConvertToField(
+		ScriptEngine& engine, const sol::object& value, FieldType type, FieldType elementType,
+		const FieldAttributes& attributes, std::string_view name, const FieldValue* current)
+	{
+		return ToFieldValue(engine, value, ValueType{ type, elementType, &attributes, std::string(name) }, current);
+	}
+
 	namespace Bindings
 	{
 		const ComponentInfo& FindComponentType(ScriptEngine& engine, std::string_view name)
@@ -1094,13 +1100,6 @@ namespace Gambit
 				[[maybe_unused]] const bool written = info.GetFields()[index].SetValue(raw, value);
 				GB_CORE_ASSERT(written, "a converted value must fit its field");
 			}
-		}
-
-		FieldValue ConvertToField(
-			ScriptEngine& engine, const sol::object& value, FieldType type, FieldType elementType,
-			const FieldAttributes& attributes, std::string_view name, const FieldValue* current)
-		{
-			return ToFieldValue(engine, value, ValueType{ type, elementType, &attributes, std::string(name) }, current);
 		}
 
 		void RegisterComponentApi(ApiRegistry& registry)

@@ -22,42 +22,6 @@ namespace Gambit
 	{
 		using Bindings::ScriptWorld;
 
-		// The asset that `reference` names, by its project path or its handle ("0x..."), as a T.
-		template<typename T>
-		Ref<T> RequireAsset(ScriptEngine& engine, std::string_view reference, std::string_view function)
-		{
-			AssetManager* assets = engine.GetSpecification().Assets;
-			if (assets == nullptr)
-			{
-				ThrowScriptError("{}: the engine has no project assets", function);
-			}
-			AssetHandle handle;
-			if (const std::optional<UUID> id = UUID::Parse(reference); id.has_value())
-			{
-				handle = AssetHandle(*id);
-			}
-			else
-			{
-				handle = assets->GetHandle(reference);
-			}
-			if (!handle.IsValid() || assets->GetType(handle) == AssetType::None)
-			{
-				ThrowScriptError("{}: there is no asset '{}'", function, reference);
-			}
-			Result<Ref<Asset>> asset = assets->LoadAsset(handle);
-			if (!asset)
-			{
-				ThrowScriptError("{}: cannot load '{}': {}", function, reference, asset.GetError().Message);
-			}
-			if ((*asset)->GetType() != T::StaticType)
-			{
-				ThrowScriptError(
-					"{}: '{}' is a {}, not a {}", function, reference, ToString((*asset)->GetType()),
-					ToString(T::StaticType));
-			}
-			return std::static_pointer_cast<T>(*asset);
-		}
-
 		// ---- World:Instantiate and World:LoadScene ----
 
 		struct InstantiateArguments
@@ -166,7 +130,7 @@ namespace Gambit
 			{
 				root.SetName(*arguments.Name);
 			}
-			return Bindings::MakeEntityObject(lua, engine, root.GetUUID());
+			return MakeEntityObject(lua, engine, root.GetUUID());
 		}
 
 		void LoadScene(const ScriptWorld& self, std::string_view scene)
@@ -379,7 +343,7 @@ namespace Gambit
 				case DataColumnType::Entity:
 				{
 					const UUID id = *std::get_if<UUID>(&value);
-					return id.IsValid() && engine.GetWorld() != nullptr ? Bindings::MakeEntityObject(lua, engine, id)
+					return id.IsValid() && engine.GetWorld() != nullptr ? MakeEntityObject(lua, engine, id)
 																		: sol::make_object(lua, sol::lua_nil);
 				}
 			}
@@ -507,6 +471,33 @@ namespace Gambit
 				"nil. Read-only.",
 				"print(row.Name)");
 		}
+	}
+
+	Ref<Asset> RequireAsset(ScriptEngine& engine, AssetType type, std::string_view reference, std::string_view function)
+	{
+		AssetManager* assets = engine.GetSpecification().Assets;
+		if (assets == nullptr)
+		{
+			ThrowScriptError("{}: the engine has no project assets", function);
+		}
+		CountScriptWork(engine, reference.size());
+		const std::optional<UUID> id = UUID::Parse(reference);
+		const AssetHandle handle = id.has_value() ? AssetHandle(*id) : assets->GetHandle(reference);
+		if (!handle.IsValid() || assets->GetType(handle) == AssetType::None)
+		{
+			ThrowScriptError("{}: there is no asset '{}'", function, reference);
+		}
+		Result<Ref<Asset>> asset = assets->LoadAsset(handle);
+		if (!asset)
+		{
+			ThrowScriptError("{}: cannot load '{}': {}", function, reference, asset.GetError().Message);
+		}
+		if ((*asset)->GetType() != type)
+		{
+			ThrowScriptError(
+				"{}: '{}' is a {}, not a {}", function, reference, ToString((*asset)->GetType()), ToString(type));
+		}
+		return std::move(*asset);
 	}
 
 	namespace Bindings

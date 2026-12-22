@@ -9,6 +9,7 @@
 #include "Gambit/Input/InputSource.h"
 #include "Gambit/Input/InputState.h"
 #include "Gambit/Math/Random.h"
+#include "Gambit/Platform/ScopedClassicLocale.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 #include "Gambit/Renderer/DebugDraw.h"
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
@@ -67,6 +68,8 @@ namespace Gambit
 		// the full collection of everything in use that Lua runs when a block is refused.
 		constexpr size_t AllocatedBytesPerUnit = 64;
 		constexpr size_t CollectedBytesPerUnit = 64;
+		// Hashing, comparing or copying a string that the engine reads.
+		constexpr size_t ReadBytesPerUnit = 64;
 
 		// Longer error messages are cut (a script can make them as long as its memory lasts).
 		constexpr size_t MaxErrorMessage = 8192;
@@ -360,7 +363,10 @@ namespace Gambit
 			{
 				BeginCall(state);
 			}
-			const int status = lua_pcall(lua, argumentCount, resultCount, functionIndex);
+			const int status = [&] {
+				const ScopedClassicLocale locale; // Lua formats, parses and classifies with the C library
+				return lua_pcall(lua, argumentCount, resultCount, functionIndex);
+			}();
 			if (limited)
 			{
 				EndCall(state);
@@ -810,6 +816,7 @@ end
 		sol::object Require(sol::this_state lua, std::string_view name)
 		{
 			ScriptEngineState& state = GetState(lua);
+			CountScriptWork(*state.Owner, name.size());
 			if (!IsModuleName(name))
 			{
 				ThrowScriptError(
@@ -1387,6 +1394,18 @@ void gb_lua_note_collection(lua_State* L)
 	{
 		gb_lua_note_work(L, state->MemoryUsed / Gambit::CollectedBytesPerUnit);
 	}
+}
+
+const char* gb_lua_tolstring(lua_State* L, int index, size_t* size)
+{
+	size_t length = 0;
+	const char* text = (lua_tolstring)(L, index, &length);
+	gb_lua_note_work(L, length / Gambit::ReadBytesPerUnit);
+	if (size != nullptr)
+	{
+		*size = length;
+	}
+	return text;
 }
 
 int gb_lua_ref(lua_State* L, int table)

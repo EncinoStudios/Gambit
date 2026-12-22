@@ -4,6 +4,7 @@
 // (ApiRegistry::RegisterBinder). This is the one public header that includes sol2, which compiles slowly: include it
 // only in the translation units that bind (Scripting/Bindings/*.cpp, a module's own LuaBindings.cpp).
 
+#include "Gambit/Asset/Asset.h"
 #include "Gambit/Core/Base.h"
 #include "Gambit/Core/UUID.h"
 #include "Gambit/ECS/Entity.h"
@@ -67,6 +68,23 @@ namespace Gambit
 				"{}: expected {} or nil, got {}", what, expected, sol::type_name(value.lua_state(), value.get_type()));
 		}
 		return value.as<T>();
+	}
+
+	// The integer a Lua number holds: an integer, or a float with an integral value in the range of int64. Nothing for
+	// other values. The same in every build configuration (sol2 checks number precision only with its safeties on).
+	template<typename Object>
+	[[nodiscard]] std::optional<int64_t> ToInteger(const Object& object)
+	{
+		if (object.get_type() != sol::type::number)
+		{
+			return std::nullopt;
+		}
+		lua_State* lua = object.lua_state();
+		object.push(lua);
+		int isInteger = 0;
+		const lua_Integer integer = lua_tointegerx(lua, -1, &isInteger);
+		lua_pop(lua, 1);
+		return isInteger != 0 ? std::optional<int64_t>(integer) : std::nullopt;
 	}
 
 	// The metamethod `==` of a usertype: values of different types are not equal (sol2 would raise an error for them).
@@ -216,6 +234,27 @@ namespace Gambit
 	// The live entity of a script handle; throws a ScriptException that names it when it no longer exists or belongs to
 	// another engine than `engine`.
 	[[nodiscard]] Entity ResolveEntity(ScriptEngine& engine, const ScriptEntity& entity);
+
+	// The Entity object of a UUID (the entity may not exist: the object checks when it is used).
+	[[nodiscard]] sol::object MakeEntityObject(sol::state_view lua, ScriptEngine& engine, UUID entity);
+
+	// Converts a Lua value to a value of a field type (with `attributes` for enums, structs and asset types); `name`
+	// names it in messages ("Spin.Speed") and `current` is the value it replaces (structs merge into it, D-055). Floats
+	// must be finite and strings valid UTF-8. Throws a ScriptException.
+	[[nodiscard]] FieldValue ConvertToField(
+		ScriptEngine& engine, const sol::object& value, FieldType type, FieldType elementType,
+		const FieldAttributes& attributes, std::string_view name, const FieldValue* current = nullptr);
+
+	// The asset that `reference` names, by its project path or its handle ("0x..."), loaded now. Throws a
+	// ScriptException that names `function` when there is none, it cannot be loaded or it is of another type.
+	[[nodiscard]] Ref<Asset>
+	RequireAsset(ScriptEngine& engine, AssetType type, std::string_view reference, std::string_view function);
+
+	template<typename T>
+	[[nodiscard]] Ref<T> RequireAsset(ScriptEngine& engine, std::string_view reference, std::string_view function)
+	{
+		return std::static_pointer_cast<T>(RequireAsset(engine, T::StaticType, reference, function));
+	}
 
 	// What a binder works with: the engine whose state it fills, the state, and the global table.
 	class ScriptBindingContext

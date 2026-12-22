@@ -99,7 +99,7 @@ namespace Gambit
 			sol::variadic_results& results, sol::state_view lua, ScriptEngine& engine, UUID entity,
 			std::span<const ComponentInfo* const> types)
 		{
-			results.push_back(Bindings::MakeEntityObject(lua, engine, entity));
+			results.push_back(MakeEntityObject(lua, engine, entity));
 			for (const ComponentInfo* info : types)
 			{
 				results.push_back(Bindings::MakeComponentProxy(lua, engine, entity, *info));
@@ -236,7 +236,7 @@ namespace Gambit
 				world.DestroyEntity(entity); // a bad component spawns nothing
 				throw;
 			}
-			return Bindings::MakeEntityObject(lua, engine, entity.GetUUID());
+			return MakeEntityObject(lua, engine, entity.GetUUID());
 		}
 
 		void Destroy(const ScriptWorld& self, const ScriptEntity& entity)
@@ -248,8 +248,7 @@ namespace Gambit
 		{
 			CountScriptWork(*self.Engine, GetWorld(self).GetEntityCount() * VisitWork);
 			const Entity entity = GetWorld(self).FindEntityByName(name);
-			return entity ? Bindings::MakeEntityObject(lua, *self.Engine, entity.GetUUID())
-						  : sol::make_object(lua, sol::lua_nil);
+			return entity ? MakeEntityObject(lua, *self.Engine, entity.GetUUID()) : sol::make_object(lua, sol::lua_nil);
 		}
 
 		sol::object FindByUUID(const ScriptWorld& self, std::string_view text, sol::this_state lua)
@@ -259,7 +258,7 @@ namespace Gambit
 			{
 				ThrowScriptError("World:FindByUUID: '{}' is not a UUID (\"0x\" and 1 to 16 hex digits)", text);
 			}
-			return GetWorld(self).ContainsEntity(*id) ? Bindings::MakeEntityObject(lua, *self.Engine, *id)
+			return GetWorld(self).ContainsEntity(*id) ? MakeEntityObject(lua, *self.Engine, *id)
 													  : sol::make_object(lua, sol::lua_nil);
 		}
 

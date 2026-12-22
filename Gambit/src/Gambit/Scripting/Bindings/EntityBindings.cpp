@@ -132,8 +132,7 @@ namespace Gambit
 		{
 			const Entity entity = Resolve(self);
 			const Entity parent = entity.GetWorld()->GetParent(entity);
-			return parent ? Bindings::MakeEntityObject(lua, *self.Engine, parent.GetUUID())
-						  : sol::make_object(lua, sol::lua_nil);
+			return parent ? MakeEntityObject(lua, *self.Engine, parent.GetUUID()) : sol::make_object(lua, sol::lua_nil);
 		}
 
 		void SetParent(const ScriptEntity& self, sol::object parent, sol::object keepWorldTransform)
@@ -160,7 +159,7 @@ namespace Gambit
 			sol::table list = view.create_table(static_cast<int>(children.size()), 0);
 			for (size_t index = 0; index < children.size(); ++index)
 			{
-				list[index + 1] = Bindings::MakeEntityObject(view, *self.Engine, children[index].GetUUID());
+				list[index + 1] = MakeEntityObject(view, *self.Engine, children[index].GetUUID());
 			}
 			return list;
 		}
@@ -328,13 +327,13 @@ namespace Gambit
 		return resolved;
 	}
 
+	sol::object MakeEntityObject(sol::state_view lua, ScriptEngine& engine, UUID entity)
+	{
+		return sol::make_object(lua, ScriptEntity{ &engine, entity });
+	}
+
 	namespace Bindings
 	{
-		sol::object MakeEntityObject(sol::state_view lua, ScriptEngine& engine, UUID entity)
-		{
-			return sol::make_object(lua, ScriptEntity{ &engine, entity });
-		}
-
 		void RegisterEntityApi(ApiRegistry& registry)
 		{
 			registry.RegisterBinder("Entity", &BindEntity);

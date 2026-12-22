@@ -6,7 +6,8 @@ To change them: apply this patch to a copy of ThirdParty/lua (git apply), edit, 
    reports it (gb_lua_count_work, gb_lua_note_work and gb_lua_note_collection, declared by Scripting/LuaUser.h), and
    hooks stay enabled while the watchdog raises its error, so that message handlers and __close stay under its control.
 2. Nothing observable depends on addresses or on the garbage collector (D-011): objects hash by a serial number, which
-   makes the order of next and pairs reproducible for every kind of key; string.format has no %p; no table is weak.
+   makes the order of next and pairs reproducible for every kind of key; string.format has no %p; no table is weak;
+   every NaN prints as "nan".
 
 diff --git a/lapi.c b/lapi.c
 index 04e09cf..f14c479 100644
@@ -79,14 +80,14 @@ index c92573d..97f9fcf 100644
      L->top.p = restorestack(L, top);
      ci->callstatus &= ~mask;
 diff --git a/lgc.c b/lgc.c
-index 5817f9e..3e53a45 100644
+index 5817f9e..c82c680 100644
 --- a/lgc.c
 +++ b/lgc.c
 @@ -261,6 +261,7 @@ GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz, size_t offset) {
    GCObject *o = cast(GCObject *, p + offset);
    o->marked = luaC_white(g);
    o->tt = tt;
-+  o->serial = ++g->lastserial;
++  o->serial = (novariant(tt) == LUA_TSTRING) ? 0 : ++g->lastserial;
    o->next = g->allgc;
    g->allgc = o;
    return o;
@@ -112,7 +113,7 @@ index 9800a86..5bd48d8 100644
      return callfrealloc(g, block, osize, nsize);  /* try again */
    }
 diff --git a/lobject.c b/lobject.c
-index 9cfa522..dd84fc0 100644
+index 9cfa522..1f80ff5 100644
 --- a/lobject.c
 +++ b/lobject.c
 @@ -308,6 +308,7 @@ static const char *l_str2int (const char *s, lua_Integer *result) {
@@ -123,17 +124,38 @@ index 9cfa522..dd84fc0 100644
    if ((e = l_str2int(s, &i)) != NULL) {  /* try as an integer */
      setivalue(o, i);
    }
+@@ -358,7 +359,10 @@ static int tostringbuff (TValue *obj, char *buff) {
+   if (ttisinteger(obj))
+     len = lua_integer2str(buff, MAXNUMBER2STR, ivalue(obj));
+   else {
+-    len = lua_number2str(buff, MAXNUMBER2STR, fltvalue(obj));
++    lua_Number n = fltvalue(obj);
++    if (luai_numisnan(n))  /* Gambit: platforms show its sign differently */
++      n = l_mathop(fabs)(n);
++    len = lua_number2str(buff, MAXNUMBER2STR, n);
+     if (buff[strspn(buff, "-0123456789")] == '\0') {  /* looks like an int? */
+       buff[len++] = lua_getlocaledecpoint();
+       buff[len++] = '0';  /* adds '.0' to result */
+@@ -374,6 +378,7 @@ static int tostringbuff (TValue *obj, char *buff) {
+ void luaO_tostring (lua_State *L, TValue *obj) {
+   char buff[MAXNUMBER2STR];
+   int len = tostringbuff(obj, buff);
++  gb_lua_note_work(L, ttisfloat(obj) ? 50 : 5);
+   setsvalue(L, obj, luaS_newlstr(L, buff, len));
+ }
+ 
 diff --git a/lobject.h b/lobject.h
-index 980e42f..de068c4 100644
+index 980e42f..7cbb81f 100644
 --- a/lobject.h
 +++ b/lobject.h
-@@ -285,7 +285,10 @@ typedef union {
+@@ -285,7 +285,11 @@ typedef union {
  ** Common Header for all collectable objects (in macro form, to be
  ** included in other objects)
  */
 -#define CommonHeader	struct GCObject *next; lu_byte tt; lu_byte marked
-+/* Gambit: 'serial' numbers the objects of a state in creation order; tables
-+** hash object keys by it, so that traversals do not depend on addresses. */
++/* Gambit: 'serial' numbers the objects of a state other than strings in creation
++** order; tables hash object keys by it, so that traversals do not depend on
++** addresses. */
 +#define CommonHeader	struct GCObject *next; lu_byte tt; lu_byte marked; \
 +	unsigned int serial
  
@@ -165,7 +187,7 @@ index 007704c..c63a515 100644
    lu_byte gcstate;  /* state of garbage collector */
    lu_byte gckind;  /* kind of GC running */
 diff --git a/lstring.c b/lstring.c
-index 9775735..20ea21e 100644
+index 9775735..6cf9362 100644
 --- a/lstring.c
 +++ b/lstring.c
 @@ -34,6 +34,7 @@
@@ -176,8 +198,30 @@ index 9775735..20ea21e 100644
    return (a == b) ||  /* same instance or... */
      ((len == b->u.lnglen) &&  /* equal length and ... */
       (memcmp(getlngstr(a), getlngstr(b), len) == 0));  /* equal contents */
+@@ -240,7 +241,11 @@ TString *luaS_newlstr (lua_State *L, const char *str, size_t l) {
+ ** check hits.
+ */
+ TString *luaS_new (lua_State *L, const char *str) {
+-  unsigned int i = point2uint(str) % STRCACHE_N;  /* hash */
++  /* Gambit: the hash is of the contents, not of the address, which decided how
++  ** many objects were created for equal strings */
++  size_t l = strlen(str);
++  unsigned int i = (cast_uint(l) * 31u + cast_uchar(str[l / 2]) * 7u
++                    + cast_uchar(str[l > 0 ? l - 1 : 0])) % STRCACHE_N;
+   int j;
+   TString **p = G(L)->strcache[i];
+   for (j = 0; j < STRCACHE_M; j++) {
+@@ -251,7 +256,7 @@ TString *luaS_new (lua_State *L, const char *str) {
+   for (j = STRCACHE_M - 1; j > 0; j--)
+     p[j] = p[j - 1];  /* move out last element */
+   /* new element is first in the list */
+-  p[0] = luaS_newlstr(L, str, strlen(str));
++  p[0] = luaS_newlstr(L, str, l);
+   return p[0];
+ }
+ 
 diff --git a/lstrlib.c b/lstrlib.c
-index 0316716..e195ae6 100644
+index 0316716..5dfa814 100644
 --- a/lstrlib.c
 +++ b/lstrlib.c
 @@ -159,7 +159,9 @@ static int str_rep (lua_State *L) {
@@ -292,7 +336,40 @@ index 0316716..e195ae6 100644
      if (s2) {
        lua_pushinteger(L, (s2 - s) + 1);
        lua_pushinteger(L, (s2 - s) + lp);
-@@ -1330,16 +1345,9 @@ static int str_format (lua_State *L) {
+@@ -1270,6 +1285,17 @@ static void addlenmod (char *form, const char *lenmod) {
+ }
+ 
+ 
++/*
++** Gambit: the number to print, which may have hundreds of digits. Every NaN
++** is the positive one, because platforms show its sign differently.
++*/
++static lua_Number checkprintable (lua_State *L, int arg) {
++  lua_Number n = luaL_checknumber(L, arg);
++  gb_lua_count_work(L, 200);
++  return (n == n) ? n : l_mathop(fabs)(n);
++}
++
++
+ static int str_format (lua_State *L) {
+   int top = lua_gettop(L);
+   int arg = 1;
+@@ -1317,29 +1343,22 @@ static int str_format (lua_State *L) {
+           checkformat(L, form, L_FMTFLAGSF, 1);
+           addlenmod(form, LUA_NUMBER_FRMLEN);
+           nb = lua_number2strx(L, buff, maxitem, form,
+-                                  luaL_checknumber(L, arg));
++                                  checkprintable(L, arg));
+           break;
+         case 'f':
+           maxitem = MAX_ITEMF;  /* extra space for '%f' */
+           buff = luaL_prepbuffsize(&b, maxitem);
+           /* FALLTHROUGH */
+         case 'e': case 'E': case 'g': case 'G': {
+-          lua_Number n = luaL_checknumber(L, arg);
++          lua_Number n = checkprintable(L, arg);
+           checkformat(L, form, L_FMTFLAGSF, 1);
+           addlenmod(form, LUA_NUMBER_FRMLEN);
            nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
            break;
          }
@@ -312,7 +389,7 @@ index 0316716..e195ae6 100644
          case 'q': {
            if (form[2] != '\0')  /* modifiers? */
              return luaL_error(L, "specifier '%%q' cannot have modifiers");
-@@ -1352,6 +1360,7 @@ static int str_format (lua_State *L) {
+@@ -1352,6 +1371,7 @@ static int str_format (lua_State *L) {
            if (form[2] == '\0')  /* no modifiers? */
              luaL_addvalue(&b);  /* keep entire string */
            else {
@@ -320,7 +397,7 @@ index 0316716..e195ae6 100644
              luaL_argcheck(L, l == strlen(s), arg, "string contains zeros");
              checkformat(L, form, L_FMTFLAGSC, 1);
              if (strchr(form, '.') == NULL && l >= 100) {
-@@ -1489,6 +1498,7 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
+@@ -1489,6 +1509,7 @@ static KOption getoption (Header *h, const char **fmt, int *size) {
    /* dummy structure to get native alignment requirements */
    struct cD { char c; union { LUAI_MAXALIGN; } u; };
    int opt = *((*fmt)++);

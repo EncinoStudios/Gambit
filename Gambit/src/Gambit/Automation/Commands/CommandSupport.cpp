@@ -8,6 +8,22 @@
 
 namespace Gambit::CommandSupport
 {
+	Json ScriptErrorsJson(std::span<const ScriptError> errors)
+	{
+		Json list = Json::array();
+		for (const ScriptError& error : errors)
+		{
+			Json entry = Json::object();
+			entry["message"] = error.Message;
+			entry["file"] = error.File;
+			entry["line"] = error.Line;
+			entry["context"] = error.Context;
+			entry["tick"] = error.Tick;
+			list.push_back(std::move(entry));
+		}
+		return list;
+	}
+
 	namespace
 	{
 		// Failure when `report` holds warnings: commands are strict about their input, so an unknown member in a value

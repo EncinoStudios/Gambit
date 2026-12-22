@@ -80,6 +80,8 @@ namespace Gambit::Commands
 			data["settings"] = std::move(encoded);
 			data["startScene"] = settings.StartScene;
 			data["assetCount"] = project.GetAssets().GetRegistry().GetCount();
+			data["scriptComponents"] = context.GetScriptComponents();
+			data["scriptErrors"] = ScriptErrorsJson(context.GetScriptErrors());
 			Json scenes = Json::array();
 			for (const SceneDocument* scene : context.GetScenes())
 			{
@@ -119,8 +121,8 @@ namespace Gambit::Commands
 				.Name = "project.info",
 				.Summary = "Show the open project: its settings, open scenes and unsaved changes",
 				.ResultDescription =
-					"{ name, directory, file, settings, startScene, assetCount, openScenes, activeScene, "
-					"dirty, commentCount }",
+					"{ name, directory, file, settings, startScene, assetCount, scriptComponents, scriptErrors, "
+					"openScenes, activeScene, dirty, commentCount }",
 				.Flags = CommandFlags::RequiresProject,
 			},
 			ProjectInfo);

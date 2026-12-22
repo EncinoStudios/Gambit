@@ -79,7 +79,10 @@ namespace Gambit
 		: m_Types(types)
 	{}
 
-	EditorContext::~EditorContext() = default;
+	EditorContext::~EditorContext()
+	{
+		CloseProject(); // unregisters the script components from the registry, which may outlive the context
+	}
 
 	void EditorContext::SetDryRun(bool dryRun) noexcept
 	{
@@ -114,6 +117,7 @@ namespace Gambit
 		{
 			return;
 		}
+		m_Scripts = LoadProjectScriptSchemas(*m_Project, m_Types); // before any scene of the project is loaded
 		m_Comments = CreateScope<CommentStore>(m_Project->GetVFS(), m_Project->GetSettings().Directories.Comments);
 		m_Comments->SetWritesEnabled(!m_DryRun);
 		LoadReport report;
@@ -132,7 +136,19 @@ namespace Gambit
 		m_Tables.clear();
 		m_Undo.Reset();
 		m_Comments.reset();
+		UnloadProjectScriptSchemas(m_Types, m_Scripts.Components);
+		m_Scripts = {};
 		m_Project.reset();
+	}
+
+	const std::vector<std::string>& EditorContext::GetScriptComponents() const noexcept
+	{
+		return m_Scripts.Components;
+	}
+
+	const std::vector<ScriptError>& EditorContext::GetScriptErrors() const noexcept
+	{
+		return m_Scripts.Errors;
 	}
 
 	CommentStore& EditorContext::GetComments()
@@ -522,6 +538,13 @@ namespace Gambit
 		{
 			return added.GetError();
 		}
+		if (m_Project != nullptr)
+		{
+			if (Result<void> scripts = AttachProjectScripts(*m_Project, *world); !scripts)
+			{
+				return scripts.GetError();
+			}
+		}
 		if (m_SimulationSetup)
 		{
 			if (Result<void> configured = m_SimulationSetup(*world); !configured)
@@ -530,6 +553,23 @@ namespace Gambit
 			}
 		}
 		return world;
+	}
+
+	Result<Scope<World>>
+	EditorContext::CreateSimulationWorldFromFile(std::string_view path, std::optional<uint64_t> seed) const
+	{
+		if (m_Project == nullptr)
+		{
+			return MakeCommandError(CommandErrorCode::NoProject, "no project is open");
+		}
+		LoadReport report;
+		World scene(m_Types);
+		const Result<SceneMetadata> loaded = SceneSerializer::Load(scene, m_Project->GetVFS(), path, report);
+		if (!loaded)
+		{
+			return loaded.GetError();
+		}
+		return CreateSimulationWorld(scene, seed);
 	}
 
 	PlayState EditorContext::GetPlayState() const

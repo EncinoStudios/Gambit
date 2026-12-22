@@ -27,11 +27,13 @@ tests; (4) project-open schema registration in every host, commands, docs/guide/
   `ScriptEngineSpecification::Assets`, `ScriptEngine::GetLoadedScenes`.
 - Checkpoint 3 complete: proxy docs and the completeness test (ApiCompletenessTests.cpp: add new bindings' objects
   to its walk).
+- Checkpoint 4 (first part, D-062): `Scripting/ScriptProject` (schema load/unload, `AttachProjectScripts`),
+  `EditorContext` (`GetScriptComponents/Errors`, `CreateSimulationWorld` scripting, `CreateSimulationWorldFromFile`),
+  `sim.run` scriptErrors/loadedScenes, `project.info`, CLI round-trip test.
 
 ## Remaining
-- Checkpoint 4: EditorContext project-open schema step + unregistering on close, CreateSimulationWorld scripting,
-  CreateSimulationWorldFromFile, sim.run scriptErrors/loadedScenes, CLI round-trip test, docs/guides/Scripting.md,
-  .claude/skills/add-script-api, 600-tick determinism test (slow), Clang + Release + Dist checks, ROADMAP -> review.
+- Checkpoint 4 (rest): docs/guides/Scripting.md, .claude/skills/add-script-api, 600-tick determinism test (slow),
+  Release + Dist checks, ROADMAP -> review.
 
 ## Findings
 - A separate Clang Debug dir: `CC=clang CXX=clang++ cmake --preset linux-debug -B build/Clang` (then `cmake --build`,

@@ -8,6 +8,7 @@
 #include "Gambit/ECS/World.h"
 #include "Gambit/Project/Comments.h"
 #include "Gambit/Project/Project.h"
+#include "Gambit/Scripting/ScriptProject.h"
 #include "Gambit/Serialization/SceneSerializer.h"
 
 #include <cstdint>
@@ -102,10 +103,16 @@ namespace Gambit
 		// writing .meta files in a dry run). Replaces the current project (see SetProject).
 		[[nodiscard]] Result<void> OpenProject(const std::filesystem::path& path);
 		// Makes `project` the current one. The open scenes of the old project are closed without saving, the
-		// selection and the undo history are dropped, and the comments of the new project are loaded.
+		// selection and the undo history are dropped, the script components of its scripts are unregistered, and the
+		// comments of the new project are loaded. The new project's scripts register their components
+		// (LoadProjectScriptSchemas) before any scene is loaded.
 		void SetProject(Ref<Project> project);
 		void CloseProject();
 		[[nodiscard]] const Ref<Project>& GetProject() const noexcept { return m_Project; }
+		// The script components that the open project's scripts registered, and the errors of loading them. Scripts
+		// that changed since are read again when the project is reopened.
+		[[nodiscard]] const std::vector<std::string>& GetScriptComponents() const noexcept;
+		[[nodiscard]] const std::vector<ScriptError>& GetScriptErrors() const noexcept;
 		// The comments of the project; call with a project open.
 		[[nodiscard]] CommentStore& GetComments();
 
@@ -181,9 +188,15 @@ namespace Gambit
 		// The one way to start a simulation of an edited scene (editor play, sim.run): a copy of `scene` that
 		// BeginSimulation has started from `seed` (default: the scene's seed), then the TransformSystem and the
 		// configured systems added, so that it runs exactly like the same scene loaded from its file (D-020 "Simulation
-		// start"). What the systems do when they are created (draw random numbers, queue commands) is part of the run.
+		// start"). With a project open the copy runs the project's scripts (AttachProjectScripts; a script that fails
+		// to load fails this) and must not outlive the project. What the systems do when they are created (draw random
+		// numbers, queue commands) is part of the run.
 		[[nodiscard]] Result<Scope<World>>
 		CreateSimulationWorld(const World& scene, std::optional<uint64_t> seed = std::nullopt) const;
+		// The same for the scene file `path` of the project (need not be open), as it is on disk: what the runtime and
+		// the script tests start from.
+		[[nodiscard]] Result<Scope<World>>
+		CreateSimulationWorldFromFile(std::string_view path, std::optional<uint64_t> seed = std::nullopt) const;
 
 		void SetPlayController(Ref<IPlayController> controller) { m_PlayController = std::move(controller); }
 		[[nodiscard]] IPlayController* GetPlayController() const noexcept { return m_PlayController.get(); }
@@ -199,6 +212,7 @@ namespace Gambit
 		std::string m_AuthorName = "user";
 		Ref<Project> m_Project;
 		Scope<CommentStore> m_Comments;
+		ScriptSchemaLoad m_Scripts;
 		std::vector<Scope<SceneDocument>> m_Scenes;
 		SceneDocument* m_ActiveScene = nullptr;
 		std::map<std::string, Ref<DataTable>, std::less<>> m_Tables; // the open tables by path

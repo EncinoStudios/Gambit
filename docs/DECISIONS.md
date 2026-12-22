@@ -370,6 +370,14 @@ from crashing the player (`SOL_SAFE_USERTYPE`, `_REFERENCES`, `_FUNCTION_CALLS`,
 and drops the debugging ones (stack and number-precision checks). The engine Lua library (`Gambit/Lua/*.lua`) is embedded at
 build time like the shaders; each module is `require("Gambit.<Name>")` and also the global `<Name>`.
 
+**D-062 Scripts in the hosts (T11).** `EditorContext` (every host) runs the project's scripts in schema mode when a
+project is made current, before any scene is loaded, and unregisters the components that load registered when the
+project is closed. A script that fails does not stop the project from opening (the errors are kept, shown by
+`project.info`), and scenes that lose data this way cannot be saved (D-053). Every simulation world gets a script engine
+of its own (`AttachProjectScripts`); there a script that fails to load fails the start. A component declaration changed
+on disk while the project is open is refused as a different schema until the project is reopened. `sim.run` succeeds
+when a script fails at run time and reports `scriptErrors` and `loadedScenes`.
+
 ## Process
 
 **D-090 Checkpointed delivery.** The dev container is ephemeral and unpushed work has been lost, so: tasks run one

@@ -3,6 +3,7 @@
 #include "Gambit/Automation/BuiltinCommands.h"
 #include "Gambit/Automation/Commands/CommandSupport.h"
 #include "Gambit/Core/LogSinks.h"
+#include "Gambit/Scripting/ScriptEngine.h"
 
 namespace Gambit::Commands
 {
@@ -70,6 +71,18 @@ namespace Gambit::Commands
 				data["hashes"] = std::move(hashes);
 			}
 
+			const ScriptEngine* scripts = ScriptEngine::Find(world);
+			std::string problems;
+			if (scripts != nullptr)
+			{
+				data["scriptErrors"] = ScriptErrorsJson(scripts->GetErrors());
+				data["loadedScenes"] = Json(scripts->GetLoadedScenes());
+				if (!scripts->GetErrors().empty())
+				{
+					problems = std::format(", {} script errors", scripts->GetErrors().size());
+				}
+			}
+
 			if (!dumped.empty())
 			{
 				Json entities = Json::array();
@@ -107,7 +120,8 @@ namespace Gambit::Commands
 				data["dump"] = std::move(entities);
 			}
 			return CommandResult::Success(
-				std::move(data), std::format("Ran {} ticks at {} Hz: state hash {}", ticks, hz, HexText(finalHash)));
+				std::move(data),
+				std::format("Ran {} ticks at {} Hz: state hash {}{}", ticks, hz, HexText(finalHash), problems));
 		}
 
 		std::optional<LogLevel> ParseLevel(std::string_view name)
@@ -175,8 +189,9 @@ namespace Gambit::Commands
 				.Name = "sim.run",
 				.Summary = "Simulate the active scene headless for a number of fixed ticks",
 				.Description =
-					"Runs a copy of the scene from its seed (the scene itself does not change) and returns the "
-					"state hash, which is the same for the same scene and seed on every run (D-011).",
+					"Runs a copy of the scene with the project's scripts from its seed (the scene itself does not "
+					"change) "
+					"and returns the state hash, which is the same for the same scene and seed on every run (D-011).",
 				.Arguments = { IntegerArg("ticks", "Number of fixed ticks to run (at the project's simulation rate)")
 		                           .WithRange(0, MaxTicks)
 		                           .Require(),
@@ -185,8 +200,9 @@ namespace Gambit::Commands
 		                       ArrayArg(
 								   "components", ArgumentType::String,
 								   "Component types whose values to return for every entity that has them") },
-				.ResultDescription =
-					"{ ticks, simulationHz, seed, tick, time, entityCount, initialHash, stateHash, hashes?, dump? }",
+				.ResultDescription = "{ ticks, simulationHz, seed, tick, time, entityCount, initialHash, stateHash, "
+									 "scriptErrors, loadedScenes, "
+									 "hashes?, dump? }",
 				.Flags = CommandFlags::RequiresScene,
 			},
 			SimRun);

@@ -13,6 +13,7 @@
 #include "Gambit/Serialization/SceneSerializer.h"
 
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -290,4 +291,27 @@ TEST_CASE("CLI: gambit batch, sim run and the command list work as processes" * 
 		"\n");
 	CHECK(failing.ExitCode() == 1);
 	CHECK(ReadTextFile(gambit.ProjectDirectory() / "Scenes" / "Main.gscene") == before);
+}
+
+TEST_CASE("CLI: scenes with script components round-trip through gambit" * doctest::test_suite("slow"))
+{
+	const Tool gambit;
+	const std::string project = gambit.ProjectDirectory().generic_string();
+	REQUIRE(gambit.Execute({ "project", "new", "--directory", project, "--name", "Tetris" }).ExitCode() == 0);
+	{
+		std::ofstream script(gambit.ProjectDirectory() / "Scripts" / "Spin.lua", std::ios::binary);
+		script << "Component('Spin', { Speed = 1.0, Label = 'none' })\n";
+		REQUIRE(script.good());
+	}
+
+	// Each command is a process of its own: every one reads the schema from the script again.
+	gambit.Call({ "entity", "create", "--name", "Wheel", "--components", R"({"Spin": {"Speed": 4}})" });
+	gambit.Call(
+		{ "component", "set", "--entity", "Wheel", "--component", "Spin", "--values", R"({"Label": "front"})" });
+	const Json spin = gambit.Call({ "component", "get", "--entity", "Wheel", "--component", "Spin" });
+	CHECK(spin.dump().find("\"Speed\":4.0") != std::string::npos);
+	CHECK(spin.dump().find("\"Label\":\"front\"") != std::string::npos);
+	const std::string file = ReadTextFile(gambit.ProjectDirectory() / "Scenes" / "Main.gscene");
+	CHECK(file.find("\"Spin\"") != std::string::npos);
+	CHECK(file.find("\"Label\": \"front\"") != std::string::npos);
 }

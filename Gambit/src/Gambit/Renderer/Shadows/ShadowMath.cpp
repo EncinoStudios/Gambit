@@ -20,6 +20,40 @@ namespace Gambit
 			return nearPoint + (farPoint - nearPoint) * t;
 		}
 
+		// The nearest distance a local light's map holds: casters closer to the light than this are clipped away.
+		float LocalNear(float range)
+		{
+			return std::max(range * 0.001f, 0.02f);
+		}
+
+		LocalShadowFace MakeFace(
+			const glm::vec3& position, const glm::vec3& forward, float tangent, float nearDistance, float range,
+			std::span<const AABB> casters)
+		{
+			const glm::vec3 up =
+				std::abs(forward.y) > 0.99f ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+			const glm::mat4 view = glm::lookAtRH(position, position + forward, up);
+			// Columns: x and y over the half width, depth = near / distance (w is the distance along the axis).
+			glm::mat4 projection(0.0f);
+			projection[0][0] = 1.0f / tangent;
+			projection[1][1] = 1.0f / tangent;
+			projection[2][3] = -1.0f;
+			projection[3][2] = nearDistance;
+			LocalShadowFace face;
+			face.WorldToShadow = projection * view;
+			const Frustum frustum = Frustum::FromViewProjection(face.WorldToShadow);
+			for (uint32_t caster = 0; caster < casters.size(); ++caster)
+			{
+				const AABB& box = casters[caster];
+				const glm::vec3 nearest = glm::clamp(position, box.Min, box.Max);
+				if (frustum.Intersects(box) && (range <= 0.0f || glm::distance(position, nearest) <= range))
+				{
+					face.Casters.push_back(caster);
+				}
+			}
+			return face;
+		}
+
 		// A sphere around the frustum between two view depths, centred on the frustum's axis where its near and far
 		// corners are equally far away.
 		void
@@ -188,5 +222,43 @@ namespace Gambit
 				glm::vec4(towardsSun * depthScale, -low * depthScale), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)));
 		}
 		return cascades;
+	}
+
+	LocalShadow ComputeSpotShadow(
+		const glm::vec3& position, const glm::vec3& direction, float outerAngle, float range, uint32_t resolution,
+		std::span<const AABB> casters)
+	{
+		const float length = glm::length(direction);
+		if (!(length > 0.0f) || !std::isfinite(outerAngle) || resolution == 0)
+		{
+			return {};
+		}
+		LocalShadow shadow;
+		shadow.Near = LocalNear(range);
+		// Two texels beyond the cone on every side, for the bilinear comparison at its edge.
+		const float widen = 1.0f + 4.0f / static_cast<float>(resolution);
+		const float tangent = std::max(std::tan(std::clamp(outerAngle, 0.0f, glm::radians(89.0f))), 0.01f) * widen;
+		shadow.TexelPerDistance = 2.0f * tangent / static_cast<float>(resolution);
+		shadow.Faces.push_back(MakeFace(position, direction / length, tangent, shadow.Near, range, casters));
+		return shadow;
+	}
+
+	LocalShadow
+	ComputePointShadow(const glm::vec3& position, float range, uint32_t resolution, std::span<const AABB> casters)
+	{
+		if (resolution == 0)
+		{
+			return {};
+		}
+		LocalShadow shadow;
+		shadow.Near = LocalNear(range);
+		const float tangent = 1.0f + 4.0f / static_cast<float>(resolution);
+		shadow.TexelPerDistance = 2.0f * tangent / static_cast<float>(resolution);
+		for (const glm::vec3& axis : { glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0),
+		                               glm::vec3(0, 0, 1), glm::vec3(0, 0, -1) })
+		{
+			shadow.Faces.push_back(MakeFace(position, axis, tangent, shadow.Near, range, casters));
+		}
+		return shadow;
 	}
 }

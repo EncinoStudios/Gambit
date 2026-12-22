@@ -102,10 +102,12 @@ void main()
 				attenuation *= spot * spot;
 			}
 		}
-		if (receivesShadows && light.Shadow.x >= 0.0 && attenuation > 0.0 && dot(N, L) > 0.0
-			&& type == LightTypeDirectional)
+		if (receivesShadows && light.Shadow.x >= 0.0 && attenuation > 0.0 && dot(N, L) > 0.0)
 		{
-			attenuation *= SunVisibility(v_WorldPosition, faceNormal, gl_FragCoord.xy);
+			attenuation *= type == LightTypeDirectional
+				? SunVisibility(v_WorldPosition, faceNormal, gl_FragCoord.xy)
+				: LocalVisibility(light.Shadow, type == LightTypeSpot, light.PositionType.xyz, v_WorldPosition,
+					faceNormal, gl_FragCoord.xy);
 		}
 		color += EvaluateBRDF(N, V, L, diffuseColor, f0, roughness, balance) * light.Color.rgb * attenuation;
 	}

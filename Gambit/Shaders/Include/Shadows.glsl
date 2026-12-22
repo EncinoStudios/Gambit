@@ -35,7 +35,12 @@ layout(std430, set = 2, binding = 1) readonly buffer ShadowSliceBuffer
 } u_Slices;
 
 layout(set = 2, binding = 2) uniform texture2DArray u_CascadeMaps;
+layout(set = 2, binding = 3) uniform texture2DArray u_LocalMaps;
 layout(set = 2, binding = 4) uniform sampler u_ShadowSampler; // nearest, clamped
+
+const uint MaxCascadeSlices = 4u; // the slices of local lights start here
+// The widest filter and blocker search of a local light's map, in texels.
+const float LocalFilterCap = 32.0;
 
 // A rotation per pixel without patterns that the eye picks up (interleaved gradient noise, Jimenez 2014). It does not
 // change over time, so a picture is a function of the scene alone.
@@ -210,6 +215,132 @@ float SunVisibility(vec3 position, vec3 normal, vec2 pixel)
 	}
 	float fadeLength = max(u_Shadow.Range.z - u_Shadow.Range.y, 1e-4);
 	return mix(visibility, 1.0, clamp((viewDepth - u_Shadow.Range.y) / fadeLength, 0.0, 1.0));
+}
+
+// The face of a point light's six maps that looks towards `direction`: +X, -X, +Y, -Y, +Z, -Z.
+uint PointFace(vec3 direction)
+{
+	vec3 size = abs(direction);
+	if (size.x >= size.y && size.x >= size.z)
+	{
+		return direction.x >= 0.0 ? 0u : 1u;
+	}
+	if (size.y >= size.z)
+	{
+		return direction.y >= 0.0 ? 2u : 3u;
+	}
+	return direction.z >= 0.0 ? 4u : 5u;
+}
+
+// One place of a local light's maps as `at` sees it: the slice, the texture coordinates and the receiver's depth.
+struct LocalSample
+{
+	uint Slice;
+	vec3 At;      // xy: texture coordinates, z: the depth to compare with (biased)
+	float Along;  // distance from the light along the face's axis
+	float Near;
+};
+
+LocalSample ProjectLocal(uint base, bool spot, vec3 lightPosition, vec3 position, float biasInTexels)
+{
+	LocalSample result;
+	result.Slice = base + (spot ? 0u : PointFace(position - lightPosition));
+	mat4 worldToShadow = u_Slices.Slices[result.Slice].WorldToShadow;
+	vec4 clip = worldToShadow * vec4(position, 1.0);
+	result.Along = clip.w;
+	result.Near = clip.z; // the projection's depth row is (0, 0, 0, near)
+	float bias = biasInTexels * u_Slices.Slices[result.Slice].Params.x * max(clip.w, 0.0);
+	vec2 ndc = clip.xy / clip.w;
+	// Depth is near / distance, so the bias moves the distance towards the light.
+	result.At = vec3(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y, clip.z / max(clip.w - bias, clip.z));
+	return result;
+}
+
+// The point where the ray from the light through `through` meets the receiver's plane: where a sample of the filter
+// lies on the surface itself.
+vec3 OnReceiver(vec3 lightPosition, vec3 receiver, vec3 normal, vec3 through)
+{
+	float denominator = dot(through - lightPosition, normal);
+	if (abs(denominator) < 1e-6)
+	{
+		return through;
+	}
+	float t = dot(receiver - lightPosition, normal) / denominator;
+	return t > 0.5 && t < 2.0 ? lightPosition + (through - lightPosition) * t : through;
+}
+
+// The share of a point or spot light that reaches `position`. `shadow` is the light's Shadow member.
+float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position, vec3 normal, vec2 pixel)
+{
+	uint base = uint(shadow.x);
+	vec3 toLight = normalize(lightPosition - position);
+	float cosine = clamp(dot(normal, toLight), 0.0, 1.0);
+	float sine = sqrt(1.0 - cosine * cosine);
+	float slope = min(sine / max(cosine, 1e-3), MaxBiasSlope);
+	float biasInTexels = u_Shadow.Bias.x + u_Shadow.Bias.y * slope;
+
+	LocalSample centre = ProjectLocal(base, spot, lightPosition, position, 0.0);
+	if (centre.Along <= centre.Near)
+	{
+		return 1.0;
+	}
+	float texel = u_Slices.Slices[centre.Slice].Params.x * centre.Along;
+	vec3 origin = position + normal * (u_Shadow.Bias.z * texel * sine);
+
+	vec3 tangent;
+	vec3 bitangent;
+	Basis(toLight, tangent, bitangent);
+	float cap = LocalFilterCap * texel;
+	float radius = min(shadow.z, cap);
+	float rotation = 2.0 * 3.14159265 * InterleavedGradientNoise(pixel);
+
+	// PCSS: a source of radius shadow.w, a receiver at distance d and a blocker at b make a penumbra of radius
+	// shadow.w * (d - b) / b at the receiver.
+	if (uint(shadow.y) == ShadowFilterPcss)
+	{
+		float search = clamp(shadow.w * (centre.Along - centre.Near) / centre.Along, texel, cap);
+		uint searches = u_Shadow.Samples.y;
+		float distanceSum = 0.0;
+		float blockers = 0.0;
+		for (uint i = 0u; i < searches; ++i)
+		{
+			vec2 disk = VogelDisk(i, searches, rotation) * search;
+			vec3 through = origin + tangent * disk.x + bitangent * disk.y;
+			LocalSample tap = ProjectLocal(
+				base, spot, lightPosition, OnReceiver(lightPosition, origin, normal, through), biasInTexels);
+			if (tap.Along <= tap.Near || !InsideMap(tap.At.xy))
+			{
+				continue;
+			}
+			float layer = float(tap.Slice - MaxCascadeSlices);
+			float stored = textureLod(sampler2DArray(u_LocalMaps, u_ShadowSampler), vec3(tap.At.xy, layer), 0.0).r;
+			if (stored > tap.At.z)
+			{
+				distanceSum += tap.Near / stored;
+				blockers += 1.0;
+			}
+		}
+		if (blockers == 0.0)
+		{
+			return 1.0;
+		}
+		float blocker = distanceSum / blockers;
+		radius = clamp(shadow.w * (centre.Along - blocker) / blocker, 0.5 * texel, cap);
+	}
+
+	uint count = u_Shadow.Samples.x;
+	float lit = 0.0;
+	for (uint i = 0u; i < count; ++i)
+	{
+		vec2 disk = VogelDisk(i, count, rotation) * radius;
+		vec3 through = origin + tangent * disk.x + bitangent * disk.y;
+		LocalSample tap =
+			ProjectLocal(base, spot, lightPosition, OnReceiver(lightPosition, origin, normal, through), biasInTexels);
+		lit += tap.Along > tap.Near && InsideMap(tap.At.xy)
+			? GatherLit(u_LocalMaps, tap.At.xy, float(tap.Slice - MaxCascadeSlices), tap.At.z)
+			: 1.0;
+	}
+	return lit / float(count);
 }
 
 #endif

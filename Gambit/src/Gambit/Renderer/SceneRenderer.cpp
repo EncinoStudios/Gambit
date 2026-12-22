@@ -187,6 +187,7 @@ namespace Gambit
 				{ nvrhi::BindingLayoutItem::ConstantBuffer(Gpu::ShadowConstantsSlot),
 		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot),
 		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::CascadeMapsSlot),
+		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::LocalMapsSlot),
 		          nvrhi::BindingLayoutItem::Sampler(Gpu::ShadowSamplerSlot) }));
 		GB_CORE_VERIFY(lightingLayout.HasValue(), "{}", lightingLayout.GetError().Message);
 		m_LightingLayout = *lightingLayout;
@@ -503,6 +504,14 @@ namespace Gambit
 			}
 			return true;
 		};
+		const auto addLocal = [&](PackedLights::LocalCaster caster) {
+			caster.Strength =
+				glm::dot(glm::vec3(packed.Lights[caster.Index].Color), glm::vec3(0.2126f, 0.7152f, 0.0722f));
+			if (caster.Strength > 0.0f)
+			{
+				packed.LocalCasters.push_back(caster);
+			}
+		};
 		float sunStrength = 0.0f;
 		for (const RenderDirectionalLight& directional : scene.DirectionalLights)
 		{
@@ -541,7 +550,20 @@ namespace Gambit
 			light.Color = glm::vec4(
 				spot.Light.Color * (std::max(spot.Light.Intensity, 0.0f) / LumensPerCandela) * exposure, 0.0f);
 			light.Spot = glm::vec4(cosOuter, 1.0f / std::max(cosInner - cosOuter, 1e-4f), 0.0f, 0.0f);
+			const size_t before = packed.Lights.size();
 			add(light);
+			if (spot.Light.CastShadows && packed.Lights.size() > before)
+			{
+				addLocal({ .Index = static_cast<uint32_t>(before),
+				           .Spot = true,
+				           .Position = GetPosition(transform),
+				           .Direction = GetForward(transform),
+				           .Range = range,
+				           .OuterAngle = outer,
+				           .Filter = spot.Light.Filter,
+				           .Softness = spot.Light.ShadowSoftness,
+				           .SourceRadius = spot.Light.SourceRadius });
+			}
 		}
 		for (const RenderPointLight& point : scene.PointLights)
 		{
@@ -556,7 +578,17 @@ namespace Gambit
 			light.DirectionRange = glm::vec4(0.0f, 0.0f, -1.0f, range);
 			light.Color = glm::vec4(
 				point.Light.Color * (std::max(point.Light.Intensity, 0.0f) / LumensPerCandela) * exposure, 0.0f);
+			const size_t before = packed.Lights.size();
 			add(light);
+			if (point.Light.CastShadows && packed.Lights.size() > before)
+			{
+				addLocal({ .Index = static_cast<uint32_t>(before),
+				           .Position = GetPosition(transform),
+				           .Range = range,
+				           .Filter = point.Light.Filter,
+				           .Softness = point.Light.ShadowSoftness,
+				           .SourceRadius = point.Light.SourceRadius });
+			}
 		}
 		return packed;
 	}
@@ -782,8 +814,65 @@ namespace Gambit
 				                         glm::vec4(cascade.TexelSize, cascade.DepthRange, cascade.SplitFar, 0.0f) });
 				frame.Maps.push_back({ false, index, cascade.WorldToShadow, cascade.Casters });
 			}
+			frame.LightShadows.emplace_back(lights.SunIndex, glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
 		}
+		PlanLocalShadows(frame, settings, view, lights);
 		return frame;
+	}
+
+	void SceneRenderer::PlanLocalShadows(
+		ShadowFrame& frame, const ShadowSettings& settings, const RenderView& view, const PackedLights& lights) const
+	{
+		if (settings.MaxLocalLights == 0 || m_Casters.empty())
+		{
+			return;
+		}
+		// The budget goes to the lights that matter most to this view: bright and near the camera.
+		const glm::vec3 eye = glm::vec3(glm::inverse(view.View)[3]);
+		std::vector<std::pair<float, const PackedLights::LocalCaster*>> ranked;
+		for (const PackedLights::LocalCaster& light : lights.LocalCasters)
+		{
+			const glm::vec3 away = light.Position - eye;
+			ranked.emplace_back(light.Strength / std::max(glm::dot(away, away), 1.0f), &light);
+		}
+		std::ranges::stable_sort(ranked, std::ranges::greater{}, [](const auto& entry) { return entry.first; });
+
+		uint32_t shadowed = 0;
+		uint32_t layers = 0;
+		frame.Slices.resize(MaxCascades);
+		for (const auto& [score, light] : ranked)
+		{
+			if (shadowed == settings.MaxLocalLights)
+			{
+				break;
+			}
+			LocalShadow shadow = light->Spot
+				? ComputeSpotShadow(
+					  light->Position, light->Direction, light->OuterAngle, light->Range, settings.LocalResolution,
+					  m_CasterBounds)
+				: ComputePointShadow(light->Position, light->Range, settings.LocalResolution, m_CasterBounds);
+			// A light with nothing to cast within reach needs no maps and leaves the budget to the next one.
+			if (std::ranges::all_of(shadow.Faces, [](const LocalShadowFace& face) { return face.Casters.empty(); }))
+			{
+				continue;
+			}
+			frame.Locals.push_back(std::move(shadow));
+			const LocalShadow& kept = frame.Locals.back();
+			frame.LightShadows.emplace_back(
+				light->Index,
+				glm::vec4(
+					static_cast<float>(MaxCascades + layers), static_cast<float>(light->Filter),
+					Bounded(light->Softness, 0.0f, 10.0f, PointLightComponent{}.ShadowSoftness),
+					Bounded(light->SourceRadius, 0.0f, 10.0f, PointLightComponent{}.SourceRadius)));
+			for (const LocalShadowFace& face : kept.Faces)
+			{
+				frame.Slices.push_back({ face.WorldToShadow, glm::vec4(kept.TexelPerDistance, 0.0f, 0.0f, 0.0f) });
+				frame.Maps.push_back({ true, layers++, face.WorldToShadow, face.Casters });
+			}
+			++shadowed;
+		}
+		frame.Requirements.LocalLayers = layers;
+		frame.Requirements.LocalResolution = settings.LocalResolution;
 	}
 
 	Result<void> SceneRenderer::BindLighting(TargetSlot& slot)
@@ -797,6 +886,7 @@ namespace Gambit
 			{ nvrhi::BindingSetItem::ConstantBuffer(Gpu::ShadowConstantsSlot, m_ShadowConstants),
 		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot, m_ShadowSlices),
 		      nvrhi::BindingSetItem::Texture_SRV(Gpu::CascadeMapsSlot, m_ShadowPass->GetCascadeMaps()),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::LocalMapsSlot, m_ShadowPass->GetLocalMaps()),
 		      nvrhi::BindingSetItem::Sampler(Gpu::ShadowSamplerSlot, m_ShadowSampler) });
 		if (!set)
 		{
@@ -864,10 +954,11 @@ namespace Gambit
 		constants.DebugEncodeSrgb = TonemapPass::NeedsSrgbEncoding(targetInfo.colorFormats[0]) ? 1u : 0u;
 
 		const ShadowFrame shadows = PlanShadows(scene, view, alpha, lights, post.DebugView);
-		if (!shadows.Cascades.empty())
+		for (const auto& [light, shadow] : shadows.LightShadows)
 		{
-			lights.Lights[lights.SunIndex].Shadow.x = 0.0f;
+			lights.Lights[light].Shadow = shadow;
 		}
+		stats.ShadowedLocalLights = static_cast<uint32_t>(shadows.Locals.size());
 		stats.Cascades = static_cast<uint32_t>(shadows.Cascades.size());
 		if (Result<void> prepared = m_ShadowPass->Prepare(shadows.Requirements); !prepared)
 		{

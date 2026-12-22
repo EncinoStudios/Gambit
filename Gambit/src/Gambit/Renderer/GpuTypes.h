@@ -106,6 +106,7 @@ namespace Gambit::Gpu
 	inline constexpr uint32_t ShadowConstantsSlot = 0;
 	inline constexpr uint32_t ShadowSlicesSlot = 1;
 	inline constexpr uint32_t CascadeMapsSlot = 2;
+	inline constexpr uint32_t LocalMapsSlot = 3;
 	inline constexpr uint32_t ShadowSamplerSlot = 4;
 	inline constexpr uint32_t FrameConstantsSlot = 0;
 	inline constexpr uint32_t LightsSlot = 1;

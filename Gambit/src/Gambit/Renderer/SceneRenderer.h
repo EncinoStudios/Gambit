@@ -40,14 +40,15 @@ namespace Gambit
 	// What one SceneRenderer::Render call drew.
 	struct SceneRenderStats
 	{
-		uint32_t DrawItems = 0;   // the scene's draw items (a model counts once)
-		uint32_t DrawCalls = 0;   // submeshes drawn by the forward pass
-		uint32_t CulledDraws = 0; // submeshes outside the view frustum
-		uint64_t Triangles = 0;   // triangles drawn by the forward pass
-		uint32_t Lights = 0;      // lights in the light buffer
-		uint32_t DebugLines = 0;  // debug lines drawn (the scene's and the engine's shapes)
-		uint32_t Cascades = 0;    // cascades of the sun's shadow drawn
-		uint32_t ShadowDraws = 0; // draw calls into shadow maps
+		uint32_t DrawItems = 0;           // the scene's draw items (a model counts once)
+		uint32_t DrawCalls = 0;           // submeshes drawn by the forward pass
+		uint32_t CulledDraws = 0;         // submeshes outside the view frustum
+		uint64_t Triangles = 0;           // triangles drawn by the forward pass
+		uint32_t Lights = 0;              // lights in the light buffer
+		uint32_t DebugLines = 0;          // debug lines drawn (the scene's and the engine's shapes)
+		uint32_t Cascades = 0;            // cascades of the sun's shadow drawn
+		uint32_t ShadowDraws = 0;         // draw calls into shadow maps
+		uint32_t ShadowedLocalLights = 0; // point and spot lights that got shadow maps
 	};
 
 	// The lights of a scene as the shaders read them (Gpu::Light), with physical intensities converted to
@@ -61,6 +62,21 @@ namespace Gambit
 		// brightest of those that cast shadows. Null when none does.
 		const RenderDirectionalLight* Sun = nullptr;
 		uint32_t SunIndex = 0;
+		// The point and spot lights in Lights that may cast shadows.
+		struct LocalCaster
+		{
+			uint32_t Index = 0; // into Lights
+			bool Spot = false;
+			glm::vec3 Position{ 0.0f };
+			glm::vec3 Direction{ 0.0f, 0.0f, -1.0f };
+			float Range = 0.0f;
+			float OuterAngle = 0.0f; // radians
+			float Strength = 0.0f;   // pre-exposed luminance of the light's intensity
+			ShadowFilter Filter = ShadowFilter::PCF;
+			float Softness = 0.0f;
+			float SourceRadius = 0.0f;
+		};
+		std::vector<LocalCaster> LocalCasters;
 	};
 
 	// Renders views of a RenderScene (D-032): never the World. Each Render call records and submits one command list:
@@ -184,10 +200,15 @@ namespace Gambit
 			Gpu::ShadowConstants Constants;
 			std::vector<Gpu::ShadowSlice> Slices;
 			std::vector<ShadowMapDraw> Maps;
+			std::vector<LocalShadow> Locals;
+			std::vector<std::pair<uint32_t, glm::vec4>> LightShadows; // (light, its Gpu::Light::Shadow)
 		};
 		[[nodiscard]] ShadowFrame PlanShadows(
 			const RenderScene& scene, const RenderView& view, float alpha, const PackedLights& lights,
 			RenderDebugView debugView) const;
+		void PlanLocalShadows(
+			ShadowFrame& frame, const ShadowSettings& settings, const RenderView& view,
+			const PackedLights& lights) const;
 		[[nodiscard]] Result<void> BindLighting(TargetSlot& slot);
 		[[nodiscard]] Result<uint64_t> Record(
 			const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,

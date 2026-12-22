@@ -55,4 +55,26 @@ namespace Gambit
 	[[nodiscard]] std::vector<ShadowCascade> ComputeCascades(
 		const glm::mat4& view, const glm::mat4& projection, const glm::vec3& sunDirection,
 		const ShadowSettings& settings, std::span<const AABB> casters);
+
+	// The maps of one point or spot light: one perspective map per face, with reversed depth near / distance (no
+	// far plane).
+	struct LocalShadowFace
+	{
+		glm::mat4 WorldToShadow{ 1.0f };
+		std::vector<uint32_t> Casters; // indices of the casters in this face and within the light's range
+	};
+
+	struct LocalShadow
+	{
+		std::vector<LocalShadowFace> Faces; // one for a spot light; +X, -X, +Y, -Y, +Z, -Z for a point light
+		float Near = 0.0f;
+		float TexelPerDistance = 0.0f; // the side of a texel per unit of distance along a face's axis
+	};
+
+	// `outerAngle` is the cone's half angle in radians; `range` 0 means no limit.
+	[[nodiscard]] LocalShadow ComputeSpotShadow(
+		const glm::vec3& position, const glm::vec3& direction, float outerAngle, float range, uint32_t resolution,
+		std::span<const AABB> casters);
+	[[nodiscard]] LocalShadow
+	ComputePointShadow(const glm::vec3& position, float range, uint32_t resolution, std::span<const AABB> casters);
 }

@@ -179,3 +179,57 @@ TEST_CASE("Renderer: shadow settings are kept within their ranges")
 	CHECK(bounded.MaxLocalLights == 8);
 	CHECK(ComputeCascades(glm::mat4(1.0f), Projection(), glm::vec3(0.0f), wild, {}).empty());
 }
+
+TEST_CASE("Renderer: the six maps of a point light cover every direction and take the casters they see")
+{
+	const glm::vec3 light(1.0f, 2.0f, 3.0f);
+	const auto box = [](const glm::vec3& center) { return AABB{ center - glm::vec3(0.1f), center + glm::vec3(0.1f) }; };
+	const std::array<glm::vec3, 6> axes = { glm::vec3(1, 0, 0),  glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0),
+		                                    glm::vec3(0, -1, 0), glm::vec3(0, 0, 1),  glm::vec3(0, 0, -1) };
+	std::vector<AABB> casters;
+	for (const glm::vec3& axis : axes)
+	{
+		casters.push_back(box(light + axis * 3.0f));
+	}
+	casters.push_back(box(light + glm::vec3(20.0f, 0.0f, 0.0f))); // out of range
+	const LocalShadow shadow = ComputePointShadow(light, 10.0f, 512, casters);
+	REQUIRE(shadow.Faces.size() == 6);
+	CHECK(shadow.Near == doctest::Approx(0.02f));
+	// 90 degrees and two texels on either side.
+	CHECK(shadow.TexelPerDistance == doctest::Approx(2.0f * (1.0f + 4.0f / 512.0f) / 512.0f));
+	for (uint32_t face = 0; face < 6; ++face)
+	{
+		CAPTURE(face);
+		CHECK(shadow.Faces[face].Casters == std::vector<uint32_t>{ face });
+		// A point near the corner of the face's 90 degrees: inside the map, depth near / distance along the axis.
+		const glm::vec3 axis = axes[face];
+		const glm::vec3 side(axis.y, axis.z, axis.x);
+		const glm::vec3 other = glm::cross(axis, side);
+		const glm::vec4 clip =
+			shadow.Faces[face].WorldToShadow * glm::vec4(light + (axis + 0.999f * side + 0.999f * other) * 5.0f, 1.0f);
+		CHECK(clip.w == doctest::Approx(5.0f));
+		CHECK(std::abs(clip.x / clip.w) < 1.0f);
+		CHECK(std::abs(clip.y / clip.w) < 1.0f);
+		CHECK(clip.z / clip.w == doctest::Approx(0.02f / 5.0f));
+	}
+}
+
+TEST_CASE("Renderer: a spot light's map covers its cone")
+{
+	const glm::vec3 light(0.0f, 5.0f, 0.0f);
+	const float outer = glm::radians(30.0f);
+	const std::vector<AABB> casters = { AABB{ glm::vec3(-0.1f), glm::vec3(0.1f) },
+		                                AABB{ glm::vec3(10.0f), glm::vec3(11.0f) } };
+	const LocalShadow shadow = ComputeSpotShadow(light, glm::vec3(0.0f, -2.0f, 0.0f), outer, 0.0f, 512, casters);
+	REQUIRE(shadow.Faces.size() == 1);
+	CHECK(shadow.Faces[0].Casters == std::vector<uint32_t>{ 0 });
+	const float reach = 5.0f * std::tan(outer);
+	for (const glm::vec3& edge : { glm::vec3(reach, 0, 0), glm::vec3(0, 0, -reach) })
+	{
+		const glm::vec4 clip = shadow.Faces[0].WorldToShadow * glm::vec4(edge, 1.0f);
+		const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+		// The cone's edge lies two texels within the map.
+		CHECK(glm::length(ndc) == doctest::Approx(1.0f / (1.0f + 4.0f / 512.0f)));
+	}
+	CHECK(ComputeSpotShadow(light, glm::vec3(0.0f), outer, 0.0f, 512, casters).Faces.empty());
+}

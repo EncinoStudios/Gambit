@@ -68,6 +68,9 @@ picture has a test that was seen to fail on the code before the review.
 
 ## Open decisions
 
+Settled by the orchestrator: (1) D-092 and D-093 stand; ties are rare away from symmetric set-ups, and a project can raise
+`MaxLocalLights`. (2) Six steps stay the default; `Steps` is there for those who want more. (3) Accepted as documented.
+
 1. **D-092 and D-093 are the reviewer's** and need confirmation, above all that lamps that tie for the last place in
    the budget all go without a shadow. The alternative is a state per light that fades in time, which would make
    pictures depend on the frames before.

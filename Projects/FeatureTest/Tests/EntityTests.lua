@@ -33,3 +33,13 @@ Test("Entity: hierarchy, names and enabled state", { Tags = { "entity" }, Run = 
 	parent:Destroy()
 	t:ExpectFalse(child:IsValid())
 end })
+
+Test("Entity: a scene chooses its anti-aliasing through RenderSettings", { Tags = { "entity" }, Run = function(t)
+	local settings = t.World:Spawn("Settings", { RenderSettings = {} }):Get("RenderSettings")
+	t:ExpectEq(settings.AntiAliasing, "SMAA")
+	settings.AntiAliasing = "None"
+	t:ExpectEq(settings.AntiAliasing, "None")
+	settings.DebugView = "Edges"
+	t:ExpectEq(settings.DebugView, "Edges")
+	t:ExpectError(function() settings.AntiAliasing = "FXAA" end, "FXAA")
+end })

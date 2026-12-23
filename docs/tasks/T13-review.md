@@ -66,5 +66,5 @@ caught. New: `PhysicsStressTests`, `PhysicsHostileTests`, `PhysicsTruthTests`. C
 
 ## Open decisions
 
-- `DistanceJoint` has no spring. Dragging a chip or a crate with the mouse (T28) wants one; a kinematic body that carries
-  works without. Add `Frequency` and `Damping` with T28, or now?
+None. Settled by the orchestrator: D-111 to D-115 are confirmed; the spring of `DistanceJoint` comes with T28, the first task
+that needs one.

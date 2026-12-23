@@ -659,18 +659,18 @@ world without gravity it is the velocity. `Velocity` is what the character did (
 **D-110 World resources (extends D-022; confirmed).** State of a simulation that no component shows lives in an `IWorldResource` of
 the `World`, which `World::Copy` clones and `BeginSimulation` resets. Physics is the first one.
 
-**D-111 Forces have no limit, speeds have (T13 review, extends D-100).** `PhysicsCommands` and the Lua functions take any
+**D-111 Forces have no limit, speeds have (T13 review, extends D-100; confirmed).** `PhysicsCommands` and the Lua functions take any
 finite force, impulse or torque: large bodies need large ones. The commands of a tick are summed per body in double
 precision, so opposite ones cancel whatever their size, and the change of speed that comes of the sum is limited to
 1e6 m/s before Jolt clamps the speed itself to 500 m/s. Jolt's clamp alone is not enough: above 1.8e19 m/s its square
 overflows, and the body would stop, or get a speed that is no number. What pushes along a locked axis is left out.
 
-**D-112 Joints of child entities (T13 review, extends D-108).** An entity has at most one joint of each kind, but a chunk of
+**D-112 Joints of child entities (T13 review, extends D-108; confirmed).** An entity has at most one joint of each kind, but a chunk of
 a wall is glued to several others. A joint therefore belongs to the body of its entity or, when the entity has none, to
 that of the nearest entity above it (the rule that colliders follow, D-105), and `ConnectedEntity` is read the same way.
 Child entities thus carry any number of joints for one body, each with an anchor of its own; `JointBroken` names the child.
 
-**D-113 Content that cannot be simulated fails a test (T13 review, extends D-097 and D-109).** A collider of no size, a body
+**D-113 Content that cannot be simulated fails a test (T13 review, extends D-097 and D-109; confirmed).** A collider of no size, a body
 without a shape, a joint without its other end or a capacity that overflows was only a line in the log: `sim.run` and
 `gambit test` ended green while a wall was missing. That is the same loss as data that a load leaves out, so it is treated
 alike: `IWorldResource::GetProblems` names it, `sim.run` lists it as warnings and a test fails on it, whatever it checked.
@@ -678,14 +678,14 @@ Overflowing capacities belong here because what Jolt then drops depends on threa
 of a world count, each once per entity. A joint whose other end was there and went away, or is disabled, is no problem:
 play does that.
 
-**D-114 A character has its own share of gravity (T13 review, extends D-109).** `CharacterController.GravityFactor` scales the
+**D-114 A character has its own share of gravity (T13 review, extends D-109; confirmed).** `CharacterController.GravityFactor` scales the
 world's gravity for one character. At 0 it follows all of `DesiredVelocity`, as in a world without gravity: climbing,
 mantling, ladders and flying are then plain Lua. Without it a script would have to add back each tick what gravity takes.
 Everything else that parkour needs (T27) can be written in Lua: coyote time and buffered jumps with `Velocity.y`, wall jumps
 with `DesiredVelocity`, vaults with shape casts, a slide or crouch by changing `Height`. A character that leaves a moving
 platform does not keep the platform's velocity; gameplay that wants it adds it to `DesiredVelocity`.
 
-**D-115 Small and thin bodies (T13 review, extends D-105).** The smallest half extent stays 1 mm: a playing card at its real
+**D-115 Small and thin bodies (T13 review, extends D-105; confirmed).** The smallest half extent stays 1 mm: a playing card at its real
 size (0.3 mm thick) is refused with an error. Size is not what makes a stack hold, though. Gravity moves a body 2.7 mm per
 tick at 60 Hz, almost the thickness of a poker chip, and with one collision step a stack of thin things sinks into itself
 silently. Measured, 20 chips (66 mm) and 7 cards (2.1 mm), heights in mm at real size after 10 s:
@@ -702,3 +702,41 @@ a body in a collision step. From 2 on a stack keeps nine tenths of its height, f
 
 A tabletop game (T28) therefore builds its table ten times as large, multiplies `Physics.Gravity` by ten and sets
 `Physics.CollisionSteps` to 8. A deck is one body, not 52: even so its cards would sink to half its height.
+
+**D-116 Skeletons are assets, joints are no entities (extends D-042).** A model's joints live in its `Skeleton` sub-asset; the
+imported prefab has one entity with `Animator` for the skeleton and one per skinned mesh that names it. A character thus
+costs a few entities, not a hundred. Props follow joints with `BoneAttachment`. As glTF asks, the node transform of a skinned
+mesh is ignored: skinned vertices are in the space of the entity that has the `Animator`. Nodes that no skin uses are
+entities, and clips animate their `Transform`. A vertex keeps its four largest influences, normalized; a skeleton has at
+most 1024 joints. Both limits are import warnings.
+
+**D-117 Order of a pose.** In the `Animation` phase: (1) time advances and events are collected, (2) layers are sampled and
+blended from the first to the last, (3) overrides by gameplay, (4) IK (T15). `BoneAttachment`s are placed right before the
+`Transform` system, so they follow the final pose. An override (`SetJointLocal`) counts for one tick and does not depend on
+when it is made: before the `Animation` phase it waits for the sampled pose, after it (in `LateUpdate`) it changes the pose at
+once. Reading a pose before the `Animation` phase gives the last tick's. The pose is state of the simulation and hashed;
+model-space matrices, palettes and the previous pose for interpolation are derived.
+
+**D-118 Time of animations.** Times are kept in seconds within the clip, advanced by the tick, and wrap by subtraction, so a
+loop never loses precision. An event fires when time passes over it, forwards or backwards, exactly once per pass, also
+when a tick covers several loops; `SetTime` jumps and fires nothing. An event at the end of a looping clip and one at its start
+are different events. Layers of weight 0 advance and fire no events. Crossfades interpolate between two running clips; a
+new crossfade during a crossfade starts from the pose that is visible then, without a jump.
+
+**D-119 Tweens run before physics.** `TweenSystem` runs in `PrePhysics`: a tweened kinematic platform moves, and carries, in
+the same tick (D-100). One `Tween` component holds any number of tracks (field path, from, to, duration, delay, easing,
+loop or ping-pong), a new tween of the same field replaces the old one, and the last tick writes `To` exactly.
+`TweenFinished` is a world event. Rotations use slerp. A path that does not exist or a type that cannot be interpolated is
+an error where the tween is made. Clips that move entities write `Transform` in the `Animation` phase, so bodies follow them
+one tick later.
+
+**D-120 Skinned bounds and root motion.** Import stores for each joint the box of the vertices it moves; the bounds of a
+skinned draw are the union of these boxes under the pose: tight enough, never too small, and cheap. Normals are skinned with
+the cofactor matrix, so non-uniform scale is right. Root motion: `Ignore` keeps it in the pose, `Extract` takes it out of the
+pose and gives it as `RootMotionDelta` for gameplay (a character controller must stay in charge of its own movement), and
+`ApplyToTransform` moves the entity with it.
+
+**D-121 Anti-aliasing is SMAA 1x.** Edges are smoothed in one pass over the tonemapped image, before UI and text. It needs no
+history and no motion vectors, so a frame depends on nothing but its scene (golden tests, screenshots by agents), and it
+works with the depth prepass and ambient occlusion as they are. MSAA would multiply the cost of both, TAA would blur
+and depend on earlier frames. Pixel-perfect 2D views switch it off. Task T32.

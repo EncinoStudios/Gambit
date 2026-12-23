@@ -124,7 +124,7 @@ zero at `Range`; spot cones fade between the inner and outer angle.
 ## Shadows and ambient occlusion (D-058, D-059, D-069, D-092, D-093)
 
 - **Settings.** The project's `Rendering.Shadows` / `Rendering.AmbientOcclusion`, or a `RenderSettings` component that
-  replaces both and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
+  replaces both, sets the anti-aliasing and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
   1 logarithmic), `Distance` (from the camera's near plane), `DistanceFade`, `CascadeBlend` (shares of the range),
   `Resolution` (1024..4096), `DepthFormat` (`D16`, `D32`), `ConstantBias`, `SlopeBias`, `NormalBias` (texels),
   `FilterSamples`, `BlockerSamples` (1..64), `LocalResolution` (256..1024), `MaxLocalLights` (0..8).
@@ -157,7 +157,8 @@ zero at `Range`; spot cones fade between the inner and outer angle.
 ## Post-processing (D-049)
 
 `AutoExposurePass` (only in `Auto` mode) → `BackgroundPass` (without a skybox) → `BloomPass` (only with bloom) → `TonemapPass`: exposure, bloom mixed in,
-white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for UNORM targets.
+white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for UNORM targets → `SmaaPass` (unless
+anti-aliasing is off).
 
 - **`PostProcess` component.** On a camera's entity it applies to that camera; on an entity without a camera to every
   camera without its own (smallest UUID wins). Fields: `ExposureMode` (`Project`: the project's
@@ -177,6 +178,28 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
   exposure, which only meters pixels the surfaces cover fully, `BackgroundPass` puts the color divided by the exposure
   in effect behind them. A visible skybox is light: it covers everything and is metered.
 - `SceneRenderer::ReadExposureEV100(viewId)` reads the exposure back (tools and tests; it waits for the GPU).
+
+## Anti-aliasing (D-121, D-134)
+
+SMAA 1x (`Passes/SmaaPass`) with the reference's shader and lookup textures (`ThirdParty/smaa`, preset High): it needs
+no history, so a frame depends on nothing but its scene.
+
+- **Setting.** The project's `Rendering.AntiAliasing` (`SMAA`, the default, or `None`) is that of every scene; a
+  `RenderSettings` component replaces it with its own `AntiAliasing` (with the rest of the component, also when the
+  scene file does not name the field); `RenderView::AntiAliasing` overrides both. Pixel-exact views, and tests that are
+  about something else, ask for `None`.
+- **Passes.** Tonemapping writes into a texture of the view instead of the target; edge detection (luma, on the
+  encoded values), blending weights and neighborhood blending (in linear light) follow, then the debug lines, which stay
+  as they are drawn (as UI and text will). A pixel that no edge touches is copied bit for bit, and alpha stays.
+- **Targets.** 8-bit targets get an 8-bit intermediate with an sRGB and a UNORM view; float targets one of their own
+  format, never squeezed through 8 bits. Two more textures per view hold edges (2 bytes per pixel) and weights
+  (4 bytes). With `None` none of them exist.
+- **Debug view** `Edges`: the edges found, red at the left of a pixel and green at its top. Other debug views are not
+  anti-aliased.
+- **Cost** (lavapipe, software, 4 cores, 1280×720, a few meshes before a sky): about 20 ms per frame on top of 96 ms.
+  A GPU is far faster; no hardware figure was measured.
+- **Limits.** No subpixel detail is recovered: lines thinner than a pixel still break up and crawl in motion, and
+  shimmering inside textures and highlights is not touched.
 
 ## Environment lighting (D-048)
 

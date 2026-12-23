@@ -1,4 +1,5 @@
 #include "Renderer/RenderFixture.h"
+#include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
 
 #include "Gambit/RHI/GraphicsDevice.h"
@@ -457,4 +458,41 @@ TEST_CASE("Renderer: a view's anti-aliasing follows its size and target" * docte
 	}
 	fixture.Render(scene, view);
 	CHECK(ReadBack(device, fixture.Target) == first);
+}
+
+TEST_CASE("Renderer: anti-aliasing matches its golden images" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, 192, 128);
+	// Silhouettes and shading edges of many slopes: turned cubes, a sphere and a thin bar before a sky.
+	RenderScene scene;
+	const auto add = [&](PrimitiveMesh mesh, const glm::vec3& position, const glm::vec3& degrees,
+	                     const glm::vec3& scale, const glm::vec3& color) {
+		MaterialData material;
+		material.BaseColor = glm::vec4(color, 1.0f);
+		material.Roughness = 0.8f;
+		scene.DrawItems.push_back(MakeDraw(
+			MeshFactory::GetHandle(mesh), ComposeTransform(position, glm::quat(glm::radians(degrees)), scale),
+			{ fixture.AddMaterial(material) }));
+	};
+	add(PrimitiveMesh::Cube, { -1.3f, 0.2f, 0.0f }, { 20.0f, 30.0f, 8.0f }, glm::vec3(1.1f), { 0.8f, 0.1f, 0.1f });
+	add(PrimitiveMesh::Sphere, { 0.3f, -0.2f, 0.2f }, glm::vec3(0.0f), glm::vec3(1.2f), { 0.9f, 0.9f, 0.9f });
+	add(PrimitiveMesh::Cube, { 1.5f, 0.3f, -0.3f }, { 0.0f, 45.0f, 45.0f }, glm::vec3(0.8f), { 0.05f, 0.05f, 0.05f });
+	add(PrimitiveMesh::Cube, { 0.0f, 0.9f, 0.3f }, { 0.0f, 0.0f, -7.0f }, { 3.6f, 0.05f, 0.05f },
+	    { 0.02f, 0.02f, 0.02f });
+	scene.DirectionalLights.push_back(MakeSun({ -0.4f, -0.7f, -0.6f }, 3.0f));
+
+	CameraComponent camera;
+	camera.VerticalFOV = 40.0f;
+	camera.ClearColor = glm::vec4(0.35f, 0.55f, 0.8f, 1.0f);
+	RenderView view = MakeView({ 0.0f, 0.3f, 4.5f }, glm::vec3(0.0f), camera, fixture.GetAspectRatio());
+
+	fixture.Render(scene, view);
+	CheckGoldenTexture(device, fixture.Target, "RendererSmaaOff");
+	view.AntiAliasing = AntiAliasingMode::SMAA;
+	fixture.Render(scene, view);
+	CheckGoldenTexture(device, fixture.Target, "RendererSmaaOn");
+	view.DebugView = RenderDebugView::Edges;
+	fixture.Render(scene, view);
+	CheckGoldenTexture(device, fixture.Target, "RendererSmaaEdges");
 }

@@ -55,13 +55,15 @@ end
 ```
 
 An event fires when the time passes over it, once per pass; `SetTime` jumps and fires nothing; a layer of weight 0 fires
-nothing. A clip started with a negative `Speed` starts at its end. A crossfade begun during a crossfade starts from the pose that is visible.
+nothing. In a crossfade both clips fire, with their shares as `Weight`. A clip started with a negative `Speed` starts at its end. A crossfade begun during a crossfade starts from the pose that is visible.
 
 ## Root motion
 
 `RootMotion` says what happens to the movement of the root motion joint over the ground (its horizontal position and turn
 about the vertical): `Ignore` keeps it in the pose, `Extract` takes it out and puts the tick's movement in
 `Pose.RootMotionTranslation` / `RootMotionRotation` for gameplay, `ApplyToTransform` moves the animator's entity.
+The root motion joint is the first joint of the skin; when the clips move the armature above it instead, name that one in
+`Animator.RootMotionJoint`.
 
 ## Joints
 
@@ -104,8 +106,10 @@ loaded, or a mask that names no joint, is reported: `sim.run` lists it as a warn
 
 ## What it costs
 
-A hundred characters of 50 joints with three layers each (override, masked override, additive) take about 1.8 ms per tick
-on one core (Release). Skinned draws add one matrix per joint to the frame's joint buffer.
+A hundred characters of 50 joints with three layers each (override, masked override, additive) take about 1.6 ms per tick
+on one core (Release), and as much when nobody sees them or their clips stand still: a pose is part of the simulation. A
+layer of weight 0 costs next to nothing, a disabled entity nothing (D-132). Skinned draws add one matrix per joint to the
+frame's joint buffer.
 
 ## C++
 

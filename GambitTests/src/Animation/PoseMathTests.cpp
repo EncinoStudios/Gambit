@@ -126,6 +126,20 @@ TEST_CASE("Animation: cubic splines scale their tangents by the length of the in
 	CHECK(SampleOne(curve, 2.0) == doctest::Approx(3.5));
 }
 
+TEST_CASE("Animation: rotations between the keys of a cubic spline have unit length")
+{
+	const glm::quat none{ 0.0f, 0.0f, 0.0f, 0.0f };
+	const AnimationCurve curve = Curve(
+		Interpolation::CubicSpline, 4, { 0.0f, 1.0f },
+		Quats({ none, RotationZ(0.0f), none, none, RotationZ(150.0f), none }));
+	for (const double time : { 0.0, 0.25, 0.5, 0.75, 1.0 })
+	{
+		CAPTURE(time);
+		CHECK(glm::length(curve.SampleRotation(time)) == doctest::Approx(1.0f));
+	}
+	CHECK(AngleZ(curve.SampleRotation(0.5)) == doctest::Approx(75.0f).epsilon(1e-4));
+}
+
 TEST_CASE("Animation: rotation keys turn evenly along the shorter arc whatever their sign")
 {
 	const glm::quat a = RotationZ(10.0f);

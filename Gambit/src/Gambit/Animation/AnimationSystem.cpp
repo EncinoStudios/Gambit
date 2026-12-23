@@ -538,8 +538,10 @@ namespace Gambit
 
 				if (layer.Playing)
 				{
-					const float fraction =
-						fading ? std::clamp(layer.Fade.Elapsed / layer.Fade.Duration, 0.0f, 1.0f) : 0.0f;
+					// How far the crossfade is in the middle of the tick: an event at the very start of the target, or
+					// in the last tick of the source, is one of a clip that shows.
+					const float middle = layer.Fade.Elapsed + 0.5f * static_cast<float>(deltaTime);
+					const float fraction = fading ? std::clamp(middle / layer.Fade.Duration, 0.0f, 1.0f) : 0.0f;
 					Internal::RootMovement source;
 					Internal::RootMovement target;
 					// The clip of a crossfade that started from a frozen pose is not seen any more.

@@ -67,6 +67,34 @@ TEST_CASE("Animation: looping time passes every event exactly once per loop, for
 	CHECK(ends == 10);
 }
 
+TEST_CASE("Animation: the rounding of a step makes no event fire twice or never")
+{
+	// Sums of these land a little before or behind the times of the events.
+	for (const int perSecond : { 10, 20, 30, 50, 60, 100, 120, 144, 1000 })
+	{
+		for (const float sign : { 1.0f, -1.0f })
+		{
+			CAPTURE(perSecond);
+			CAPTURE(sign);
+			const float step = sign / static_cast<float>(perSecond);
+			Player player;
+			int middles = 0;
+			int others = 0;
+			// Five and a quarter seconds: every event lies on a whole step.
+			player.Step(0.0);
+			for (int tick = 0; tick < perSecond * 21 / 4; ++tick)
+			{
+				const std::string names = player.Step(static_cast<double>(step));
+				middles += names == "middle" ? 1 : 0;
+				others += names == "end start" || names == "start end" ? 1 : 0;
+				CHECK((names.empty() || names == "middle" || names == "end start" || names == "start end"));
+			}
+			CHECK(middles == 5);
+			CHECK(others == 5);
+		}
+	}
+}
+
 TEST_CASE("Animation: time running backwards passes events in reverse order")
 {
 	Player player;

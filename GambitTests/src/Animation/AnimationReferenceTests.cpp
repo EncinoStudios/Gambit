@@ -288,9 +288,13 @@ TEST_CASE("Animation: layers, masks and crossfades blend as the plain definition
 		return clip.IsValid() ? scene.Project.Assets.GetAsset<AnimationClip>(clip).get() : nullptr;
 	};
 	Random random(123);
-	const auto name = [&] { return std::string(JointNames[random.NextBounded(JointNames.size())]); };
+	const auto name = [&] {
+		return std::string(JointNames[random.NextBounded(static_cast<uint32_t>(JointNames.size()))]);
+	};
 	const auto clip = [&] {
-		return random.NextBool(0.1f) ? UUID() : scene.Clip(ClipNames[random.NextBounded(ClipNames.size())]);
+		return random.NextBool(0.1f)
+			? UUID()
+			: scene.Clip(ClipNames[random.NextBounded(static_cast<uint32_t>(ClipNames.size()))]);
 	};
 	double worst = 0.0;
 	for (int round = 0; round < 300; ++round)

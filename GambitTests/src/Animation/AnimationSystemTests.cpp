@@ -93,8 +93,58 @@ TEST_CASE("Animation: events of the rig fire exactly once per loop and carry the
 	CHECK(right == 5);
 	// A layer of weight 0 advances and fires nothing.
 	scene.Layer().Weight = 0.0f;
-	scene.Step(4);
-	CHECK(scene.TickEvents().empty());
+	const double before = scene.Layer().Time;
+	for (int tick = 0; tick < 90; ++tick)
+	{
+		scene.Step(1, 1.0f / 60.0f);
+		CHECK(scene.TickEvents().empty());
+	}
+	CHECK(scene.Layer().Time != doctest::Approx(before));
+}
+
+TEST_CASE("Animation: both clips of a crossfade fire their events, weighted by how much they show")
+{
+	GltfBuilder gltf = ConstantClips();
+	gltf.Document["animations"][0]["extras"] =
+		Json::parse(R"({ "Events": [ { "Time": 0.3, "Name": "Early" }, { "Time": 0.9, "Name": "Last" } ] })");
+	gltf.Document["animations"][1]["extras"] =
+		Json::parse(R"({ "Events": [ { "Time": 0.0, "Name": "Begin" }, { "Time": 0.6, "Name": "Late" } ] })");
+	AnimationScene scene(gltf);
+	scene.Play("one");
+	scene.Step(1, 0.0f);
+	scene.Play("two", { .Layer = {}, .Fade = 1.0f, .Loop = {}, .Speed = {} });
+	std::vector<std::pair<std::string, float>> events;
+	for (int tick = 0; tick < 4; ++tick)
+	{
+		scene.Step(1);
+		for (const AnimationEvent& event : scene.Scene->Events<AnimationEvent>().ViewCurrent())
+		{
+			events.emplace_back(event.Name, event.Weight);
+		}
+	}
+	// The shares of the two in the middle of the tick, so that no event of a clip that shows is lost.
+	const std::vector<std::pair<std::string, float>> expected = {
+		{ "Begin", 0.125f }, { "Early", 0.625f }, { "Late", 0.625f }, { "Last", 0.125f }, { "Begin", 0.875f }
+	};
+	CHECK(events == expected);
+}
+
+TEST_CASE("Animation: a clip that an interrupted crossfade froze fires no more events")
+{
+	AnimationScene scene;
+	const PlayOptions fade{ .Layer = {}, .Fade = 1.0f, .Loop = {}, .Speed = {} };
+	scene.Play("walk"); // steps at 0.25 and 0.75
+	scene.Step(1, 0.1f);
+	scene.Play("idle", fade);
+	scene.Step(1, 0.05f);
+	REQUIRE(scene.TickEvents().empty());
+	scene.Play("turn", fade);
+	for (int tick = 0; tick < 19; ++tick)
+	{
+		scene.Step(1, 0.05f);
+		const std::vector<std::string> events = scene.TickEvents();
+		CHECK(std::ranges::none_of(events, [](const std::string& name) { return name.starts_with("Footstep"); }));
+	}
 }
 
 TEST_CASE("Animation: a crossfade moves from one clip to the other over its duration")
@@ -150,6 +200,24 @@ TEST_CASE("Animation: a crossfade during a crossfade starts from the visible pos
 	scene.Step(2);
 	CHECK(scene.Local("A").Translation.x == 0.0f);
 	CHECK_FALSE(scene.Layer().Clip.IsValid());
+}
+
+TEST_CASE("Animation: a crossfade set back to its start goes on from the visible pose")
+{
+	AnimationScene scene(ConstantClips());
+	scene.Play("one");
+	scene.Step(1);
+	scene.Play("two", { .Layer = {}, .Fade = 1.0f, .Loop = {}, .Speed = {} });
+	scene.Step(2);
+	REQUIRE(scene.Local("A").Translation.x == doctest::Approx(2.0f));
+	scene.Layer().Fade.Elapsed = 0.0f;
+	for (const float expected : { 2.25f, 2.5f, 2.75f, 3.0f })
+	{
+		scene.Step(1);
+		CAPTURE(expected);
+		CHECK(scene.Local("A").Translation.x == doctest::Approx(expected));
+	}
+	CHECK(scene.Layer().Clip == scene.Clip("two"));
 }
 
 TEST_CASE("Animation: layers override and add in order, under their masks")

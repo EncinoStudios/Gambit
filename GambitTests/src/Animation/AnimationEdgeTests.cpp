@@ -153,6 +153,33 @@ TEST_CASE("Animation: root motion fades like the pose when the other clip says n
 	}
 }
 
+TEST_CASE("Animation: root motion of an armature that clips move above the joints")
+{
+	// Only B is a joint of the skin; a clip walks A, the node above it.
+	GltfBuilder gltf = ConstantClips();
+	gltf.Document["skins"][0]["joints"] = Json::array({ 2 });
+	gltf.Document["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] =
+		gltf.Accessor<uint8_t>({ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, GltfBuilder::UnsignedByte, "VEC4");
+	const int time = gltf.Accessor<float>({ 0.0f, 1.0f }, GltfBuilder::Float, "SCALAR");
+	const int walked = gltf.Accessor<float>({ 0, 0, 0, 0, 0, 2 }, GltfBuilder::Float, "VEC3");
+	Json animation{ { "name", "go" } };
+	animation["samplers"] = Json::array({ Json{ { "input", time }, { "output", walked } } });
+	animation["channels"] =
+		Json::array({ Json{ { "sampler", 0 }, { "target", { { "node", 1 }, { "path", "translation" } } } } });
+	gltf.Document["animations"].push_back(std::move(animation));
+	AnimationScene scene(gltf);
+	scene.Component().RootMotion = RootMotionMode::Extract;
+	scene.Play("go");
+	scene.Step(1);
+	// The root motion joint is the first joint of the skin; what moves above it stays in the pose.
+	CHECK(scene.Animator.GetComponent<PoseComponent>().RootMotionTranslation == glm::vec3(0.0f));
+	CHECK(scene.Local("A").Translation.z == doctest::Approx(0.5f));
+	scene.Component().RootMotionJoint = "A";
+	scene.Step(1);
+	CHECK(scene.Animator.GetComponent<PoseComponent>().RootMotionTranslation.z == doctest::Approx(0.5f));
+	CHECK(scene.Local("A").Translation.z == doctest::Approx(0.0f));
+}
+
 TEST_CASE("Animation: overrides of a disabled animator do not pile up")
 {
 	AnimationScene scene(ConstantClips());

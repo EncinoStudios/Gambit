@@ -13,6 +13,7 @@
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using namespace Gambit;
@@ -395,6 +396,38 @@ TEST_CASE("Animation: many skinned draws in one frame grow the joint buffer" * d
 	// Behind the camera they cast no shadow into the view either: the sun comes from the front.
 	CHECK(CountDifferences(picture.Render(), cpu) <= 20);
 	CHECK(CountDifferences(picture.Render(), cpu) <= 20);
+}
+
+TEST_CASE("Animation: every character of a frame has its own pose, and so has its shadow" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	const std::array<std::vector<JointPose>, 2> poses = { picture.Sample("wave", 0.5), picture.Sample("walk", 0.25) };
+	const std::array<glm::mat4, 2> places = { Place(glm::vec3(-0.6f, 0.0f, -0.5f)),
+		                                      Place(glm::vec3(0.6f, 0.0f, -0.5f)) };
+	const auto draw = [&](bool onCpu) {
+		std::vector<RenderDrawItem> items;
+		std::vector<RenderPose> drawn;
+		for (size_t index = 0; index < poses.size(); ++index)
+		{
+			if (onCpu)
+			{
+				picture.DrawSkinnedOnCpu(poses[index], places[index]);
+			}
+			else
+			{
+				picture.DrawSkinned(poses[index], poses[index], places[index]);
+				drawn.push_back(picture.Scene.Poses.front());
+				picture.Scene.DrawItems.back().Pose = static_cast<int32_t>(index);
+			}
+			items.push_back(picture.Scene.DrawItems.back());
+		}
+		picture.Scene.DrawItems.resize(1);
+		picture.Scene.DrawItems.insert(picture.Scene.DrawItems.end(), items.begin(), items.end());
+		picture.Scene.Poses = std::move(drawn);
+		return picture.Render();
+	};
+	CHECK(CountDifferences(draw(false), draw(true)) <= 20);
 }
 
 TEST_CASE("Animation: a model drawn whole shows its skin in the rest pose" * doctest::test_suite("gpu"))

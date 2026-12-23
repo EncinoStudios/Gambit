@@ -322,9 +322,8 @@ namespace Gambit::Internal
 						if (!unique)
 						{
 							problem(std::format(
-								"channel {}: two nodes beside each other on the way to '{}' have the same name; the "
-								"clip "
-								"moves the first",
+								"channel {}: two nodes beside each other on the way to '{}' have the same name; "
+								"the clip moves the first",
 								channelIndex, m_Scene[scene].Node.Name));
 						}
 						animators.insert(*animator);

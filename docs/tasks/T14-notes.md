@@ -16,9 +16,15 @@
    with its right arm raised, on a ground plane with its shadow falling back and to the left.
 5. [done] Tweens (`Animation/Easing`, `Animation/Tween`, `Tween` component, `TweenFinished` event). Tests `TweenTests.cpp`;
    decisions D-126 (skinned draws), D-127.
-6. [ ] Lua API, FeatureTest, guide, scale test
+6. [done] Lua `Animation` table, models in `World:Instantiate` and `prefab.instantiate`, FeatureTest
+   `Scenes/Animation.gscene` + `Tests/Animation.lua`, `docs/guides/Animation.md`, `docs/api/Lua.md`, scale test
+   `AnimationScaleTests.cpp`: 100 characters, 50 joints, 3 layers = 1.75 ms per tick (GCC Release, three runs).
 
-## To do later
+## For a reviewer
 
-- `World:Instantiate` and `prefab.instantiate` take prefabs only; models need it too for scripts and agents.
-- The rig is not imported by any game project yet; FeatureTest gets it in checkpoint 6.
+- D-120 names the extracted root motion `RootMotionDelta`; it is `Pose.RootMotionTranslation` / `RootMotionRotation`
+  (D-124).
+- Morph weight curves are imported and sampled by `AnimationCurve`, but nothing applies them yet (morph targets: T15).
+- The `.ganim` sidecar is read by the importer only; packaging (export) has to take it along.
+- Lua has `GetJointModel`, `SetJointModel` and `StopTween` beyond the brief's list.
+- `ModelUtils::Instantiate` no longer refuses while systems run, as `PrefabUtils::Instantiate` never did.

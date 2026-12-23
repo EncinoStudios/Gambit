@@ -94,6 +94,11 @@ A clip, joint or layer name that does not exist is a script error. An `Animator`
 loaded, or a mask that names no joint, is reported: `sim.run` lists it as a warning and `gambit test` fails the test
 (D-113).
 
+## What it costs
+
+A hundred characters of 50 joints with three layers each (override, masked override, additive) take about 1.8 ms per tick
+on one core (Release). Skinned draws add one matrix per joint to the frame's joint buffer.
+
 ## C++
 
 `AttachAnimation(world, setup)` adds the systems; `Animation/AnimationControl.h` and `Animation/Tween.h` are what the

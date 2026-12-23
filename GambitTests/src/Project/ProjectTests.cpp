@@ -140,6 +140,21 @@ TEST_CASE("Project: the project file is stable JSON")
   "Export": {
     "OutputName": "Demo",
     "Compress": true
+  },
+  "Physics": {
+    "Gravity": [
+      0.0,
+      -9.81,
+      0.0
+    ],
+    "CollisionSteps": 1,
+    "Layers": [
+      "Default"
+    ],
+    "Collisions": [],
+    "MaxBodies": 10240,
+    "MaxBodyPairs": 65536,
+    "MaxContactConstraints": 20480
   }
 }
 )");

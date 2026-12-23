@@ -79,11 +79,28 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	}
 	CHECK(
 		names
-		== std::vector<std::string>{ "AmbientOcclusionSettings", "EnvironmentImportSettings", "ExportSettings",
-	                                 "Material", "ProjectDirectories", "ProjectSettings", "RenderingSettings",
-	                                 "ShadowSettings", "TestLayer", "TestStats", "TextureImportSettings" });
-	CHECK(registry.GetStructs()[8] == layer.get());
-	CHECK(registry.GetStructs()[9] == stats.get());
+		== std::vector<std::string>{ "AmbientOcclusionSettings",
+	                                 "AxisFlags",
+	                                 "CollisionEnter",
+	                                 "CollisionExit",
+	                                 "CollisionStay",
+	                                 "EnvironmentImportSettings",
+	                                 "ExportSettings",
+	                                 "JointBroken",
+	                                 "Material",
+	                                 "PhysicsCollisionRule",
+	                                 "PhysicsSettings",
+	                                 "ProjectDirectories",
+	                                 "ProjectSettings",
+	                                 "RenderingSettings",
+	                                 "ShadowSettings",
+	                                 "TestLayer",
+	                                 "TestStats",
+	                                 "TextureImportSettings",
+	                                 "TriggerEnter",
+	                                 "TriggerExit" });
+	CHECK(registry.GetStructs()[15] == layer.get());
+	CHECK(registry.GetStructs()[16] == stats.get());
 
 	CHECK(stats->GetName() == "TestStats");
 	REQUIRE(stats->GetFields().size() == 3);
@@ -135,7 +152,7 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	TypeRegistry other;
 	RegisterEngineTypes(other);
 	CHECK(other.FindStruct("TestStats") == nullptr);
-	CHECK(other.GetStructs().size() == 9);
+	CHECK(other.GetStructs().size() == 18);
 }
 
 TEST_CASE("Reflection: struct fields are read and written through FieldValue")

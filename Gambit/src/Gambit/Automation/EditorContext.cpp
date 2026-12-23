@@ -6,6 +6,7 @@
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Core/LogSinks.h"
 #include "Gambit/ECS/Systems/TransformSystem.h"
+#include "Gambit/Physics/PhysicsSystem.h"
 
 #include <cctype>
 
@@ -526,6 +527,17 @@ namespace Gambit
 		if (Result<void> added = world->GetScheduler().AddSystem(CreateScope<TransformSystem>()); !added)
 		{
 			return added.GetError();
+		}
+		// Before the scripts' systems: the bodies of the scene exist when the first of them runs (D-103).
+		PhysicsSetup physics;
+		if (m_Project != nullptr)
+		{
+			physics.Settings = m_Project->GetSettings().Physics;
+			physics.Assets = &m_Project->GetAssets();
+		}
+		if (Result<void> attached = AttachPhysics(*world, physics); !attached)
+		{
+			return attached.GetError();
 		}
 		if (m_Project != nullptr)
 		{

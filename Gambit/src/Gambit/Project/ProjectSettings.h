@@ -2,6 +2,7 @@
 
 #include "Gambit/Core/Result.h"
 #include "Gambit/Core/UUID.h"
+#include "Gambit/Physics/PhysicsSettings.h"
 
 #include <cstdint>
 #include <string>
@@ -110,6 +111,7 @@ namespace Gambit
 			"InputActions.json"; // project-relative path of the input mapping (D-012); "InputActions" in files
 		RenderingSettings Rendering;
 		ExportSettings Export;
+		PhysicsSettings Physics;
 	};
 
 	// Whether `name` can be a project name, which also names the .gproject file: 1 to 64 characters of valid UTF-8,
@@ -123,6 +125,6 @@ namespace Gambit
 
 	// Registers the enums "Tonemapper" and "ShadowDepthFormat" and the structs "ShadowSettings",
 	// "AmbientOcclusionSettings", "ProjectDirectories", "RenderingSettings", "ExportSettings" and
-	// "ProjectSettings".
+	// "ProjectSettings" (RegisterPhysicsSettingsTypes comes first).
 	void RegisterProjectTypes(TypeRegistry& registry);
 }

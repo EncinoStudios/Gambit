@@ -2,6 +2,8 @@
 
 #include "Gambit/Asset/Components/AssetComponents.h"
 #include "Gambit/ECS/Components/CoreComponents.h"
+#include "Gambit/Physics/Components/PhysicsComponents.h"
+#include "Gambit/Physics/PhysicsSettings.h"
 #include "Gambit/Project/ProjectSettings.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 #include "Gambit/Renderer/RendererTypes.h"
@@ -14,7 +16,9 @@ namespace Gambit
 	{
 		RegisterCoreComponents(registry);
 		RegisterAssetComponents(registry);
+		RegisterPhysicsSettingsTypes(registry);
 		RegisterProjectTypes(registry);
 		RegisterRendererTypes(registry);
+		RegisterPhysicsTypes(registry);
 	}
 }

@@ -1,0 +1,325 @@
+#pragma once
+
+// Jolt.h comes before every other Jolt header.
+#include <Jolt/Jolt.h>
+
+// The inside of PhysicsWorld, shared by its translation units (Internal/*.cpp).
+//
+// Records remember what was last applied to Jolt and what was last written to the components: a component that
+// differs was changed by gameplay (D-100). They are plain values except for the Jolt references, and Clone rebuilds
+// those from them.
+
+#include "Gambit/Core/UUID.h"
+#include "Gambit/Math/Math.h"
+#include "Gambit/Physics/Components/PhysicsComponents.h"
+#include "Gambit/Physics/Internal/IndexAllocator.h"
+#include "Gambit/Physics/Internal/JoltRuntime.h"
+#include "Gambit/Physics/Internal/Layers.h"
+#include "Gambit/Physics/Internal/ShapeBuilder.h"
+#include "Gambit/Physics/PhysicsEvents.h"
+#include "Gambit/Physics/PhysicsWorld.h"
+
+#include <Jolt/Core/JobSystem.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Character/CharacterVirtual.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/Shape/Shape.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+
+#include <map>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace Gambit
+{
+	class AssetManager;
+	class Entity;
+	class World;
+
+	inline constexpr uint32_t NoLayer = ~0u;
+
+	// Positions beyond this are refused: floats have no precision left for a simulation out there.
+	inline constexpr float MaxCoordinate = 1.0e6f;
+
+	// A world transform as physics sees it: no shear, scale apart.
+	struct Pose
+	{
+		glm::vec3 Position{ 0.0f };
+		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const Pose&) const = default;
+	};
+
+	// An entity's place in the hierarchy.
+	struct EntityFrame
+	{
+		Pose World;
+		glm::vec3 Scale{ 1.0f };        // the product of the scales of the entity and its ancestors
+		glm::mat4 ParentMatrix{ 1.0f }; // to bring a world position back into the parent's space
+		glm::quat ParentRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		uint32_t Depth = 0;
+	};
+
+	[[nodiscard]] EntityFrame ComputeFrame(const Gambit::World& world, Entity entity);
+	// Finite and within MaxCoordinate.
+	[[nodiscard]] bool IsUsablePosition(const glm::vec3& value);
+	[[nodiscard]] bool IsFinite(const glm::vec3& value);
+
+	// Everything about a body except its pose, velocities and shape.
+	struct BodyParams
+	{
+		BodyType Type = BodyType::Static;
+		MotionQuality Quality = MotionQuality::Discrete;
+		float Mass = 0.0f;
+		float LinearDamping = 0.05f;
+		float AngularDamping = 0.05f;
+		float GravityFactor = 1.0f;
+		float Friction = 0.5f;
+		float Restitution = 0.0f;
+		bool IsSensor = false;
+		bool AllowSleeping = true;
+		uint8_t AllowedDofs = 0x3f;
+		uint32_t Layer = 0;
+
+		[[nodiscard]] bool operator==(const BodyParams&) const = default;
+	};
+
+	struct BodyRecord
+	{
+		JPH::BodyID Id;
+		BodyParams Params;
+		JPH::ShapeRefC Shape;
+		uint64_t ShapeHash = 0;
+		Pose Components;                  // the entity's world pose as last applied or written
+		Pose Body;                        // the Jolt body's pose as last written back
+		glm::vec3 LinearVelocity{ 0.0f }; // as last applied or written
+		glm::vec3 AngularVelocity{ 0.0f };
+		// A kinematic body moved by its Transform shows the velocity of that move for one tick; then the authored one
+		// returns.
+		bool Driven = false;
+		glm::vec3 AuthoredLinearVelocity{ 0.0f };
+		glm::vec3 AuthoredAngularVelocity{ 0.0f };
+	};
+
+	struct CharacterParams
+	{
+		float Height = 1.8f;
+		float Radius = 0.3f;
+		float MaxSlopeDeg = 45.0f;
+		float StepHeight = 0.3f;
+		float Mass = 70.0f;
+		float MaxStrength = 100.0f;
+		uint32_t Layer = 0;
+
+		[[nodiscard]] bool operator==(const CharacterParams&) const = default;
+	};
+
+	struct CharacterRecord
+	{
+		JPH::Ref<JPH::CharacterVirtual> Character;
+		CharacterParams Params;
+		uint32_t CharacterIndex = 0; // in CharacterIds
+		JPH::BodyID InnerBody;
+		Pose Components; // as last applied or written
+		bool Stepped = false;
+	};
+
+	enum class JointKind : uint8_t
+	{
+		Fixed,
+		Hinge,
+		Distance
+	};
+
+	// What makes a joint anew when it changes.
+	struct JointFrame
+	{
+		UUID Connected;
+		glm::vec3 Anchor{ 0.0f };
+		glm::vec3 ConnectedAnchor{ 0.0f };
+		glm::vec3 Axis{ 0.0f, 1.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const JointFrame&) const = default;
+	};
+
+	// What a joint takes on in place.
+	struct JointParams
+	{
+		float Min = 0.0f; // hinge angle (radians) or distance
+		float Max = 0.0f;
+		bool Limited = false;
+		bool Motor = false;
+		float MotorSpeed = 0.0f; // radians per second
+		float MaxMotorTorque = 0.0f;
+		float BreakForce = 0.0f;
+		float BreakTorque = 0.0f;
+
+		[[nodiscard]] bool operator==(const JointParams&) const = default;
+	};
+
+	struct JointRecord
+	{
+		UUID Entity;
+		JointKind Kind = JointKind::Fixed;
+		JointFrame Frame;
+		JointParams Params;
+		JPH::Ref<JPH::TwoBodyConstraintSettings> Settings; // in the local space of the bodies: rebuilds it anywhere
+		JPH::Ref<JPH::TwoBodyConstraint> Constraint;
+		uint32_t Index = 0; // in ConstraintIds, also the solver priority
+		float InitialDistance = 0.0f;
+	};
+
+	// An entity pair that touches.
+	using PairKey = std::pair<UUID, UUID>;
+
+	struct TouchState
+	{
+		UUID Sensor; // the sensor of a trigger pair; null for a collision
+	};
+
+	// One contact manifold, as the listener saw it.
+	struct ContactRecord
+	{
+		uint64_t A = 0; // entity UUIDs, A < B
+		uint64_t B = 0;
+		uint32_t SubShapeA = 0;
+		uint32_t SubShapeB = 0;
+		float Depth = 0.0f;
+		glm::vec3 Point{ 0.0f };
+		glm::vec3 Normal{ 0.0f }; // from A to B
+		float Impulse = 0.0f;
+		uint64_t Sensor = 0; // the sensor's UUID
+	};
+
+	// Runs on the job threads: only records, the system sorts after the step (D-102).
+	class ContactCollector final : public JPH::ContactListener
+	{
+	public:
+		void OnContactAdded(
+			const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+			JPH::ContactSettings& settings) override
+		{
+			Record(body1, body2, manifold, settings);
+		}
+		void OnContactPersisted(
+			const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+			JPH::ContactSettings& settings) override
+		{
+			Record(body1, body2, manifold, settings);
+		}
+
+		[[nodiscard]] std::vector<ContactRecord> Take();
+
+	private:
+		void Record(
+			const JPH::Body& body1, const JPH::Body& body2, const JPH::ContactManifold& manifold,
+			const JPH::ContactSettings& settings);
+
+		std::mutex m_Mutex;
+		std::vector<ContactRecord> m_Records;
+	};
+
+	struct GatheredBody
+	{
+		bool HasRigidBody = false;
+		RigidBodyComponent Settings; // the defaults for colliders without a RigidBody
+		EntityFrame Frame;
+		std::vector<ColliderInput> Colliders;
+	};
+
+	struct GatheredCharacter
+	{
+		EntityFrame Frame;
+	};
+
+	struct Gathered
+	{
+		std::map<UUID, GatheredBody> Bodies; // ordered: bodies are made by UUID
+		std::map<UUID, GatheredCharacter> Characters;
+	};
+
+	struct PhysicsWorld::Impl
+	{
+		explicit Impl(const PhysicsSetup& setup);
+		~Impl();
+		Impl(const Impl&) = delete;
+		Impl& operator=(const Impl&) = delete;
+
+		// PhysicsWorld.cpp
+		bool EnsureSystem(); // false without room for bodies (never, with valid settings)
+		void Report(Gambit::World* world, UUID entity, const std::string& problem);
+		[[nodiscard]] JPH::BodyInterface& Bodies_() { return System->GetBodyInterface(); }
+		void CopyFrom(const Impl& source);
+		void Clear();
+
+		// Internal/Gather.cpp
+		[[nodiscard]] Gathered Gather(Gambit::World& world);
+
+		// Internal/Bodies.cpp
+		void SyncBodies(Gambit::World& world, Gathered& gathered, float deltaTime);
+		// Makes the Jolt body of a record, with the record's own id when it has one.
+		bool MakeBody(
+			UUID entity, BodyRecord& record, const Pose& pose, const glm::vec3& linearVelocity,
+			const glm::vec3& angularVelocity);
+		void ApplyParams(const BodyRecord& record);
+		[[nodiscard]] std::optional<uint32_t> FindLayerIndex(std::string_view name) const;
+		void RemoveBody(UUID entity);
+		void ApplyCommands();
+		void WriteBackBodies(Gambit::World& world);
+		[[nodiscard]] JPH::BodyID AllocateBodyId();
+		void ReleaseBodyId(JPH::BodyID id);
+		void WakeAround(const JPH::BodyID& id);
+		// The body of an entity: a rigid body or a character's inner body. Invalid without one.
+		[[nodiscard]] JPH::BodyID FindBody(UUID entity) const;
+
+		// Internal/Characters.cpp
+		void SyncCharacters(Gambit::World& world, Gathered& gathered);
+		void RemoveCharacter(UUID entity);
+		void MakeCharacter(UUID entity, CharacterRecord& record, const Pose& pose);
+		void UpdateCharacters(Gambit::World& world, float deltaTime);
+
+		// Internal/Joints.cpp
+		void SyncJoints(Gambit::World& world);
+		void RemoveJointsOf(UUID entity);
+		void RemoveJoint(size_t index);
+		void AddJoint(JointRecord& record, JPH::Body& first, JPH::Body& second);
+		void BreakJoints(Gambit::World& world, float subStep);
+
+		// Internal/Contacts.cpp
+		void EmitContacts(Gambit::World& world);
+
+		Ref<JoltRuntime> Runtime; // first: outlives everything Jolt
+		PhysicsSetup Setup;
+		CollisionMatrix Matrix;
+		BroadPhaseLayers BroadPhase;
+		ObjectVsBroadPhaseFilter ObjectVsBroadPhase;
+		LayerPairFilter PairFilter;
+		ContactCollector Listener;
+		Scope<JPH::TempAllocator> Allocator;
+		Scope<JPH::JobSystem> Jobs;
+		Scope<JPH::PhysicsSystem> System; // made with the first body
+
+		glm::vec3 Gravity;
+		bool Stepped = false; // whether Jolt has a contact cache to copy
+
+		std::map<UUID, BodyRecord> Records;
+		std::map<UUID, CharacterRecord> Characters;
+		std::vector<JointRecord> Joints; // in the order Jolt holds them
+		std::map<PairKey, TouchState> Touching;
+		IndexAllocator BodyIds;
+		IndexAllocator ConstraintIds;
+		IndexAllocator CharacterIds;
+		std::map<UUID, uint64_t> Failed; // bodies that could not be made, by what was tried
+		std::set<std::pair<UUID, std::string>> Reported;
+		std::vector<std::string> Problems;
+		PhysicsCommands Commands;
+	};
+}

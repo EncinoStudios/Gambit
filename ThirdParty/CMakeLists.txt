@@ -2,10 +2,11 @@
 # patches and configuration live here. Every target below builds with warnings disabled.
 #
 # Wired now: glm, doctest, nlohmann_json, EnTT, glfw, xxhash, lz4, monocypher, stb, cgltf, mikktspace, Vulkan-Headers,
-# NVRHI, glslang, Lua, sol2.
+# NVRHI, glslang, Lua, sol2, JoltPhysics.
 # The remaining submodules (see ThirdParty/README.md) are wired by the task that first needs them.
 
 set(GB_THIRDPARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+find_package(Threads REQUIRED)
 
 # Fails early with an actionable message when a submodule has not been checked out.
 function(gambit_require_submodule name sentinel)
@@ -212,3 +213,38 @@ target_compile_definitions(gb_sol2 INTERFACE
     $<$<CONFIG:Dist>:SOL_SAFE_FUNCTION_OBJECTS=1>
     $<$<CONFIG:Dist>:SOL_SAFE_GETTER=1>
     $<$<CONFIG:Dist>:SOL_SAFE_PROXIES=1>)
+
+# Jolt Physics v5.6 (D-040), the library part only: no samples, compute shaders, object streams, profiler or debug
+# renderer (the engine draws its own collider outlines). Every define and instruction set flag is PUBLIC: a file that
+# includes Jolt headers must be compiled exactly like Jolt itself, or the two disagree about layouts and inline code.
+gambit_require_submodule(JoltPhysics Jolt/Jolt.h)
+file(GLOB_RECURSE GB_JOLT_SOURCES CONFIGURE_DEPENDS "${GB_THIRDPARTY_DIR}/JoltPhysics/Jolt/*.cpp")
+list(FILTER GB_JOLT_SOURCES EXCLUDE REGEX "/Jolt/(Compute|Shaders)/|/Jolt/ObjectStream/ObjectStream")
+add_library(gb_jolt STATIC ${GB_JOLT_SOURCES})
+target_include_directories(gb_jolt SYSTEM PUBLIC "${GB_THIRDPARTY_DIR}/JoltPhysics")
+target_compile_features(gb_jolt PUBLIC cxx_std_17)
+# Deterministic across compilers, platforms and thread counts (D-011).
+target_compile_definitions(gb_jolt PUBLIC
+    JPH_CROSS_PLATFORM_DETERMINISTIC
+    JPH_OBJECT_LAYER_BITS=16
+    $<$<CONFIG:Debug>:JPH_ENABLE_ASSERTS>)
+
+# x86-64 is built for SSE4.2 (D-104); other architectures need no flags (arm64 always has NEON).
+set(GB_JOLT_ARCHITECTURE "${CMAKE_SYSTEM_PROCESSOR}")
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(GB_JOLT_ARCHITECTURE "${CMAKE_OSX_ARCHITECTURES}")
+endif()
+if(GB_JOLT_ARCHITECTURE MATCHES "^(x86_64|AMD64|amd64|x64)$")
+    target_compile_definitions(gb_jolt PUBLIC JPH_USE_SSE4_1 JPH_USE_SSE4_2)
+    if(NOT MSVC)
+        target_compile_options(gb_jolt PUBLIC -msse4.2 -mpopcnt)
+    endif()
+endif()
+if(MSVC)
+    target_compile_options(gb_jolt PUBLIC /fp:precise)
+else()
+    target_compile_options(gb_jolt PUBLIC -ffp-contract=off)
+endif()
+target_link_libraries(gb_jolt PUBLIC Threads::Threads)
+gambit_silence_warnings(gb_jolt)
+add_library(Jolt::Jolt ALIAS gb_jolt)

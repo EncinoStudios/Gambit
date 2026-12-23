@@ -96,6 +96,10 @@ namespace Gambit
 		{
 			destination.m_EventQueues.emplace(type, queue->Clone());
 		}
+		for (const auto& [type, resource] : source.m_Resources)
+		{
+			destination.m_Resources.emplace(type, resource->Clone());
+		}
 		destination.m_CommandBuffer.m_Commands = source.m_CommandBuffer.m_Commands;
 		destination.m_CommandBuffer.m_ReservedUUIDs = source.m_CommandBuffer.m_ReservedUUIDs;
 		return copy;
@@ -422,6 +426,10 @@ namespace Gambit
 		m_DeltaTime = 0.0f;
 		ClearEvents();
 		m_CommandBuffer.Clear(); // a scene file stores no pending commands either
+		for (auto& [type, resource] : m_Resources)
+		{
+			resource->Reset();
+		}
 	}
 
 	void World::ClearEvents() noexcept

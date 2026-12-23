@@ -80,6 +80,11 @@ namespace Gambit
 			return Error::Format("Export.OutputName '{}' is not a valid file name", settings.Export.OutputName);
 		}
 
+		if (Result<void> valid = ValidatePhysicsSettings(settings.Physics); !valid)
+		{
+			return valid;
+		}
+
 		const ProjectDirectories& directories = settings.Directories;
 		const std::pair<std::string_view, const std::string&> named[] = {
 			{ "Directories.Assets", directories.Assets },     { "Directories.Scripts", directories.Scripts },
@@ -180,6 +185,7 @@ namespace Gambit
 			.Field("DefaultSeed", &ProjectSettings::DefaultSeed)
 			.Field("InputActions", &ProjectSettings::InputActionsPath)
 			.Field("Rendering", &ProjectSettings::Rendering)
-			.Field("Export", &ProjectSettings::Export);
+			.Field("Export", &ProjectSettings::Export)
+			.Field("Physics", &ProjectSettings::Physics);
 	}
 }

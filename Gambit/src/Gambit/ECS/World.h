@@ -9,12 +9,14 @@
 #include "Gambit/ECS/EventQueue.h"
 #include "Gambit/ECS/System.h"
 #include "Gambit/ECS/SystemScheduler.h"
+#include "Gambit/ECS/WorldResource.h"
 #include "Gambit/Math/Math.h"
 #include "Gambit/Math/Random.h"
 
 #include <entt/core/type_info.hpp>
 #include <entt/entity/registry.hpp>
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <list>
@@ -50,7 +52,8 @@ namespace Gambit
 		// A deep copy (play mode, rollback): the same entities with the same handles (destroyed ones awaiting reuse
 		// included, so later entities get the same handles too), every component of every registered type (script
 		// components too) in the same storage order, the random generator, tick, time, seed, root order, both buffers
-		// of every event queue and pending commands. Systems are not copied: add them to the copy. Continuing the copy
+		// of every event queue, pending commands
+		// and resources (the physics state). Systems are not copied: add them to the copy. Continuing the copy
 		// and the source with the same operations keeps them identical.
 		[[nodiscard]] static Scope<World> Copy(const World& source);
 
@@ -165,6 +168,22 @@ namespace Gambit
 		// Drops every event of both buffers of every queue.
 		void ClearEvents() noexcept;
 
+		// The world's resource of type T; nullptr when it has none.
+		template<std::derived_from<IWorldResource> T>
+		[[nodiscard]] T* FindResource() const noexcept
+		{
+			const auto found = m_Resources.find(entt::type_index<T>::value());
+			return found == m_Resources.end() ? nullptr : static_cast<T*>(found->second.get());
+		}
+		// Gives the world its resource of type T, replacing one it has.
+		template<std::derived_from<IWorldResource> T>
+		T& SetResource(Scope<T> resource)
+		{
+			T& added = *resource;
+			m_Resources.insert_or_assign(entt::type_index<T>::value(), std::move(resource));
+			return added;
+		}
+
 		[[nodiscard]] CommandBuffer& GetCommandBuffer() noexcept { return m_CommandBuffer; }
 		[[nodiscard]] SystemScheduler& GetScheduler() noexcept { return m_Scheduler; }
 
@@ -208,6 +227,7 @@ namespace Gambit
 		double m_Time = 0.0;
 		float m_DeltaTime = 0.0f;
 		std::map<uint32_t, Scope<Internal::IEventQueue>> m_EventQueues; // by entt::type_index
+		std::map<uint32_t, Scope<IWorldResource>> m_Resources;          // by entt::type_index
 
 		CommandBuffer m_CommandBuffer;
 		SystemScheduler m_Scheduler;

@@ -2260,6 +2260,14 @@ local Util = require("Util.Math")
 The engine's components with the fields scripts read and write (`entity:Get(name)`).
 Projects add their own with `Component`.
 
+### BoxCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `HalfExtents` | Vec3 | `[0.5,0.5,0.5]` |  |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
+
 ### Camera
 
 | Field | Type | Default | Description |
@@ -2271,6 +2279,50 @@ Projects add their own with `Component`.
 | `OrthoSize` | Float | `10.0` | Height of the view in world units (orthographic) |
 | `Primary` | Bool | `true` | The camera the game renders through |
 | `ClearColor` | Color4 | `[0.05,0.05,0.06,1.0]` |  |
+
+### CapsuleCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Radius` | Float | `0.5` |  |
+| `HalfHeight` | Float | `0.5` |  |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
+
+### CharacterController
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Height` | Float | `1.8` |  |
+| `Radius` | Float | `0.3` |  |
+| `MaxSlopeDeg` | Float | `45.0` |  |
+| `StepHeight` | Float | `0.3` |  |
+| `Mass` | Float | `70.0` |  |
+| `MaxStrength` | Float | `100.0` |  |
+| `Layer` | String | `"Default"` |  |
+| `DesiredVelocity` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Velocity` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `IsGrounded` | Bool | `false` |  |
+| `GroundNormal` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `GroundEntity` | Entity | `"0x0000000000000000"` |  |
+
+### ConvexHullCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Mesh` | AssetHandle (Mesh) | `"0x0000000000000000"` |  |
+| `Points` | Vec3[] | `[]` | Used when no mesh is set |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
+
+### CylinderCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Radius` | Float | `0.5` |  |
+| `HalfHeight` | Float | `0.5` |  |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
 
 ### DataRef
 
@@ -2294,6 +2346,18 @@ Projects add their own with `Component`.
 
 No fields.
 
+### DistanceJoint
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
+| `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `ConnectedAnchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `MinDistance` | Float | `-1.0` | -1 = as made |
+| `MaxDistance` | Float | `-1.0` | -1 = as made |
+| `BreakForce` | Float | `0.0` | 0 = unbreakable |
+| `IsBroken` | Bool | `false` |  |
+
 ### Environment
 
 | Field | Type | Default | Description |
@@ -2304,6 +2368,33 @@ No fields.
 | `SkyboxVisible` | Bool | `true` |  |
 | `SkyboxBlur` | Float | `0.0` | 0 sharp, 1 fully blurred |
 
+### FixedJoint
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
+| `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `BreakForce` | Float | `0.0` | 0 = unbreakable |
+| `BreakTorque` | Float | `0.0` | 0 = unbreakable |
+| `IsBroken` | Bool | `false` |  |
+
+### HingeJoint
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
+| `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Axis` | Vec3 | `[0.0,1.0,0.0]` |  |
+| `LimitsEnabled` | Bool | `false` |  |
+| `MinAngleDeg` | Float | `-90.0` |  |
+| `MaxAngleDeg` | Float | `90.0` |  |
+| `MotorEnabled` | Bool | `false` |  |
+| `MotorSpeedDeg` | Float | `0.0` |  |
+| `MaxMotorTorque` | Float | `100.0` |  |
+| `BreakForce` | Float | `0.0` | 0 = unbreakable |
+| `BreakTorque` | Float | `0.0` | 0 = unbreakable |
+| `IsBroken` | Bool | `false` |  |
+
 ### ID
 
 | Field | Type | Default | Description |
@@ -2313,6 +2404,14 @@ No fields.
 ### Inactive
 
 No fields.
+
+### MeshCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Mesh` | AssetHandle (Mesh) | `"0x0000000000000000"` |  |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
 
 ### MeshRenderer
 
@@ -2376,6 +2475,33 @@ No fields.
 | `Shadows` | ShadowSettings | `{"Enabled":true,"CascadeCount":4,"SplitLambda":0.75,"Distance":100.0,"DistanceFade":0.1,"CascadeBlend":0.1,"Resolution":2048,"DepthFormat":"D32","ConstantBias":0.5,"SlopeBias":1.0,"NormalBias":1.0,"FilterSamples":24,"BlockerSamples":16,"LocalResolution":512,"MaxLocalLights":4}` |  |
 | `AmbientOcclusion` | AmbientOcclusionSettings | `{"Enabled":true,"HalfResolution":false,"Radius":0.5,"Intensity":1.0,"Falloff":0.5,"Slices":3,"Steps":6,"BlurRadius":4,"BlurTolerance":0.02}` |  |
 | `DebugView` | Enum (None, Cascades, ShadowMap, Normals, AmbientOcclusion) | `"None"` |  |
+
+### RigidBody
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Type` | Enum (Static, Dynamic, Kinematic) | `"Dynamic"` |  |
+| `Mass` | Float | `0.0` | Kilograms; 0 = from the shapes |
+| `LinearDamping` | Float | `0.05` |  |
+| `AngularDamping` | Float | `0.05` |  |
+| `GravityFactor` | Float | `1.0` |  |
+| `Friction` | Float | `0.5` |  |
+| `Restitution` | Float | `0.0` |  |
+| `IsSensor` | Bool | `false` |  |
+| `AllowSleeping` | Bool | `true` |  |
+| `MotionQuality` | Enum (Discrete, LinearCast) | `"Discrete"` |  |
+| `LockTranslation` | AxisFlags | `{"X":false,"Y":false,"Z":false}` |  |
+| `LockRotation` | AxisFlags | `{"X":false,"Y":false,"Z":false}` |  |
+| `Layer` | String | `"Default"` | A layer of Physics.Layers |
+| `LinearVelocity` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `AngularVelocity` | Vec3 | `[0.0,0.0,0.0]` |  |
+
+### SphereCollider
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Radius` | Float | `0.5` |  |
+| `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
 
 ### SpotLight
 

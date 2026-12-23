@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Gambit
@@ -21,7 +22,7 @@ namespace Gambit
 		Method,   // called with ':' on an object: "World:Spawn", "Entity:Get"
 		Property, // read (and maybe written) with '.' on an object: "World.Tick", "Entity.Name", "Vec3.x"
 		Constant, // a value: "Math.Pi", or a table of constants documented as a whole: "Key"
-		Type,     // a type of object, with its operators: "Vec3", "Entity", "World"
+		Type,     // a type of object ("Vec3", "Entity", "World"), or a table that scripts write ("TestDefinition")
 		Table     // a table of functions: "Math", "Input"
 	};
 
@@ -40,6 +41,18 @@ namespace Gambit
 		std::string Description;
 		std::string Example; // Lua code
 		std::string Module;  // the binder that documents it ("Core", "Physics")
+
+		// ---- What the editor stubs can say beyond the signature (LuaLS annotations) ----
+
+		// Lines without the leading "---@": of a Type its further constructors ("overload fun(): Vec3"), operators
+		// ("operator add(Vec3): Vec3") and fields of any name ("field [string] any"); of a Function or Method the
+		// other ways to call it ("overload fun(angles: Vec3): Quat").
+		std::vector<std::string> Annotations{};
+		// Of a Constant that is a table of codes: its members and their values.
+		std::vector<std::pair<std::string, int64_t>> Values{};
+		// Of a Function or Method: its whole declaration, annotations and the `function` line, when the types of its
+		// results depend on its arguments. Empty: made from the signature.
+		std::string Stub{};
 	};
 
 	// Adds a module's Lua API to a new script state (ScriptEngine::Create runs every binder).
@@ -71,10 +84,10 @@ namespace Gambit
 		void RegisterBinder(std::string_view name, ScriptBinderFunction bind);
 		[[nodiscard]] std::span<const ScriptBinder> GetBinders() const noexcept { return m_Binders; }
 
-		// Names are unique (verified).
-		void Document(ApiEntry entry);
-		// Documents `name` for the module of the binder registered last.
-		void Document(
+		// Names are unique (verified). An entry without a module belongs to the binder registered last. The reference
+		// is for what the stubs need besides (Annotations, Values, Stub), until the next call.
+		ApiEntry& Document(ApiEntry entry);
+		ApiEntry& Document(
 			std::string_view name, ApiEntryKind kind, std::string_view signature, std::string_view description,
 			std::string_view example = {});
 

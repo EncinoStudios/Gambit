@@ -40,6 +40,9 @@ namespace Gambit
 	struct ScriptAttachOptions
 	{
 		bool IncludeTests = false; // load the scripts of ProjectTestsDirectory too, after the project's scripts
+		// With IncludeTests: the file of the test that is about to run. The systems that other files of
+		// ProjectTestsDirectory declare stay out of the world, so that a test sees what players get and its own.
+		std::string TestFile;
 		ScriptLimits Limits;
 	};
 

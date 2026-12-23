@@ -111,9 +111,10 @@ namespace Gambit
 		// ---- Loading ----
 
 		// Loads the asset unless it is loaded, and returns it. Failures are logged once, remembered, and returned by
-		// later calls until ReloadAsset. Loading a file registers and caches its sub-assets; when the import produced
-		// sub-assets the .meta file did not list yet, their handles are added to it (and listed handles that belong to
-		// other assets are replaced). Loading a sub-asset loads its file.
+		// later calls until ReloadAsset. Scenes and prefabs are read again when component types were registered or
+		// unregistered since (holders of the Ref keep what they have). Loading a file registers and caches its
+		// sub-assets; when the import produced sub-assets the .meta file did not list yet, their handles are added to
+		// it (and listed handles that belong to other assets are replaced). Loading a sub-asset loads its file.
 		[[nodiscard]] Result<Ref<Asset>> LoadAsset(AssetHandle handle);
 		// The loaded asset as T, nullptr (and an error in the log) when it cannot be loaded or is not a T.
 		template<typename T>
@@ -153,6 +154,7 @@ namespace Gambit
 		{
 			Ref<Asset> Loaded; // null for failures
 			std::string Failure;
+			uint64_t TypeGeneration = 0; // of the type registry when the asset was loaded
 		};
 
 		struct BuiltinAsset
@@ -167,6 +169,9 @@ namespace Gambit
 		// A random handle that neither a registered asset nor a built-in one has.
 		[[nodiscard]] AssetHandle GenerateHandle() const;
 		[[nodiscard]] Result<Ref<Asset>> LoadBuiltin(AssetHandle handle, const BuiltinAsset& builtin);
+		// Whether a cached scene or prefab was read with other component types than those registered now (a script
+		// component came or went): it may lack data that the file has, or hold data that nothing can use.
+		[[nodiscard]] bool IsOutdated(AssetHandle handle, const CacheEntry& entry) const;
 		[[nodiscard]] Result<Ref<Asset>> LoadFile(const AssetRecord& record);
 		[[nodiscard]] Result<Ref<Asset>> LoadSubAsset(const AssetRecord& record);
 		// Registers the sub-assets a file's .meta file lists, warning about (and skipping) handles that are taken.

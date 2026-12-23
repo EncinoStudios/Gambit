@@ -7,6 +7,8 @@
 
 #include <glm/gtc/matrix_inverse.hpp>
 
+#include <limits>
+
 // Vec2, Vec3, Vec4, Quat, Color and Mat4 (D-041): value types with operators. Everything is computed with plain float
 // arithmetic, square roots and DMath, so results are the same on every platform (D-011). Lua numbers are doubles;
 // vectors store floats like the components they come from.
@@ -58,7 +60,9 @@ namespace Gambit::Bindings
 			text += '(';
 			for (size_t index = 0; index < parts.size(); ++index)
 			{
-				text += std::format("{}{}", index == 0 ? "" : ", ", parts[index]);
+				// Platforms show the sign of a NaN differently.
+				const float part = std::isnan(parts[index]) ? std::numeric_limits<float>::quiet_NaN() : parts[index];
+				text += std::format("{}{}", index == 0 ? "" : ", ", part);
 			}
 			text += ')';
 			return text;
@@ -402,18 +406,28 @@ namespace Gambit::Bindings
 			const std::string parameters = N == 2 ? "x: number, y: number"
 				: N == 3                          ? "x: number, y: number, z: number"
 												  : "x: number, y: number, z: number, w: number";
-			registry.Document(
-				name, ApiEntryKind::Type, std::format("{}({}?) -> {}", name, parameters, name),
-				std::format(
-					"A {}-component float vector, zero without arguments. Operators: + and - (vectors), * and / (by a "
-					"number or component-wise by a vector), unary -, ==, tostring. A vector that a component field "
-					"returned writes through to the field when its components are assigned.",
-					N),
-				std::format(
-					"local v = {}({})", name,
-					N == 2       ? "1, 2"
-						: N == 3 ? "1, 2, 3"
-								 : "1, 2, 3, 4"));
+			registry
+				.Document(
+					name, ApiEntryKind::Type, std::format("{}({}) -> {}", name, parameters, name),
+					std::format(
+						"A {}-component float vector, zero without arguments. Operators: + and - (vectors), * and / "
+						"(by a "
+						"number or component-wise by a vector), unary -, ==, tostring. A vector that a component field "
+						"returned writes through to the field when its components are assigned.",
+						N),
+					std::format(
+						"local v = {}({})", name,
+						N == 2       ? "1, 2"
+							: N == 3 ? "1, 2, 3"
+									 : "1, 2, 3, 4"))
+				.Annotations = {
+				std::format("overload fun(): {}", name),
+				std::format("operator add({0}): {0}", name),
+				std::format("operator sub({0}): {0}", name),
+				std::format("operator mul({0}|number): {0}", name),
+				std::format("operator div({0}|number): {0}", name),
+				std::format("operator unm: {}", name),
+			};
 			for (int index = 0; index < N; ++index)
 			{
 				registry.Document(
@@ -457,12 +471,19 @@ namespace Gambit::Bindings
 			DocumentVector<3>(registry);
 			DocumentVector<4>(registry);
 
-			registry.Document(
-				"Quat", ApiEntryKind::Type, "Quat(x?: number, y?: number, z?: number, w?: number) -> Quat",
-				"A rotation quaternion, the identity without arguments (components in file order x, y, z, w). "
-				"Operators: Quat * Quat composes (the right one applies first), Quat * Vec3 rotates the vector, ==, "
-				"tostring.",
-				"local q = Quat.AngleAxis(Math.Pi / 2, Vec3(0, 1, 0))");
+			registry
+				.Document(
+					"Quat", ApiEntryKind::Type, "Quat(x: number, y: number, z: number, w: number) -> Quat",
+					"A rotation quaternion, the identity without arguments (components in file order x, y, z, w). "
+					"Operators: Quat * Quat composes (the right one applies first), Quat * Vec3 rotates the vector, "
+					"==, "
+					"tostring.",
+					"local q = Quat.AngleAxis(Math.Pi / 2, Vec3(0, 1, 0))")
+				.Annotations = {
+				"overload fun(): Quat",
+				"operator mul(Quat): Quat",
+				"operator mul(Vec3): Vec3",
+			};
 			for (const char* axis : Axes)
 			{
 				registry.Document(
@@ -477,10 +498,12 @@ namespace Gambit::Bindings
 				"Quat.AngleAxis", ApiEntryKind::Function, "Quat.AngleAxis(angle: number, axis: Vec3) -> Quat",
 				"The rotation of `angle` radians about `axis` (need not be normalized); the identity for a zero axis.",
 				"local spin = Quat.AngleAxis(speed * dt, Vec3(0, 1, 0))");
-			registry.Document(
-				"Quat.Euler", ApiEntryKind::Function, "Quat.Euler(x: number, y: number, z: number) -> Quat",
-				"The rotation by the angles (radians) about X, then Y, then Z; also takes one Vec3 of angles.",
-				"local q = Quat.Euler(0, Math.Radians(90), 0)");
+			registry
+				.Document(
+					"Quat.Euler", ApiEntryKind::Function, "Quat.Euler(x: number, y: number, z: number) -> Quat",
+					"The rotation by the angles (radians) about X, then Y, then Z; also takes one Vec3 of angles.",
+					"local q = Quat.Euler(0, Math.Radians(90), 0)")
+				.Annotations = { "overload fun(angles: Vec3): Quat" };
 			registry.Document(
 				"Quat.LookRotation", ApiEntryKind::Function, "Quat.LookRotation(forward: Vec3, up?: Vec3) -> Quat",
 				"The rotation that turns -Z (the way cameras look) toward `forward`, with +Y as close to `up` "
@@ -496,12 +519,19 @@ namespace Gambit::Bindings
 				"Quat:Normalize", ApiEntryKind::Method, "Quat:Normalize() -> Quat",
 				"The quaternion scaled to length 1; the identity for a zero quaternion.", "q = q:Normalize()");
 
-			registry.Document(
-				"Color", ApiEntryKind::Type, "Color(r?: number, g?: number, b?: number, a?: number) -> Color",
-				"A linear RGBA color, white without arguments, alpha 1 when omitted. Operators: + and -, * (by a "
-				"number "
-				"or component-wise), ==, tostring.",
-				"local red = Color(1, 0, 0)");
+			registry
+				.Document(
+					"Color", ApiEntryKind::Type, "Color(r: number, g: number, b: number, a?: number) -> Color",
+					"A linear RGBA color, white without arguments, alpha 1 when omitted. Operators: + and -, * (by a "
+					"number "
+					"or component-wise), ==, tostring.",
+					"local red = Color(1, 0, 0)")
+				.Annotations = {
+				"overload fun(): Color",
+				"operator add(Color): Color",
+				"operator sub(Color): Color",
+				"operator mul(Color|number): Color",
+			};
 			for (const char* channel : Channels)
 			{
 				registry.Document(
@@ -515,10 +545,15 @@ namespace Gambit::Bindings
 				"Color.Lerp", ApiEntryKind::Function, "Color.Lerp(a: Color, b: Color, t: number) -> Color",
 				"Linear interpolation of every channel (t is not clamped).", "local c = Color.Lerp(red, blue, 0.5)");
 
-			registry.Document(
-				"Mat4", ApiEntryKind::Type, "Mat4() -> Mat4",
-				"A 4x4 matrix, the identity without arguments. Operators: Mat4 * Mat4, Mat4 * Vec4, ==, tostring.",
-				"local m = Mat4.TRS(position, rotation, Vec3(1, 1, 1))");
+			registry
+				.Document(
+					"Mat4", ApiEntryKind::Type, "Mat4() -> Mat4",
+					"A 4x4 matrix, the identity without arguments. Operators: Mat4 * Mat4, Mat4 * Vec4, ==, tostring.",
+					"local m = Mat4.TRS(position, rotation, Vec3(1, 1, 1))")
+				.Annotations = {
+				"operator mul(Mat4): Mat4",
+				"operator mul(Vec4): Vec4",
+			};
 			registry.Document(
 				"Mat4.Translate", ApiEntryKind::Function, "Mat4.Translate(translation: Vec3) -> Mat4",
 				"A translation matrix.", "local m = Mat4.Translate(Vec3(0, 1, 0))");

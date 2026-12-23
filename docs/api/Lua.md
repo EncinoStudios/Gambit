@@ -7,7 +7,7 @@ the registry. See [the scripting guide](../guides/Scripting.md) for how scripts 
 
 ### Color
 
-`Color(r?: number, g?: number, b?: number, a?: number) -> Color`
+`Color(r: number, g: number, b: number, a?: number) -> Color`
 
 A linear RGBA color, white without arguments, alpha 1 when omitted. Operators: + and -, * (by a number or component-wise), ==, tostring.
 
@@ -261,7 +261,7 @@ local fade = Math.SmoothStep(0, 1, t)
 
 ### Quat
 
-`Quat(x?: number, y?: number, z?: number, w?: number) -> Quat`
+`Quat(x: number, y: number, z: number, w: number) -> Quat`
 
 A rotation quaternion, the identity without arguments (components in file order x, y, z, w). Operators: Quat * Quat composes (the right one applies first), Quat * Vec3 rotates the vector, ==, tostring.
 
@@ -365,7 +365,7 @@ q = q:Normalize()
 
 ### Vec2
 
-`Vec2(x: number, y: number?) -> Vec2`
+`Vec2(x: number, y: number) -> Vec2`
 
 A 2-component float vector, zero without arguments. Operators: + and - (vectors), * and / (by a number or component-wise by a vector), unary -, ==, tostring. A vector that a component field returned writes through to the field when its components are assigned.
 
@@ -447,7 +447,7 @@ local direction = offset:Normalize()
 
 ### Vec3
 
-`Vec3(x: number, y: number, z: number?) -> Vec3`
+`Vec3(x: number, y: number, z: number) -> Vec3`
 
 A 3-component float vector, zero without arguments. Operators: + and - (vectors), * and / (by a number or component-wise by a vector), unary -, ==, tostring. A vector that a component field returned writes through to the field when its components are assigned.
 
@@ -545,7 +545,7 @@ local direction = offset:Normalize()
 
 ### Vec4
 
-`Vec4(x: number, y: number, z: number, w: number?) -> Vec4`
+`Vec4(x: number, y: number, z: number, w: number) -> Vec4`
 
 A 4-component float vector, zero without arguments. Operators: + and - (vectors), * and / (by a number or component-wise by a vector), unary -, ==, tostring. A vector that a component field returned writes through to the field when its components are assigned.
 
@@ -771,22 +771,152 @@ Label = String("Door")
 
 ### System
 
-`System(name: string, definition: table)`
+`System(name: string, definition: SystemDefinition)`
 
-Declares a system that runs every tick (D-024): { Phase = "Update" (any phase name), Order = 0, OnCreate = function(world), OnUpdate = function(world, dt) (required), OnDestroy = function(world), RunInEditMode = false }. Systems run by phase, then order, then name, with the C++ systems. A system that raises an error is disabled for the session.
+Declares a system that runs every tick (D-024), with the C++ systems by phase, then order, then name. A system that raises an error is disabled for the session. Only at the top level of a script.
 
 ```lua
 System("SpinSystem", { OnUpdate = function(world, dt) end })
 ```
 
+### SystemDefinition
+
+`SystemDefinition`
+
+What System takes.
+
+```lua
+{ Phase = "LateUpdate", OnUpdate = function(world, dt) end }
+```
+
+### SystemDefinition.OnCreate
+
+`SystemDefinition.OnCreate?: fun(world: World)`
+
+Runs once when the simulation starts.
+
+```lua
+OnCreate = function(world) world:Spawn("Score", { Score = {} }) end
+```
+
+### SystemDefinition.OnDestroy
+
+`SystemDefinition.OnDestroy?: fun(world: World)`
+
+Runs once when the simulation ends.
+
+```lua
+OnDestroy = function(world) end
+```
+
+### SystemDefinition.OnUpdate
+
+`SystemDefinition.OnUpdate: fun(world: World, dt: number)`
+
+Runs every tick; dt is the fixed time step in seconds.
+
+```lua
+OnUpdate = function(world, dt) end
+```
+
+### SystemDefinition.Order
+
+`SystemDefinition.Order?: integer`
+
+Its place in the phase, lowest first (default 0).
+
+```lua
+Order = 10
+```
+
+### SystemDefinition.Phase
+
+`SystemDefinition.Phase?: "Input"|"PreUpdate"|"Update"|"PrePhysics"|"Physics"|"PostPhysics"|"Animation"|"LateUpdate"|"Transform"|"PreRender"`
+
+When in the tick it runs (default "Update").
+
+```lua
+Phase = "LateUpdate"
+```
+
+### SystemDefinition.RunInEditMode
+
+`SystemDefinition.RunInEditMode?: boolean`
+
+Also run while the editor does not play (default false).
+
+```lua
+RunInEditMode = true
+```
+
 ### Test
 
-`Test(name: string, definition: table)`
+`Test(name: string, definition: TestDefinition)`
 
-Declares a test that `gambit test` runs: { Run = function(t) (required), Scene = "Scenes/X.gscene", Tags = { ... }, Timeout = ticks, Seed = n }.
+Declares a test that `gambit test` runs. Only at the top level of a script.
 
 ```lua
 Test("Spin rotates", { Run = function(t) t:Tick(60) end })
+```
+
+### TestDefinition
+
+`TestDefinition`
+
+What Test takes.
+
+```lua
+{ Scene = "Scenes/Main.gscene", Run = function(t) t:Tick() end }
+```
+
+### TestDefinition.Run
+
+`TestDefinition.Run: fun(t: TestContext)`
+
+The test.
+
+```lua
+Run = function(t) t:Tick() end
+```
+
+### TestDefinition.Scene
+
+`TestDefinition.Scene?: string`
+
+The scene the test starts in (default: an empty world).
+
+```lua
+Scene = "Scenes/Main.gscene"
+```
+
+### TestDefinition.Seed
+
+`TestDefinition.Seed?: integer`
+
+The seed of the world's Random (default: the project's).
+
+```lua
+Seed = 7
+```
+
+### TestDefinition.Tags
+
+`TestDefinition.Tags?: string[]`
+
+Words that `gambit test --tag` selects tests by.
+
+```lua
+Tags = { "doors" }
+```
+
+### TestDefinition.Timeout
+
+`TestDefinition.Timeout?: integer`
+
+The ticks the test may run (default 3600); reaching for more fails it.
+
+```lua
+Timeout = 600
 ```
 
 ### UInt
@@ -875,7 +1005,7 @@ local id = entity.UUID
 
 ### Entity:Add
 
-`Entity:Add(component: string, values?: table) -> Component`
+`Entity:Add(component: ComponentName, values?: table) -> Component`
 
 Adds the component with its defaults and the fields `values` names, and returns its proxy. Adding one the entity has is an error.
 
@@ -905,7 +1035,7 @@ enemy:Destroy()
 
 ### Entity:Get
 
-`Entity:Get(component: string) -> Component?`
+`Entity:Get(component: ComponentName) -> Component?`
 
 A live proxy of the component, nil when the entity does not have it. Reading a field reads the component, assigning one writes it; vectors and structs it returns write through too.
 
@@ -915,7 +1045,7 @@ entity:Get("Transform").Translation.y = 2
 
 ### Entity:Has
 
-`Entity:Has(component: string) -> boolean`
+`Entity:Has(component: ComponentName) -> boolean`
 
 Whether the entity has the component.
 
@@ -945,7 +1075,7 @@ if target:IsValid() then ... end
 
 ### Entity:Remove
 
-`Entity:Remove(component: string) -> boolean`
+`Entity:Remove(component: ComponentName) -> boolean`
 
 Removes the component; false when the entity did not have it.
 
@@ -1127,7 +1257,7 @@ local t = world.Time
 
 ### World:Count
 
-`World:Count(...: string) -> integer`
+`World:Count(...: ComponentName) -> integer`
 
 The number of active entities with every named component (at least one).
 
@@ -1167,7 +1297,7 @@ local e = world:FindByUUID(saved.UUID)
 
 ### World:Query
 
-`World:Query(...: string) -> iterator`
+`World:Query(...: ComponentName) -> iterator`
 
 Iterates the active entities that have every named component: each step yields the entity and a proxy of each component. Iterates a snapshot; entities destroyed or changed during the loop are skipped when they no longer match.
 
@@ -1177,7 +1307,7 @@ for entity, transform, spin in world:Query("Transform", "Spin") do ... end
 
 ### World:QueryFirst
 
-`World:QueryFirst(...: string) -> Entity?, ...`
+`World:QueryFirst(...: ComponentName) -> Entity?, ...`
 
 The first entity of World:Query and its component proxies, or nil.
 
@@ -1187,7 +1317,7 @@ local camera, transform = world:QueryFirst("Camera", "Transform")
 
 ### World:Spawn
 
-`World:Spawn(name?: string, components?: table) -> Entity`
+`World:Spawn(name?: string, components?: table<ComponentName, table>) -> Entity`
 
 Creates an entity (its UUID comes from the world's Random) with the components the table names, each with its defaults and the fields given. Nothing is created when a component or value is wrong.
 
@@ -1295,6 +1425,8 @@ world:LoadScene("Scenes/Level2.gscene")
 
 The gamepad axes: LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger.
 
+Values: `LeftX`, `LeftY`, `RightX`, `RightY`, `LeftTrigger`, `RightTrigger`.
+
 ```lua
 Input.GamepadAxis(GamepadAxis.RightTrigger)
 ```
@@ -1304,6 +1436,8 @@ Input.GamepadAxis(GamepadAxis.RightTrigger)
 `GamepadButton`
 
 The gamepad buttons: A, B, X, Y, LeftBumper, RightBumper, Back, Start, Guide, LeftThumb, RightThumb, DpadUp, DpadRight, DpadDown, DpadLeft.
+
+Values: `A`, `B`, `X`, `Y`, `LeftBumper`, `RightBumper`, `Back`, `Start`, `Guide`, `LeftThumb`, `RightThumb`, `DpadUp`, `DpadRight`, `DpadDown`, `DpadLeft`.
 
 ```lua
 Input.IsGamepadButtonDown(GamepadButton.B)
@@ -1515,6 +1649,8 @@ if Input.WasReleased("Fire") then ... end
 
 The keyboard keys, by the names InputActions.json uses: Key.Space, Key.A, Key.LeftShift, Key.Up, ...
 
+Values: `Space`, `Apostrophe`, `Comma`, `Minus`, `Period`, `Slash`, `Semicolon`, `Equal`, `Digit0`, `Digit1`, `Digit2`, `Digit3`, `Digit4`, `Digit5`, `Digit6`, `Digit7`, `Digit8`, `Digit9`, `A`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `I`, `J`, `K`, `L`, `M`, `N`, `O`, `P`, `Q`, `R`, `S`, `T`, `U`, `V`, `W`, `X`, `Y`, `Z`, `LeftBracket`, `Backslash`, `RightBracket`, `GraveAccent`, `World1`, `World2`, `Escape`, `Enter`, `Tab`, `Backspace`, `Insert`, `Delete`, `Right`, `Left`, `Down`, `Up`, `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`, `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`, `F1`, `F2`, `F3`, `F4`, `F5`, `F6`, `F7`, `F8`, `F9`, `F10`, `F11`, `F12`, `F13`, `F14`, `F15`, `F16`, `F17`, `F18`, `F19`, `F20`, `F21`, `F22`, `F23`, `F24`, `F25`, `Keypad0`, `Keypad1`, `Keypad2`, `Keypad3`, `Keypad4`, `Keypad5`, `Keypad6`, `Keypad7`, `Keypad8`, `Keypad9`, `KeypadDecimal`, `KeypadDivide`, `KeypadMultiply`, `KeypadSubtract`, `KeypadAdd`, `KeypadEnter`, `KeypadEqual`, `LeftShift`, `LeftControl`, `LeftAlt`, `LeftSuper`, `RightShift`, `RightControl`, `RightAlt`, `RightSuper`, `Menu`.
+
 ```lua
 Input.IsKeyDown(Key.W)
 ```
@@ -1524,6 +1660,8 @@ Input.IsKeyDown(Key.W)
 `MouseButton`
 
 The mouse buttons: Left, Right, Middle, Button4 to Button8.
+
+Values: `Left`, `Right`, `Middle`, `Button4`, `Button5`, `Button6`, `Button7`, `Button8`.
 
 ```lua
 Input.IsMouseDown(MouseButton.Middle)
@@ -1655,9 +1793,9 @@ t:ExpectEq(world:Count("Coin"), 3)
 
 ### TestContext:ExpectError
 
-`TestContext:ExpectError(fn: fun(), pattern?: string, message?: string) -> boolean`
+`TestContext:ExpectError(fn: function, pattern?: string, message?: string) -> boolean`
 
-Fails unless the function raises an error whose message matches the Lua pattern.
+Fails unless the function raises an error whose message, without its location, matches the Lua pattern.
 
 ```lua
 t:ExpectError(function() Data.Get("Data/Missing.csv", "a") end, "Missing")
@@ -1757,7 +1895,7 @@ t:PressMouse(MouseButton.Left)
 
 `TestContext:RecordReplay()`
 
-Runs the test a second time and fails it when the state hash differs on any tick. Call it before the first tick.
+Runs the test a second time and fails it when the state hash of any tick, the outcome or the log differs. Call it before the first tick.
 
 ```lua
 t:RecordReplay()
@@ -1895,6 +2033,46 @@ Iterates the entries of a table in a deterministic order: keys by type (booleans
 for name, score in SortedPairs(scores) do print(name, score) end
 ```
 
+### StateDefinition
+
+`StateDefinition`
+
+One state of a state machine: what happens when it begins, on every update and when it ends.
+
+```lua
+Closed = { Update = function(entity, door, dt) if door.Triggered then return "Open" end end }
+```
+
+### StateDefinition.Enter
+
+`StateDefinition.Enter?: fun(entity: Entity, component: any)`
+
+Runs when the state begins.
+
+```lua
+Enter = function(entity, door) door.Opened = door.Opened + 1 end
+```
+
+### StateDefinition.Exit
+
+`StateDefinition.Exit?: fun(entity: Entity, component: any)`
+
+Runs when the state ends.
+
+```lua
+Exit = function(entity, door) door.Triggered = false end
+```
+
+### StateDefinition.Update
+
+`StateDefinition.Update?: fun(entity: Entity, component: any, dt: number): string?`
+
+Runs on every StateMachine:Update; returns the name of the next state, or nil to stay.
+
+```lua
+Update = function(entity, door, dt) return door.Triggered and "Open" or nil end
+```
+
 ### StateMachine
 
 `StateMachine`
@@ -1907,7 +2085,7 @@ local Door = StateMachine.New({ Field = "State", Initial = "Closed", States = st
 
 ### StateMachine.New
 
-`StateMachine.New(definition: table) -> StateMachine`
+`StateMachine.New(definition: StateMachineDefinition) -> StateMachine`
 
 A machine from { Field, Initial, States = { Name = { Enter?, Update?, Exit? } } }. Enter and Exit take (entity, component), Update also dt and may return the name of the next state.
 
@@ -1943,6 +2121,46 @@ Enters the initial state while the field is empty, then runs the current state's
 
 ```lua
 Door:Update(entity, door, dt)
+```
+
+### StateMachineDefinition
+
+`StateMachineDefinition`
+
+What StateMachine.New takes.
+
+```lua
+{ Field = "State", Initial = "Closed", States = { Closed = {}, Open = {} } }
+```
+
+### StateMachineDefinition.Field
+
+`StateMachineDefinition.Field: string`
+
+The field of the component that holds the state (a String).
+
+```lua
+Field = "State"
+```
+
+### StateMachineDefinition.Initial
+
+`StateMachineDefinition.Initial: string`
+
+The state that an empty field stands for.
+
+```lua
+Initial = "Closed"
+```
+
+### StateMachineDefinition.States
+
+`StateMachineDefinition.States: table<string, StateDefinition>`
+
+The states by name.
+
+```lua
+States = { Closed = {}, Open = {} }
 ```
 
 ### Table

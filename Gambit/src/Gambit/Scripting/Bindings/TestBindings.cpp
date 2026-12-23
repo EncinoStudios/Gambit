@@ -20,10 +20,46 @@ namespace Gambit
 		{
 			Hashes.emplace_back(Scene->GetTick(), Scene->ComputeStateHash());
 		}
+
+		std::string_view WithoutLocation(std::string_view message) noexcept
+		{
+			constexpr size_t MaxLocation = 1024;
+			for (;;)
+			{
+				const std::string_view start = message.substr(0, MaxLocation);
+				const std::string_view line = start.substr(0, start.find('\n'));
+				size_t words = std::string_view::npos; // where they begin behind "<chunk>:<line>: "
+				for (size_t colon = line.find(':'); colon != std::string_view::npos; colon = line.find(':', colon + 1))
+				{
+					const size_t end = line.find_first_not_of("0123456789", colon + 1);
+					if (end == std::string_view::npos || end == colon + 1 || !line.substr(end).starts_with(": "))
+					{
+						continue;
+					}
+					// A script file, a chunk that `load` compiled from text, or one with a name in parentheses.
+					const std::string_view chunk = line.substr(0, colon);
+					const bool isFile = chunk.ends_with(".lua")
+						&& (chunk.starts_with("Scripts/") || chunk.starts_with("Tests/")
+					        || chunk.starts_with("Gambit/Lua/"));
+					if (isFile || chunk.starts_with("[string \"") || (chunk.starts_with('(') && chunk.ends_with(')')))
+					{
+						words = end + 2;
+					}
+					break;
+				}
+				if (words == std::string_view::npos)
+				{
+					return message;
+				}
+				message.remove_prefix(words);
+			}
+		}
 	}
 
 	namespace
 	{
+		using Bindings::RequireTestRun;
+		using Bindings::ScriptTestContext;
 		using Bindings::TestRun;
 
 		constexpr size_t MaxTextBytes = 2000;    // of one message, value or log line
@@ -34,28 +70,33 @@ namespace Gambit
 		// What a tick costs besides the scripts it runs, plus one unit per entity: it bounds how long a test can keep
 		// the runner busy.
 		constexpr uint64_t WorkPerTick = 1000;
+		// The work (CountScriptWork) of what the functions of `t` do in C++, which a test may repeat as it likes:
+		// putting a value into words, looking at one entry of a table for that, and trying the bindings of an action.
+		constexpr uint64_t DescribeWork = 100;
+		constexpr uint64_t RenderEntryWork = 10;
+		constexpr uint64_t InputWork = 500;
 
-		struct ScriptTestContext
+		// Copies no more than it keeps: scripts make strings of any length.
+		std::string Truncate(std::string_view text)
 		{
-			Ref<TestRun> Run;
-		};
-
-		std::string Truncate(std::string text)
-		{
-			if (text.size() > MaxTextBytes)
+			if (text.size() <= MaxTextBytes)
 			{
-				const size_t size = text.size();
-				text.resize(MaxTextBytes);
-				text += std::format("... ({} bytes)", size);
+				return EscapeInvalidUtf8(text);
 			}
-			return EscapeInvalidUtf8(text);
+			size_t kept = MaxTextBytes;
+			for (size_t back = 0; back < 3 && (static_cast<unsigned char>(text[kept]) & 0xC0u) == 0x80u; ++back)
+			{
+				--kept; // not in the middle of a character
+			}
+			return std::format("{}... ({} bytes)", EscapeInvalidUtf8(text.substr(0, kept)), text.size());
 		}
 
-		std::string ReadString(lua_State* lua, int index)
+		// The string at `index`; it lives as long as the value stays on the stack.
+		std::string_view ReadString(lua_State* lua, int index)
 		{
 			size_t size = 0;
 			const char* text = lua_tolstring(lua, index, &size);
-			return text != nullptr ? std::string(text, size) : std::string();
+			return text != nullptr ? std::string_view(text, size) : std::string_view();
 		}
 
 		void Render(lua_State* lua, int index, int depth, std::string& out);
@@ -69,11 +110,13 @@ namespace Gambit
 				return;
 			}
 			luaL_checkstack(lua, 4, "too deeply nested");
+			ScriptEngine& engine = GetScriptEngine(lua);
 			const auto length = static_cast<lua_Integer>(lua_rawlen(lua, index));
 			std::vector<std::pair<std::string, std::string>> named;
 			lua_pushnil(lua);
 			while (lua_next(lua, index) != 0)
 			{
+				CountScriptWork(engine, RenderEntryWork);
 				const bool inSequence =
 					lua_isinteger(lua, -2) != 0 && lua_tointeger(lua, -2) >= 1 && lua_tointeger(lua, -2) <= length;
 				if (!inSequence && named.size() < MaxTextBytes)
@@ -81,7 +124,7 @@ namespace Gambit
 					std::string key;
 					if (lua_type(lua, -2) == LUA_TSTRING)
 					{
-						key = ReadString(lua, -2);
+						key = Truncate(ReadString(lua, -2));
 					}
 					else
 					{
@@ -151,7 +194,7 @@ namespace Gambit
 			}
 			size_t size = 0;
 			const char* text = luaL_tolstring(lua, index, &size);
-			out.append(text, size);
+			out += Truncate(std::string_view(text, size));
 			lua_pop(lua, 1);
 		}
 
@@ -163,19 +206,20 @@ namespace Gambit
 			{
 				return "nil";
 			}
+			CountScriptWork(GetScriptEngine(lua), DescribeWork);
 			luaL_checkstack(lua, 2, "describing a value");
 			value.push(lua);
 			std::string out;
 			if (raw && lua_type(lua, -1) == LUA_TSTRING)
 			{
-				out = ReadString(lua, -1);
+				out = Truncate(ReadString(lua, -1));
 			}
 			else
 			{
 				Render(lua, lua_absindex(lua, -1), 0, out);
 			}
 			lua_pop(lua, 1);
-			return Truncate(std::move(out));
+			return Truncate(out);
 		}
 
 		// Equal as `==` says, or plain tables (without metatables) with equal contents.
@@ -278,20 +322,20 @@ namespace Gambit
 			return std::nullopt;
 		}
 
-		// The run behind `t`, for a method that needs a running test.
-		TestRun& Running(const ScriptTestContext& context, lua_State* lua)
+		// The run of `t` for a method that checks something.
+		TestRun& Checking(const ScriptTestContext& context, lua_State* lua)
 		{
-			if (context.Run == nullptr || context.Run->Engine == nullptr)
-			{
-				ThrowScriptError("t: the test has finished");
-			}
-			TestRun& run = *context.Run;
-			if (run.Stopped.has_value() || run.SkipReason.has_value())
-			{
-				Bindings::AbortRunningCall(*run.Engine, lua);
-				ThrowScriptError("t: the test has been stopped");
-			}
+			TestRun& run = RequireTestRun(context, lua);
+			++run.Expectations;
 			return run;
+		}
+
+		// The simulated input, for a method that changes it.
+		TestInput& Driving(const ScriptTestContext& context, lua_State* lua)
+		{
+			TestRun& run = RequireTestRun(context, lua);
+			CountScriptWork(*run.Engine, InputWork);
+			return run.Input;
 		}
 
 		LuaTestMessage MakeMessage(const TestRun& run, lua_State* lua, std::string text)
@@ -321,9 +365,13 @@ namespace Gambit
 			return false;
 		}
 
-		[[noreturn]] void Stop(TestRun& run, lua_State* lua, std::string why)
+		[[noreturn]] void Stop(TestRun& run, lua_State* lua, std::string why, bool isError = false)
 		{
-			run.Stopped = MakeMessage(run, lua, why);
+			if (!run.Stopped.has_value())
+			{
+				run.Stopped = MakeMessage(run, lua, why);
+				run.Stopped->IsError = isError;
+			}
 			Bindings::AbortRunningCall(*run.Engine, lua);
 			throw ScriptException(why);
 		}
@@ -331,13 +379,17 @@ namespace Gambit
 		// Runs one tick of the simulation inside the test's call. Its systems have budgets of their own.
 		void Advance(TestRun& run, lua_State* lua)
 		{
-			if (lua != run.Engine->GetLuaState())
-			{
-				ThrowScriptError("t: the simulation cannot be advanced from a coroutine");
-			}
 			if (run.InTick)
 			{
-				ThrowScriptError("t: the simulation cannot be advanced while it is ticking");
+				Stop(run, lua, "t: the simulation cannot be advanced while it is ticking", true);
+			}
+			if (run.Finished)
+			{
+				Stop(run, lua, "t: the simulation cannot be advanced once Run has returned", true);
+			}
+			if (lua != run.Engine->GetLuaState())
+			{
+				Stop(run, lua, "t: the simulation cannot be advanced from a coroutine", true);
 			}
 			if (run.Ticks >= run.Settings.Timeout)
 			{
@@ -394,7 +446,7 @@ namespace Gambit
 		WaitUntil(const ScriptTestContext& context, sol::object condition, sol::object maxTicks, sol::this_state state)
 		{
 			lua_State* lua = state;
-			TestRun& run = Running(context, lua);
+			TestRun& run = Checking(context, lua);
 			CheckFunction(condition, "t:WaitUntil");
 			const uint64_t limit = CheckTickCount(
 				maxTicks, "t:WaitUntil", run.Settings.Timeout - std::min(run.Ticks, run.Settings.Timeout));
@@ -413,7 +465,7 @@ namespace Gambit
 				{
 					break;
 				}
-				Advance(Running(context, lua), lua);
+				Advance(RequireTestRun(context, lua), lua);
 			}
 			return Fail(
 				run, lua, std::format("t:WaitUntil: the condition is still false after {} ticks", limit),
@@ -421,7 +473,7 @@ namespace Gambit
 		}
 
 		// The string.find of the standard library.
-		bool Matches(lua_State* lua, const std::string& text, const std::string& pattern)
+		bool Matches(lua_State* lua, std::string_view text, std::string_view pattern)
 		{
 			luaL_checkstack(lua, 5, "t:ExpectError");
 			lua_getfield(lua, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
@@ -440,7 +492,7 @@ namespace Gambit
 			sol::this_state state)
 		{
 			lua_State* lua = state;
-			TestRun& run = Running(context, lua);
+			TestRun& run = Checking(context, lua);
 			CheckFunction(function, "t:ExpectError");
 			const std::optional<std::string> wanted =
 				GetOptionalArgument<std::string>(pattern, "t:ExpectError: pattern", "a Lua pattern");
@@ -462,28 +514,33 @@ namespace Gambit
 			}
 			size_t size = 0;
 			const char* text = luaL_tolstring(lua, -1, &size);
-			const std::string message(text, size);
-			lua_pop(lua, 2);
-			if (wanted.has_value() && !Matches(lua, message, *wanted))
+			const std::string_view message = Bindings::WithoutLocation(std::string_view(text, size));
+			const bool matches = !wanted.has_value() || Matches(lua, message, *wanted);
+			if (!matches)
 			{
-				return Fail(
+				Fail(
 					run, lua,
 					std::format(
 						"t:ExpectError: expected an error matching \"{}\", got \"{}\"", Truncate(*wanted),
 						Truncate(message)),
 					note);
 			}
-			return true;
+			lua_pop(lua, 2);
+			return matches;
 		}
 
 		bool ExpectNear(
 			const ScriptTestContext& context, sol::object actual, sol::object expected, sol::object tolerance,
 			sol::object note, sol::this_state state)
 		{
-			TestRun& run = Running(context, state);
+			TestRun& run = Checking(context, state);
 			const std::optional<double> epsilon =
 				GetOptionalArgument<double>(tolerance, "t:ExpectNear: tolerance", "a number");
 			const double limit = epsilon.value_or(1.0e-5);
+			if (!(limit >= 0.0))
+			{
+				ThrowScriptError("t:ExpectNear: the tolerance must not be negative or NaN");
+			}
 			const std::optional<Components> a = ReadComponents(actual);
 			const std::optional<Components> b = ReadComponents(expected);
 			if (!a.has_value() || !b.has_value() || a->Type != b->Type)
@@ -494,8 +551,11 @@ namespace Gambit
 			bool near = true;
 			for (size_t index = 0; index < a->Count; ++index)
 			{
-				// Written so that NaN is near nothing.
-				near = near && std::abs(a->Values[index] - b->Values[index]) <= limit;
+				// Written so that NaN is near nothing and an infinity near itself only.
+				near = near
+					&& (a->Values[index] == b->Values[index]
+				        || (std::isfinite(a->Values[index]) && std::isfinite(b->Values[index])
+				            && std::abs(a->Values[index] - b->Values[index]) <= limit));
 			}
 			return near
 				|| Fail(
@@ -543,23 +603,24 @@ namespace Gambit
 			using Context = const ScriptTestContext&;
 			sol::usertype<ScriptTestContext> type =
 				context.GetLua().new_usertype<ScriptTestContext>("TestContext", sol::no_constructor);
-			context.GetGlobals()["TestContext"] = sol::lua_nil; // made by the runner only
+			context.GetGlobals()["TestContext"] = sol::lua_nil;               // made by the runner only
+			context.GetLua().registry()[Bindings::TestContextTypeKey] = type; // for the helpers of other modules
 
 			type["World"] = sol::readonly_property([](Context self, sol::this_state state) {
-				Running(self, state);
+				RequireTestRun(self, state);
 				return sol::state_view(state).registry().get<sol::object>(Bindings::WorldObjectKey);
 			});
 
 			type["Tick"] = [](Context self, sol::object count, sol::this_state state) {
-				Running(self, state);
+				RequireTestRun(self, state);
 				for (uint64_t left = CheckTickCount(count, "t:Tick", 1); left > 0; --left)
 				{
-					Advance(Running(self, state), state);
+					Advance(RequireTestRun(self, state), state);
 				}
 			};
 			type["WaitUntil"] = &WaitUntil;
 			type["RecordReplay"] = [](Context self, sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = Checking(self, state);
 				if (run.Ticks > 0)
 				{
 					ThrowScriptError("t:RecordReplay: call it before the first tick");
@@ -573,85 +634,90 @@ namespace Gambit
 			};
 
 			type["Press"] = [](Context self, std::string_view action, sol::this_state state) {
-				CheckInput(Running(self, state).Input.Press(action), "t:Press");
+				CheckInput(Driving(self, state).Press(action), "t:Press");
 			};
 			type["Release"] = [](Context self, std::string_view action, sol::this_state state) {
-				CheckInput(Running(self, state).Input.Release(action), "t:Release");
+				CheckInput(Driving(self, state).Release(action), "t:Release");
 			};
 			type["SetAxis"] = [](Context self, std::string_view action, double value, sol::this_state state) {
-				CheckInput(Running(self, state).Input.SetAxis(action, CheckFinite(value, "t:SetAxis")), "t:SetAxis");
+				CheckInput(Driving(self, state).SetAxis(action, CheckFinite(value, "t:SetAxis")), "t:SetAxis");
 			};
 			type["SetAxis2D"] = [](Context self, std::string_view action, const ScriptVec2& value,
 			                       sol::this_state state) {
-				CheckInput(
-					Running(self, state).Input.SetAxis2D(action, CheckVector(value, "t:SetAxis2D")), "t:SetAxis2D");
+				CheckInput(Driving(self, state).SetAxis2D(action, CheckVector(value, "t:SetAxis2D")), "t:SetAxis2D");
 			};
 			type["PressKey"] = [](Context self, sol::object key, sol::this_state state) {
-				Running(self, state).Input.SetKey(Bindings::CheckKey(key, "t:PressKey"), true);
+				Driving(self, state).SetKey(Bindings::CheckKey(key, "t:PressKey"), true);
 			};
 			type["ReleaseKey"] = [](Context self, sol::object key, sol::this_state state) {
-				Running(self, state).Input.SetKey(Bindings::CheckKey(key, "t:ReleaseKey"), false);
+				Driving(self, state).SetKey(Bindings::CheckKey(key, "t:ReleaseKey"), false);
 			};
 			type["PressMouse"] = [](Context self, sol::object button, sol::this_state state) {
-				Running(self, state).Input.SetMouseButton(Bindings::CheckMouseButton(button, "t:PressMouse"), true);
+				Driving(self, state).SetMouseButton(Bindings::CheckMouseButton(button, "t:PressMouse"), true);
 			};
 			type["ReleaseMouse"] = [](Context self, sol::object button, sol::this_state state) {
-				Running(self, state).Input.SetMouseButton(Bindings::CheckMouseButton(button, "t:ReleaseMouse"), false);
+				Driving(self, state).SetMouseButton(Bindings::CheckMouseButton(button, "t:ReleaseMouse"), false);
 			};
 			type["SetMousePosition"] = [](Context self, const ScriptVec2& position, sol::this_state state) {
-				Running(self, state).Input.SetMousePosition(CheckVector(position, "t:SetMousePosition"));
+				Driving(self, state).SetMousePosition(CheckVector(position, "t:SetMousePosition"));
 			};
 			type["MoveMouse"] = [](Context self, const ScriptVec2& delta, sol::this_state state) {
-				Running(self, state).Input.MoveMouse(CheckVector(delta, "t:MoveMouse"));
+				Driving(self, state).MoveMouse(CheckVector(delta, "t:MoveMouse"));
 			};
 			type["Scroll"] = [](Context self, const ScriptVec2& steps, sol::this_state state) {
-				Running(self, state).Input.Scroll(CheckVector(steps, "t:Scroll"));
+				Driving(self, state).Scroll(CheckVector(steps, "t:Scroll"));
 			};
 			type["PressGamepadButton"] = [](Context self, sol::object button, sol::object gamepad,
 			                                sol::this_state state) {
-				Running(self, state)
-					.Input.SetGamepadButton(
+				Driving(self, state)
+					.SetGamepadButton(
 						CheckGamepad(gamepad, "t:PressGamepadButton"),
 						Bindings::CheckCode(button, "t:PressGamepadButton", "GamepadButton", 0, GamepadButton::Count),
 						true);
 			};
 			type["ReleaseGamepadButton"] = [](Context self, sol::object button, sol::object gamepad,
 			                                  sol::this_state state) {
-				Running(self, state)
-					.Input.SetGamepadButton(
+				Driving(self, state)
+					.SetGamepadButton(
 						CheckGamepad(gamepad, "t:ReleaseGamepadButton"),
 						Bindings::CheckCode(button, "t:ReleaseGamepadButton", "GamepadButton", 0, GamepadButton::Count),
 						false);
 			};
 			type["SetGamepadAxis"] = [](Context self, sol::object axis, double value, sol::object gamepad,
 			                            sol::this_state state) {
-				Running(self, state)
-					.Input.SetGamepadAxis(
+				Driving(self, state)
+					.SetGamepadAxis(
 						CheckGamepad(gamepad, "t:SetGamepadAxis"),
 						Bindings::CheckCode(axis, "t:SetGamepadAxis", "GamepadAxis", 0, GamepadAxis::Count),
 						CheckFinite(value, "t:SetGamepadAxis"));
 			};
 
 			type["Expect"] = [](Context self, sol::object condition, sol::object note, sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = Checking(self, state);
 				const bool truthy =
 					condition.valid() && !(condition.get_type() == sol::type::boolean && !condition.as<bool>());
 				return truthy || Fail(run, state, "t:Expect: the condition does not hold", note);
 			};
 			type["ExpectTrue"] = [](Context self, sol::object value, sol::object note, sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = Checking(self, state);
 				return (value.get_type() == sol::type::boolean && value.as<bool>())
 					|| Fail(run, state, std::format("t:ExpectTrue: expected true, got {}", Describe(value)), note);
 			};
 			type["ExpectFalse"] = [](Context self, sol::object value, sol::object note, sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = Checking(self, state);
 				return (value.get_type() == sol::type::boolean && !value.as<bool>())
 					|| Fail(run, state, std::format("t:ExpectFalse: expected false, got {}", Describe(value)), note);
 			};
 			type["ExpectEq"] = [](Context self, sol::object actual, sol::object expected, sol::object note,
 			                      sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = Checking(self, state);
 				lua_State* lua = state;
+				if (lua_gettop(lua) < 3) // `t` and two values
+				{
+					ThrowScriptError(
+						"t:ExpectEq: expected two values, the actual and the expected one (a call without a result "
+						"gives none; write nil for nil)");
+				}
 				luaL_checkstack(lua, 2, "t:ExpectEq");
 				// An absent argument has no state to push from.
 				const auto push = [lua](const sol::object& value) {
@@ -679,7 +745,7 @@ namespace Gambit
 
 			type["Log"] = [](Context self, sol::variadic_args values) {
 				lua_State* lua = values.lua_state();
-				TestRun& run = Running(self, lua);
+				TestRun& run = RequireTestRun(self, lua);
 				std::string line;
 				for (const auto& value : values)
 				{
@@ -690,7 +756,7 @@ namespace Gambit
 					line += line.empty() ? "" : " ";
 					line += Describe(value.get<sol::object>(), true);
 				}
-				line = Truncate(std::move(line));
+				line = Truncate(line);
 				if (run.LogBytes > MaxLogBytes)
 				{
 					return;
@@ -699,7 +765,7 @@ namespace Gambit
 				run.Log.push_back(run.LogBytes > MaxLogBytes ? "(further log lines are dropped)" : std::move(line));
 			};
 			type["Skip"] = [](Context self, sol::object reason, sol::this_state state) {
-				TestRun& run = Running(self, state);
+				TestRun& run = RequireTestRun(self, state);
 				run.SkipReason = reason.valid() ? Describe(reason, true) : std::string("skipped by the test");
 				Bindings::AbortRunningCall(*run.Engine, state);
 				ThrowScriptError("t:Skip: {}", *run.SkipReason);
@@ -729,8 +795,8 @@ namespace Gambit
 				"t:WaitUntil(function() return door.State == \"Open\" end, 120)");
 			method(
 				"RecordReplay", "RecordReplay()",
-				"Runs the test a second time and fails it when the state hash differs on any tick. Call it before the "
-				"first tick.",
+				"Runs the test a second time and fails it when the state hash of any tick, the outcome or the log "
+				"differs. Call it before the first tick.",
 				"t:RecordReplay()");
 			method(
 				"Press", "Press(action: string)",
@@ -793,8 +859,9 @@ namespace Gambit
 				"the tolerance (default 1e-5).",
 				"t:ExpectNear(transform.Translation, Vec3(1, 0, 0), 0.001)");
 			method(
-				"ExpectError", "ExpectError(fn: fun(), pattern?: string, message?: string) -> boolean",
-				"Fails unless the function raises an error whose message matches the Lua pattern.",
+				"ExpectError", "ExpectError(fn: function, pattern?: string, message?: string) -> boolean",
+				"Fails unless the function raises an error whose message, without its location, matches the Lua "
+				"pattern.",
 				"t:ExpectError(function() Data.Get(\"Data/Missing.csv\", \"a\") end, \"Missing\")");
 			method(
 				"Log", "Log(...: any)", "Adds a line to the test's log, which is shown when the test fails.",
@@ -807,6 +874,27 @@ namespace Gambit
 
 	namespace Bindings
 	{
+		TestRun& RequireTestRun(const ScriptTestContext& context, lua_State* lua)
+		{
+			if (context.Run == nullptr || context.Run->Engine == nullptr)
+			{
+				ThrowScriptError("t: the test has finished");
+			}
+			TestRun& run = *context.Run;
+			if ((run.Stopped.has_value() || run.SkipReason.has_value()) && !run.Finished)
+			{
+				AbortRunningCall(*run.Engine, lua);
+				ThrowScriptError("t: the test has been stopped");
+			}
+			return run;
+		}
+
+		bool RecordExpectation(const ScriptTestContext& context, lua_State* lua, bool held, std::string_view what)
+		{
+			TestRun& run = Checking(context, lua);
+			return held || Fail(run, lua, Truncate(what), sol::lua_nil);
+		}
+
 		void PushTestContext(lua_State* state, Ref<TestRun> run)
 		{
 			sol::stack::push(state, ScriptTestContext{ std::move(run) });

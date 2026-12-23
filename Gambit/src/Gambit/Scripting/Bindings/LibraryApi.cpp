@@ -34,10 +34,41 @@ namespace Gambit::Bindings
 			"require(\"Gambit.StateMachine\").",
 			"local Door = StateMachine.New({ Field = \"State\", Initial = \"Closed\", States = states })");
 		document(
-			"StateMachine.New", ApiEntryKind::Function, "StateMachine.New(definition: table) -> StateMachine",
+			"StateMachine.New", ApiEntryKind::Function,
+			"StateMachine.New(definition: StateMachineDefinition) -> StateMachine",
 			"A machine from { Field, Initial, States = { Name = { Enter?, Update?, Exit? } } }. Enter and Exit take "
 			"(entity, component), Update also dt and may return the name of the next state.",
 			"local Door = StateMachine.New(definition)");
+		document(
+			"StateMachineDefinition", ApiEntryKind::Type, "StateMachineDefinition", "What StateMachine.New takes.",
+			"{ Field = \"State\", Initial = \"Closed\", States = { Closed = {}, Open = {} } }");
+		document(
+			"StateMachineDefinition.Field", ApiEntryKind::Property, "StateMachineDefinition.Field: string",
+			"The field of the component that holds the state (a String).", "Field = \"State\"");
+		document(
+			"StateMachineDefinition.Initial", ApiEntryKind::Property, "StateMachineDefinition.Initial: string",
+			"The state that an empty field stands for.", "Initial = \"Closed\"");
+		document(
+			"StateMachineDefinition.States", ApiEntryKind::Property,
+			"StateMachineDefinition.States: table<string, StateDefinition>", "The states by name.",
+			"States = { Closed = {}, Open = {} }");
+		document(
+			"StateDefinition", ApiEntryKind::Type, "StateDefinition",
+			"One state of a state machine: what happens when it begins, on every update and when it ends.",
+			"Closed = { Update = function(entity, door, dt) if door.Triggered then return \"Open\" end end }");
+		document(
+			"StateDefinition.Enter", ApiEntryKind::Property,
+			"StateDefinition.Enter?: fun(entity: Entity, component: any)", "Runs when the state begins.",
+			"Enter = function(entity, door) door.Opened = door.Opened + 1 end");
+		document(
+			"StateDefinition.Update", ApiEntryKind::Property,
+			"StateDefinition.Update?: fun(entity: Entity, component: any, dt: number): string?",
+			"Runs on every StateMachine:Update; returns the name of the next state, or nil to stay.",
+			"Update = function(entity, door, dt) return door.Triggered and \"Open\" or nil end");
+		document(
+			"StateDefinition.Exit", ApiEntryKind::Property,
+			"StateDefinition.Exit?: fun(entity: Entity, component: any)", "Runs when the state ends.",
+			"Exit = function(entity, door) door.Triggered = false end");
 		document(
 			"StateMachine:Update", ApiEntryKind::Method,
 			"StateMachine:Update(entity: Entity, component: Component, dt: number)",

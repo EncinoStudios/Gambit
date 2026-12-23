@@ -4,9 +4,15 @@
 
 #include "Gambit/ECS/Components/CoreComponents.h"
 #include "Gambit/ECS/System.h"
+#include "Gambit/Math/Random.h"
+#include "Gambit/Scripting/ScriptValue.h"
 
+#include <array>
 #include <chrono>
+#include <format>
+#include <functional>
 #include <string>
+#include <utility>
 
 // The Lua test runner (D-041, D-095): discovery and filtering, what a failing test reports, and that no test can hang,
 // crash or reach into another.
@@ -190,10 +196,6 @@ end })
 Test("swallows once", { Timeout = 5, Run = function(t)
 	pcall(t.Tick, t, 10)
 end })
-Test("in a coroutine", { Timeout = 5, Run = function(t)
-	local resume = coroutine.wrap(function() pcall(t.Tick, t, 1) end)
-	resume()
-end })
 Test("never true", { Timeout = 5, Run = function(t)
 	t:WaitUntil(function() return false end, 100)
 end })
@@ -214,9 +216,6 @@ Test("too long", { Timeout = 100000000, Run = function(t) end })
 		CHECK_MESSAGE(Contains(test.Messages.back().Message, "timed out"), name, ": ", test.Messages.back().Message);
 		CHECK(test.Ticks <= 5);
 	}
-	const LuaTestResult& coroutine = FindTest(report, "in a coroutine");
-	CHECK(coroutine.Status == LuaTestStatus::Passed); // the refusal is an ordinary error
-	CHECK(coroutine.Ticks == 0);
 	const LuaTestResult& waits = FindTest(report, "never true within the limit");
 	REQUIRE(waits.Messages.size() == 1);
 	CHECK(Contains(waits.Messages[0].Message, "still false after 3 ticks"));
@@ -534,4 +533,383 @@ end })
 )lua");
 	const LuaTestResult& test = FindTest(report, "input");
 	CHECK_MESSAGE(test.Status == LuaTestStatus::Passed, FormatSummary(report));
+}
+
+namespace
+{
+	// A scene or prefab with one entity whose component "Gone" and field "Nope" no registered type can read.
+	std::string HalfReadable(std::string_view name)
+	{
+		return std::format(
+			R"({{ "Version": 1, "Name": "{0}", "Entities": [ {{ "UUID": "0x00000000000000AA", "Components": {{
+	"Tag": {{ "Name": "{0}" }}, "Transform": {{ "Nope": 3 }}, "Gone": {{ "A": 1 }} }} }} ] }})",
+			name);
+	}
+}
+
+TEST_CASE("Scripting: a test fails when what it loads lacks data that nothing can read")
+{
+	LuaTestFixture fixture;
+	fixture.Write("Scenes/Half.gscene", HalfReadable("Half"));
+	fixture.Write("Assets/Half.gprefab", HalfReadable("Half"));
+	const LuaTestReport report = fixture.RunSource(R"lua(
+Test("starts in it", { Scene = "Scenes/Half.gscene", Run = function(t) t:Expect(t.World:Find("Half")) end })
+Test("loads it", { Run = function(t)
+	t.World:LoadScene("Scenes/Half.gscene")
+	t:Tick()
+	t:Expect(t.World:Find("Half"))
+end })
+Test("instantiates it", { Run = function(t)
+	for index = 1, 3 do t.World:Instantiate("Assets/Half.gprefab") end
+end })
+Test("instantiates it again", { Run = function(t) t.World:Instantiate("Assets/Half.gprefab") end })
+Test("does not touch it", { Scene = "Scenes/Main.gscene", Run = function(t) t:Tick() end })
+)lua");
+	for (const char* name : { "starts in it", "loads it", "instantiates it", "instantiates it again" })
+	{
+		const LuaTestResult& test = FindTest(report, name);
+		CAPTURE(name);
+		CHECK(test.Status == LuaTestStatus::Failed);
+		REQUIRE(test.Messages.size() == 2);
+		CHECK(test.Messages[0].File == "Tests/Test.lua");
+		CHECK(test.Messages[0].Line == test.Line);
+		const std::string messages = test.Messages[0].Message + "\n" + test.Messages[1].Message;
+		CHECK(Contains(messages, "could not be read: "));
+		CHECK_MESSAGE(Contains(messages, "/Entities/0/Components/Gone: unknown component"), messages);
+		CHECK(Contains(messages, "/Entities/0/Components/Transform/Nope: unknown field"));
+	}
+	CHECK(FindTest(report, "does not touch it").Status == LuaTestStatus::Passed);
+}
+
+TEST_CASE("Scripting: scenes and prefabs that use a component of the tests are read with it in every run")
+{
+	LuaTestFixture fixture;
+	const std::string text = R"({ "Version": 1, "Name": "P", "Entities": [ { "UUID": "0x00000000000000AA",
+	"Components": { "Tag": { "Name": "P" }, "OnlyForTests": { "Value": 7 } } } ] })";
+	fixture.Write("Assets/P.gprefab", text);
+	fixture.Write("Tests/Test.lua", R"lua(
+Component("OnlyForTests", { Value = 1 })
+Test("uses it", { Run = function(t)
+	t:ExpectEq(t.World:Instantiate("Assets/P.gprefab"):Get("OnlyForTests").Value, 7)
+end })
+)lua");
+	fixture.Reopen();
+	AssetManager& assets = fixture.Context.GetProject()->GetAssets();
+	const AssetHandle handle = assets.GetHandle("Assets/P.gprefab");
+	const Result<Ref<Asset>> without = assets.LoadAsset(handle); // cached without the component
+	REQUIRE(without.HasValue());
+	CHECK((*without)->GetLoadWarnings().size() == 1);
+
+	const LuaTestRunner runner(MakeLuaTestSpecification(fixture.Context));
+	const LuaTestReport first = runner.Run();
+	CHECK_MESSAGE(first.Succeeded(), FormatSummary(first));
+	const Result<Ref<Asset>> after = assets.LoadAsset(handle); // the component is gone again
+	REQUIRE(after.HasValue());
+	CHECK((*after)->GetLoadWarnings().size() == 1);
+	const LuaTestReport second = runner.Run();
+	CHECK_MESSAGE(second.Succeeded(), FormatSummary(second));
+}
+
+TEST_CASE("Scripting: a tick where none can run fails the test, whoever catches the error")
+{
+	LuaTestFixture fixture;
+	const LuaTestReport report = fixture.RunSource(R"lua(
+local kept = {}
+System("Probe", {
+	OnUpdate = function(world, dt) if kept.update then kept.update() end end,
+	OnDestroy = function(world) if kept.destroy then kept.destroy() end end,
+})
+Test("from a coroutine", { Run = function(t)
+	coroutine.wrap(function() pcall(t.Tick, t, 1) end)()
+end })
+Test("from a resumed coroutine", { Run = function(t)
+	coroutine.resume(coroutine.create(function() t:Tick(1) end))
+	t:ExpectEq(t.World.Tick, 0)
+end })
+Test("from a system", { Run = function(t)
+	kept.update = function() pcall(t.Tick, t) end
+	t:Tick(3)
+end })
+Test("after the end", { Run = function(t)
+	kept.destroy = function() pcall(t.WaitUntil, t, function() return false end) end
+	t:Expect(true)
+end })
+)lua");
+	for (const auto& [name, text] :
+	     { std::pair("from a coroutine", "from a coroutine"), std::pair("from a resumed coroutine", "from a coroutine"),
+	       std::pair("from a system", "while it is ticking"), std::pair("after the end", "once Run has returned") })
+	{
+		const LuaTestResult& test = FindTest(report, name);
+		CAPTURE(name);
+		CHECK(test.Status == LuaTestStatus::Error);
+		REQUIRE_FALSE(test.Messages.empty());
+		CHECK_MESSAGE(Contains(test.Messages.front().Message, text), FormatSummary(report));
+	}
+}
+
+TEST_CASE("Scripting: expectations in callbacks, systems and OnDestroy count, and the skip of a system is a skip")
+{
+	LuaTestFixture fixture;
+	const LuaTestReport report = fixture.RunSource(R"lua(
+local kept = {}
+System("Probe", {
+	OnUpdate = function(world, dt) if kept.update then kept.update(world) end end,
+	OnDestroy = function(world) if kept.destroy then kept.destroy(world) end end,
+})
+Test("in a system", { Run = function(t)
+	kept.update = function(world) t:ExpectEq(world.Tick, 1) end
+	t:Tick(2)
+end })
+Test("when destroyed", { Run = function(t)
+	kept.destroy = function(world) pcall(t.Expect, t, world:Count("Transform") > 0, "nothing left") end
+end })
+Test("in a coroutine", { Run = function(t)
+	coroutine.resume(coroutine.create(function() t:Expect(false) end))
+end })
+Test("skipped by a system", { Run = function(t)
+	kept.update = function() t:Skip("no floor") end
+	t:Tick(5)
+end })
+Test("fails when created", { Run = function(t) t:Expect(true) end })
+)lua");
+	const LuaTestResult& system = FindTest(report, "in a system");
+	REQUIRE(system.Messages.size() == 1);
+	CHECK(system.Messages[0].Message == "t:ExpectEq: expected 1, got 2");
+	CHECK(system.Messages[0].Tick == 2);
+	CHECK(system.Expectations == 2);
+	CHECK(FindTest(report, "when destroyed").Status == LuaTestStatus::Failed);
+	CHECK(FindTest(report, "in a coroutine").Status == LuaTestStatus::Failed);
+	const LuaTestResult& skipped = FindTest(report, "skipped by a system");
+	CHECK_MESSAGE(skipped.Status == LuaTestStatus::Skipped, FormatSummary(report));
+	CHECK(skipped.SkipReason == "no floor");
+	CHECK(skipped.Ticks == 1);
+
+	fixture.Write("Scripts/Broken.lua", R"lua(
+System("Broken", { OnCreate = function(world) error("no start") end, OnUpdate = function(world, dt) end })
+)lua");
+	const LuaTestReport broken = fixture.RunTests(Options("fails when created"));
+	const LuaTestResult& created = FindTest(broken, "fails when created");
+	CHECK(created.Status == LuaTestStatus::Error);
+	CHECK(Contains(created.Messages.at(0).Message, "Broken.OnCreate: no start"));
+}
+
+TEST_CASE("Scripting: expectations that compare nothing or the wrong words do not hold")
+{
+	LuaTestFixture fixture;
+	const LuaTestReport report = fixture.RunSource(R"lua(
+local function nothing() end
+Test("no value", { Run = function(t) t:ExpectEq(nothing()) end })
+Test("one value", { Run = function(t) t:ExpectEq(5) end })
+Test("explicit nil", { Run = function(t) t:ExpectEq(nil, nil) t:ExpectEq(({}).x, nil) end })
+Test("the place of an error is not its message", { Run = function(t)
+	t:ExpectError(function() error("apples") end, "Test")
+	t:ExpectError(function() error("apples") end, "^apples$")
+	t:ExpectError(function() Data.Get(1, 2, 3) end, "Test%.lua")
+	t:ExpectError(function() error("see Tests/Test.lua:5: there") end, "^see Tests/Test%.lua:5: there$")
+	t:ExpectError(load("error('compiled')"), "^compiled$")
+end })
+Test("infinity", { Run = function(t)
+	t:ExpectNear(math.huge, math.huge)
+	t:ExpectNear(Vec2(1, 1) / 0, Vec2(1, 1) / 0)
+	t:ExpectNear(math.huge, -math.huge, math.huge)
+	t:ExpectNear(math.huge, 1, math.huge)
+	t:ExpectNear(0 / 0, 0 / 0, math.huge)
+	t:ExpectEq(Vec2(0, 1) / 0, 1)
+end })
+Test("negative tolerance", { Run = function(t) t:ExpectNear(1, 1, -1) end })
+Test("NaN tolerance", { Run = function(t) t:ExpectNear(1, 1, 0 / 0) end })
+Test("checks nothing", { Run = function(t) t:Tick() end })
+)lua");
+	for (const char* name : { "no value", "one value" })
+	{
+		const LuaTestResult& test = FindTest(report, name);
+		CHECK(test.Status == LuaTestStatus::Error);
+		CHECK(Contains(test.Messages.at(0).Message, "expected two values"));
+	}
+	CHECK(FindTest(report, "explicit nil").Status == LuaTestStatus::Passed);
+	const LuaTestResult& place = FindTest(report, "the place of an error is not its message");
+	REQUIRE_MESSAGE(place.Messages.size() == 2, FormatSummary(report));
+	CHECK(Contains(place.Messages[0].Message, "matching \"Test\", got \"apples\""));
+	CHECK(place.Messages[1].Line == 9);
+	const LuaTestResult& infinity = FindTest(report, "infinity");
+	REQUIRE_MESSAGE(infinity.Messages.size() == 4, FormatSummary(report));
+	CHECK(infinity.Messages[0].Line == 16);
+	CHECK(Contains(infinity.Messages[3].Message, "got Vec2(nan, inf)")); // the same on every platform
+	CHECK(FindTest(report, "negative tolerance").Status == LuaTestStatus::Error);
+	CHECK(FindTest(report, "NaN tolerance").Status == LuaTestStatus::Error);
+
+	const LuaTestResult& unchecked = FindTest(report, "checks nothing");
+	CHECK(unchecked.Status == LuaTestStatus::Passed);
+	CHECK(unchecked.Expectations == 0);
+	CHECK(report.Summarize().Unchecked == 1);
+	CHECK(Contains(FormatSummary(report), "(1 without an expectation)"));
+}
+
+TEST_CASE("Scripting: a test sees the systems of the project and of its own file only")
+{
+	LuaTestFixture fixture;
+	fixture.Write("Scripts/Game.lua", R"lua(
+Component("Mark", { Game = Int(0), Own = Int(0), Other = Int(0) })
+System("Game", { OnUpdate = function(world, dt)
+	for entity, mark in world:Query("Mark") do mark.Game = mark.Game + 1 end
+end })
+Test("in a script", { Run = function(t)
+	local e = t.World:Spawn("x", { Mark = {} })
+	t:Tick()
+	t:ExpectEq(e:Get("Mark").Game, 1)
+	t:ExpectEq(e:Get("Mark").Own, 0)
+	t:ExpectEq(e:Get("Mark").Other, 0)
+end })
+)lua");
+	// Deeper than the 60 characters that Lua shows of a path by default.
+	const std::string directory = "Tests/A directory with a long name/And another one that is just as long";
+	fixture.Write(directory + "/Own.lua", R"lua(
+System("Own", { OnUpdate = function(world, dt)
+	for entity, mark in world:Query("Mark") do mark.Own = mark.Own + 1 end
+end })
+Test("beside its system", { Run = function(t)
+	local e = t.World:Spawn("x", { Mark = {} })
+	t:Tick()
+	t:ExpectEq(e:Get("Mark").Game, 1)
+	t:ExpectEq(e:Get("Mark").Own, 1)
+	t:ExpectEq(e:Get("Mark").Other, 0)
+	t:Expect(false, "where")
+end })
+)lua");
+	fixture.Write(directory + "/Other.lua", R"lua(
+System("Other", { OnUpdate = function(world, dt)
+	for entity, mark in world:Query("Mark") do mark.Other = mark.Other + 1 end
+end })
+)lua");
+	const LuaTestReport report = fixture.RunTests();
+	CHECK_MESSAGE(FindTest(report, "in a script").Status == LuaTestStatus::Passed, FormatSummary(report));
+	const LuaTestResult& own = FindTest(report, "beside its system");
+	CHECK(own.File == directory + "/Own.lua");
+	REQUIRE_MESSAGE(own.Messages.size() == 1, FormatSummary(report));
+	CHECK(own.Messages[0].File == directory + "/Own.lua");
+	CHECK(own.Messages[0].Line == 11);
+}
+
+TEST_CASE("Scripting: what the functions of t do in C++ counts as work")
+{
+	LuaTestFixture fixture;
+	fixture.Write("Tests/Test.lua", R"lua(
+Test("describes a big table", { Run = function(t)
+	local big = {}
+	for index = 1, 20000 do big[index] = index end
+	while true do t:ExpectEq(1, big) end
+end })
+Test("describes long texts", { Run = function(t)
+	local long = setmetatable({}, { __tostring = function() return string.rep("x", 1000000) end })
+	while true do t:Log(long) end
+end })
+Test("presses keys", { Run = function(t) while true do t:Press("Jump") end end })
+)lua");
+	ScriptLimits limits;
+	limits.InstructionsPerCall = 5'000'000;
+	const LuaTestReport report = fixture.RunTests({}, limits);
+	for (const char* name : { "describes a big table", "describes long texts", "presses keys" })
+	{
+		const LuaTestResult& test = FindTest(report, name);
+		CAPTURE(name);
+		CHECK(test.Status == LuaTestStatus::Error);
+		CHECK(Contains(test.Messages.back().Message, "instruction limit"));
+	}
+	// 25 tables, not the 100'000 that the instructions of the loop alone would allow.
+	const LuaTestResult& tables = FindTest(report, "describes a big table");
+	CHECK(tables.Messages.size() + tables.DroppedMessages < 30);
+	CHECK(FindTest(report, "describes long texts").Log.at(0).size() < 2100);
+}
+
+namespace
+{
+	// Does something at tick 5 of every second run only, which a deterministic simulation never would.
+	class SecondRunSystem final : public ISystem
+	{
+	public:
+		SecondRunSystem(bool active, std::function<void(World&)> fault)
+			: m_Active(active), m_Fault(std::move(fault))
+		{}
+
+		[[nodiscard]] std::string_view GetName() const override { return "SecondRun"; }
+		[[nodiscard]] SystemPhase GetPhase() const override { return SystemPhase::Update; }
+
+		void OnUpdate(World& world, TimeStep) override
+		{
+			if (m_Active && world.GetTick() == 5)
+			{
+				m_Fault(world);
+			}
+		}
+
+	private:
+		bool m_Active;
+		std::function<void(World&)> m_Fault;
+	};
+}
+
+TEST_CASE("Scripting: the replay check names the first tick at which a hidden difference reaches the state")
+{
+	LuaTestFixture fixture;
+	fixture.Write("Scripts/Hidden.lua", R"lua(
+local hidden = 0
+Component("Shown", { Value = Int(0) })
+function Poke() hidden = hidden + 1 end
+function ReadHidden() return hidden end
+System("Shows", { OnUpdate = function(world, dt)
+	if world.Tick ~= 8 then return end
+	for entity, shown in world:Query("Shown") do shown.Value = hidden end
+end })
+)lua");
+	fixture.Write("Tests/Test.lua", R"lua(
+Test("state", { Run = function(t)
+	t.World:Spawn("x", { Shown = {} })
+	t:Tick(12)
+end })
+Test("words", { Run = function(t)
+	t:Tick(12)
+	t:Log("hidden", ReadHidden())
+end })
+)lua");
+	struct Case
+	{
+		const char* Name;
+		std::function<void(World&)> Fault;
+		uint64_t Tick;     // of the test "state"
+		bool ReachesWords; // whether "words" ends in another state; otherwise only its log can differ
+	};
+	const std::array cases = {
+		Case{ "an event", [](World& world) { world.Events<ScriptEvent>().Emit(ScriptEvent{ "Extra", {} }); }, 5, true },
+		Case{ "a random draw", [](World& world) { static_cast<void>(world.GetRandom().NextU32()); }, 5, true },
+		Case{ "an entity with another ID", [](World& world) { world.DestroyEntity(world.CreateEntity("temporary")); },
+		      5, true },
+		Case{ "a script local", [](World& world) { CHECK(ScriptEngine::Find(world)->Evaluate("Poke()").HasValue()); },
+		      8, false },
+	};
+	for (const Case& fault : cases)
+	{
+		CAPTURE(fault.Name);
+		int runs = 0;
+		fixture.Context.SetSimulationSetup([&](World& world) {
+			return world.GetScheduler().AddSystem(CreateScope<SecondRunSystem>(runs++ % 2 == 1, fault.Fault));
+		});
+		LuaTestOptions verify;
+		verify.VerifyDeterminism = true;
+		const LuaTestReport report = fixture.RunTests(verify);
+		const LuaTestResult& state = FindTest(report, "state");
+		CHECK(state.Status == LuaTestStatus::Failed);
+		REQUIRE_FALSE(state.Messages.empty());
+		CHECK_MESSAGE(
+			Contains(state.Messages[0].Message, std::format("first differs at tick {} ", fault.Tick)),
+			state.Messages[0].Message);
+		CHECK(state.Messages[0].Tick == fault.Tick);
+		const LuaTestResult& words = FindTest(report, "words");
+		CHECK(words.Status == LuaTestStatus::Failed);
+		REQUIRE_FALSE(words.Messages.empty());
+		if (!fault.ReachesWords)
+		{
+			CHECK(
+				Contains(words.Messages[0].Message, "went differently (first: log: hidden 0; second: log: hidden 1)"));
+		}
+	}
 }

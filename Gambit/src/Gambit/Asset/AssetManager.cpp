@@ -381,7 +381,7 @@ namespace Gambit
 
 	Result<Ref<Asset>> AssetManager::LoadAsset(AssetHandle handle)
 	{
-		if (const auto cached = m_Cache.find(handle); cached != m_Cache.end())
+		if (const auto cached = m_Cache.find(handle); cached != m_Cache.end() && !IsOutdated(handle, cached->second))
 		{
 			if (cached->second.Loaded != nullptr)
 			{
@@ -399,6 +399,16 @@ namespace Gambit
 			return Error::Format("there is no asset with handle {}", handle.ToString());
 		}
 		return record->IsSubAsset() ? LoadSubAsset(*record) : LoadFile(*record);
+	}
+
+	bool AssetManager::IsOutdated(AssetHandle handle, const CacheEntry& entry) const
+	{
+		if (entry.TypeGeneration == m_Types.GetGeneration())
+		{
+			return false;
+		}
+		const AssetType type = GetType(handle);
+		return type == AssetType::Scene || type == AssetType::Prefab;
 	}
 
 	Result<Ref<Asset>> AssetManager::LoadBuiltin(AssetHandle handle, const BuiltinAsset& builtin)
@@ -424,7 +434,7 @@ namespace Gambit
 		}
 		const auto fail = [&](const Error& error) -> Result<Ref<Asset>> {
 			GB_CORE_ERROR("Asset {} failed to load: {}", handle.ToString(), error.Message);
-			m_Cache[handle] = CacheEntry{ nullptr, error.Message };
+			m_Cache[handle] = CacheEntry{ nullptr, error.Message, m_Types.GetGeneration() };
 			return error;
 		};
 
@@ -469,7 +479,8 @@ namespace Gambit
 		Ref<Asset> asset = std::move(*loaded);
 		asset->m_Handle = handle;
 		asset->m_Path = record.Path;
-		m_Cache[handle] = CacheEntry{ asset, {} };
+		asset->m_LoadWarnings = report.Describe(record.Path);
+		m_Cache[handle] = CacheEntry{ asset, {}, m_Types.GetGeneration() };
 
 		if (droppedHandles || subAssets.HasChanged())
 		{

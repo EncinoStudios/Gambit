@@ -94,6 +94,7 @@ namespace Gambit
 		{
 			return loaded;
 		}
+		const size_t projectSystems = (*engine)->GetSystems().size();
 		if (options.IncludeTests)
 		{
 			if (Result<void> loaded = (*engine)->LoadScripts(ProjectTestsDirectory); !loaded)
@@ -102,7 +103,10 @@ namespace Gambit
 			}
 		}
 		(*engine)->FinishLoading();
-		return (*engine)->AttachToWorld();
+		return (*engine)->AttachToWorld([&](const ScriptSystemDeclaration& system) {
+			const auto index = static_cast<size_t>(&system - (*engine)->GetSystems().data());
+			return index < projectSystems || system.Location.File == options.TestFile;
+		});
 	}
 
 	Result<Ref<ScriptEngine>>

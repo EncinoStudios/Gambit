@@ -43,29 +43,32 @@ namespace Gambit
 		m_Binders.push_back(ScriptBinder{ std::string(name), std::move(bind) });
 	}
 
-	void ApiRegistry::Document(ApiEntry entry)
+	ApiEntry& ApiRegistry::Document(ApiEntry entry)
 	{
 		GB_CORE_VERIFY(!entry.Name.empty(), "an API entry needs a name");
 		GB_CORE_VERIFY(
 			!entry.Signature.empty() && !entry.Description.empty(),
 			"the API entry '{}' needs a signature and a description", entry.Name);
 		GB_CORE_VERIFY(!m_Entries.contains(entry.Name), "the API entry '{}' is documented twice", entry.Name);
+		if (entry.Module.empty() && !m_Binders.empty())
+		{
+			entry.Module = m_Binders.back().Name;
+		}
 		std::string name = entry.Name;
-		m_Entries.emplace(std::move(name), std::move(entry));
+		return m_Entries.emplace(std::move(name), std::move(entry)).first->second;
 	}
 
-	void ApiRegistry::Document(
+	ApiEntry& ApiRegistry::Document(
 		std::string_view name, ApiEntryKind kind, std::string_view signature, std::string_view description,
 		std::string_view example)
 	{
-		Document(ApiEntry{
-			.Name = std::string(name),
-			.Kind = kind,
-			.Signature = std::string(signature),
-			.Description = std::string(description),
-			.Example = std::string(example),
-			.Module = m_Binders.empty() ? std::string() : m_Binders.back().Name,
-		});
+		ApiEntry entry;
+		entry.Name = std::string(name);
+		entry.Kind = kind;
+		entry.Signature = std::string(signature);
+		entry.Description = std::string(description);
+		entry.Example = std::string(example);
+		return Document(std::move(entry));
 	}
 
 	const ApiEntry* ApiRegistry::Find(std::string_view name) const

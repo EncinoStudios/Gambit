@@ -168,4 +168,19 @@ namespace Gambit
 			GB_CORE_WARN("{}{} more warnings were not listed", prefix, m_Suppressed);
 		}
 	}
+
+	std::vector<std::string> LoadReport::Describe(std::string_view source) const
+	{
+		std::vector<std::string> lines;
+		lines.reserve(m_Warnings.size() + 1);
+		for (const Diagnostic& warning : m_Warnings)
+		{
+			lines.push_back(std::format("{}{}: {}", source, warning.Path, warning.Message));
+		}
+		if (m_Suppressed > 0)
+		{
+			lines.push_back(std::format("{}: ... and {} more warnings", source, m_Suppressed));
+		}
+		return lines;
+	}
 }

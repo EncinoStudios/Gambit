@@ -29,7 +29,7 @@ System("Player", {
 })
 
 System("Inbox", {
-	OnUpdate = function(world, dt)
+	OnUpdate = function(world)
 		for _, inbox in world:Query("Inbox") do
 			for _, event in ipairs(world:Events("Jumped")) do
 				inbox.Count = inbox.Count + 1

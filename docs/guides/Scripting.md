@@ -118,7 +118,8 @@ Test("Spin turns the entity", {
 ```
 
 Every test runs in a **fresh Lua state and a fresh world** built like any other simulation, so no test sees what another
-left behind. Nothing runs between ticks unless the test asks for it.
+left behind. Nothing runs between ticks unless the test asks for it. The project's systems run in every test; systems that
+a file below `Tests/` declares run only in the tests of that file (D-098).
 
 | `t` | |
 |---|---|
@@ -132,23 +133,36 @@ left behind. Nothing runs between ticks unless the test asks for it.
 Input reaches scripts through the same `InputFrame` as a player's: it is read by the next tick. Mouse movement and
 scrolling belong to that one tick; keys, buttons and axes stay until changed.
 
-A test **fails** when an expectation does not hold, it runs out of ticks or it is not deterministic, and is an **error**
-when a script raises (the test, a system or a callback; the report has file, line, tick and traceback). An endless loop
-is ended by the watchdog (D-064), and a test cannot catch its way out of the watchdog or of its `Timeout`.
+A test **fails** when an expectation does not hold, it runs out of ticks, it is not deterministic, or a scene or prefab it
+uses holds data that could not be read (D-097); it is an **error** when a script raises (the test, a system, `OnDestroy` or
+a callback; the report has file, line, tick and traceback). An endless loop is ended by the watchdog (D-064), and a test
+cannot catch its way out of the watchdog, of its `Timeout` or of a `t:Tick` where none can run (a system, a coroutine).
+
+Expectations count wherever they are: in a callback, a system, below `pcall`. Three things do pass, so mind them:
+
+- a test that checks nothing. The summary counts those: `12 passed (1 without an expectation)`;
+- an error that the test itself swallows: with `pcall`, or by ignoring what `coroutine.resume` returned;
+- `t:ExpectError(fn)` without a pattern, which any error satisfies, a typo in `fn` included. Give a part of the message; the
+  file and line in front of it do not count.
 
 ```
 gambit test --project P [--filter <part of a name>] [--tag T] [--verify-determinism] [--junit results.xml] [--json]
 ```
 
-It prints one line per failure and a summary, and exits 0 when all tests passed, 1 otherwise: also when no test matches
-or a script does not load. `--verify-determinism` runs every test twice and reports the first tick whose state hash
-differs; `t:RecordReplay()` does that for one test. `gambit test list` lists the tests. `Projects/FeatureTest` holds the
+It prints one line per failure and a summary, and exits 0 when all tests passed, 1 otherwise (also when no test matches
+or a script does not load) and 2 for wrong options. `--junit` writes a file that GitHub test reporters, GitLab and Jenkins
+read, also for a project that does not open; the class of a test is its file (`Tests.Doors`). `--verify-determinism` runs every test twice and reports the first tick whose state hash
+differs, or a different outcome or log; `t:RecordReplay()` does that for one test. `gambit test list` lists the tests. `Projects/FeatureTest` holds the
 engine's own feature tests, which CTest runs.
 
 ## Editor support
 
 `gambit api-stubs --out <dir> [--project P]` writes [LuaLS](https://luals.github.io) annotations (the API, and a class per
-component including the project's) and a `.luarc.json`, which it does not overwrite when yours differs.
+component including the project's) and a `.luarc.json`, which it does not overwrite when yours differs. `<dir>` is the
+project, or the folder that the editor opens. `entity:Get("Transform")`, the variables of a `world:Query` loop, `t`, `world`
+and `dt` are typed, so that a misspelled field or method is underlined. Run it again when components change. The generated
+settings turn `need-check-nil` off: `Get` returns nil for a component the entity does not have, and a script that expects
+it is right to fail there. `lua-language-server --check <dir>` reports the same in a terminal.
 [`docs/api/Lua.md`](../api/Lua.md) is the reference; `gambit api-docs --out docs/api/Lua.md` regenerates it and a test
 fails when it is out of date.
 

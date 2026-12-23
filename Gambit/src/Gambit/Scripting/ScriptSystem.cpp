@@ -55,7 +55,11 @@ namespace Gambit
 		lua_State* lua = m_Engine->GetLuaState();
 		if (lua_checkstack(lua, 3) == 0)
 		{
-			GB_CORE_ERROR("system '{}': the Lua stack is full", m_Declaration.Name);
+			ScriptError error;
+			error.Message = "the Lua stack is full";
+			error.Context = m_Declaration.Name;
+			error.Tick = world.GetTick();
+			m_Engine->ReportError(std::move(error));
 			return;
 		}
 		function.push(lua);

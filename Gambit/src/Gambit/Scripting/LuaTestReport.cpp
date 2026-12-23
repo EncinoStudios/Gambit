@@ -153,6 +153,16 @@ namespace Gambit
 			return json;
 		}
 
+		// "Tests/Doors/Open.lua" as a JUnit class name, "Tests.Doors.Open": CI systems take what follows the last dot
+		// for the class and the rest for its package, and group the tests by them.
+		std::string ClassName(std::string_view file)
+		{
+			std::string name(file.ends_with(".lua") ? file.substr(0, file.size() - 4) : file);
+			std::ranges::replace(name, '.', '_');
+			std::ranges::replace(name, '/', '.');
+			return name;
+		}
+
 		// The <failure> and <error> elements of a test case.
 		void AppendProblems(std::string& xml, const std::vector<LuaTestMessage>& messages)
 		{
@@ -210,6 +220,7 @@ namespace Gambit
 			{
 				case LuaTestStatus::Passed:
 					++summary.Passed;
+					summary.Unchecked += test.Expectations == 0 ? 1 : 0;
 					break;
 				case LuaTestStatus::Failed:
 					++summary.Failed;
@@ -240,6 +251,7 @@ namespace Gambit
 		json["failed"] = summary.Failed;
 		json["errors"] = summary.Errors;
 		json["skipped"] = summary.Skipped;
+		json["unchecked"] = summary.Unchecked;
 		json["durationSeconds"] = report.Seconds;
 		if (!report.Problem.empty())
 		{
@@ -261,6 +273,7 @@ namespace Gambit
 			entry["status"] = std::string(ToString(test.Status));
 			entry["seed"] = test.Seed;
 			entry["ticks"] = test.Ticks;
+			entry["expectations"] = test.Expectations;
 			entry["durationSeconds"] = test.Seconds;
 			Json messages = Json::array();
 			for (const LuaTestMessage& message : test.Messages)
@@ -320,8 +333,8 @@ namespace Gambit
 		{
 			xml += std::format(
 				"    <testcase name=\"{}\" classname=\"{}\" file=\"{}\" line=\"{}\" time=\"{:.3f}\"",
-				EscapeXml(test.Name, true), EscapeXml(test.File, true), EscapeXml(test.File, true), test.Line,
-				test.Seconds);
+				EscapeXml(test.Name, true), EscapeXml(ClassName(test.File), true), EscapeXml(test.File, true),
+				test.Line, test.Seconds);
 			if (test.Messages.empty() && test.Log.empty() && test.Status != LuaTestStatus::Skipped)
 			{
 				xml += "/>\n";
@@ -393,7 +406,8 @@ namespace Gambit
 		}
 		const LuaTestSummary summary = report.Summarize();
 		text += std::format(
-			"{} tests: {} passed, {} failed, {} errors, {} skipped in {:.2f}s", summary.Total, summary.Passed,
+			"{} tests: {} passed{}, {} failed, {} errors, {} skipped in {:.2f}s", summary.Total, summary.Passed,
+			summary.Unchecked > 0 ? std::format(" ({} without an expectation)", summary.Unchecked) : std::string(),
 			summary.Failed, summary.Errors, summary.Skipped, report.Seconds);
 		return text;
 	}

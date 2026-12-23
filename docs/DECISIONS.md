@@ -568,3 +568,23 @@ commands without `writes-files`: they return data, and the CLI (`gambit test`, `
 A failed `CommandResult` may carry data (a test run that failed says what failed). The stubs and `docs/api/Lua.md` are
 generated from the `ApiRegistry` and `TypeRegistry` alone, byte-identical on every platform; a test compares the
 committed reference. An existing `.luarc.json` that differs is kept.
+
+**D-097 Data that a load leaves out fails a test (T12 review, extends D-017 and D-094).** Scenes and prefabs load past
+what they cannot read, for the editor's sake. A test that loses data this way in its `Scene`, or in a scene or prefab
+that it loads or instantiates, fails with the load messages, because a test that silently runs on half a scene proves
+nothing. `sim.run` reports the same loss as warnings. The `ScriptEngine` collects the losses of its simulation
+(`ReportDataLoss`), and assets keep their load warnings, so a cached prefab reports them again. The asset cache reads
+scenes and prefabs again when component types were added or removed since, because what is unreadable depends on them.
+
+**D-098 What a test runs and what it proves (T12 review, changes D-095).** Systems that a file below `Tests/` declares run
+only in the tests of that file; all files are loaded into every test, and a system of one would change the others. Asking
+for a tick where none can run (in a system, a coroutine or `OnDestroy`) is an error that `pcall` cannot catch. `OnDestroy`
+belongs to the test: its errors and expectations count. The replay check compares the outcome and the log too, which
+shows differences in script locals that no hash covers. A test that passed without checking anything passes, and the
+summary counts it ("without an expectation"): smoke tests are legitimate, but nobody should mistake them for more.
+
+**D-099 Modules describe themselves to the stubs (T12 review, extends D-096).** An `ApiEntry` carries what its signature
+cannot say to the editor: annotations of its class, the values of a table of codes, or a declaration with generics. The
+generator knows no module by name. The tables that scripts write (`TestDefinition`, `SystemDefinition`) are documented
+types, which gives `t`, `world` and `dt` their types. A module adds helpers to `t` with `AddTestMethod` from its own
+binder.

@@ -73,10 +73,14 @@ namespace Gambit::Commands
 
 			const ScriptEngine* scripts = ScriptEngine::Find(world);
 			std::string problems;
+			std::vector<std::string> lost = scene.DroppedOnLoad;
 			if (scripts != nullptr)
 			{
 				data["scriptErrors"] = ScriptErrorsJson(scripts->GetErrors());
 				data["loadedScenes"] = Json(scripts->GetLoadedScenes());
+				std::ranges::copy_if(scripts->GetDataLoss(), std::back_inserter(lost), [&](const std::string& line) {
+					return std::ranges::find(scene.DroppedOnLoad, line) == scene.DroppedOnLoad.end();
+				});
 				if (!scripts->GetErrors().empty())
 				{
 					problems = std::format(", {} script errors", scripts->GetErrors().size());
@@ -119,9 +123,11 @@ namespace Gambit::Commands
 				}
 				data["dump"] = std::move(entities);
 			}
-			return CommandResult::Success(
+			CommandResult result = CommandResult::Success(
 				std::move(data),
 				std::format("Ran {} ticks at {} Hz: state hash {}{}", ticks, hz, HexText(finalHash), problems));
+			result.Warnings = std::move(lost);
+			return result;
 		}
 
 		std::optional<LogLevel> ParseLevel(std::string_view name)
@@ -191,7 +197,9 @@ namespace Gambit::Commands
 				.Description =
 					"Runs a copy of the scene with the project's scripts from its seed (the scene itself does not "
 					"change) "
-					"and returns the state hash, which is the same for the same scene and seed on every run (D-011).",
+					"and returns the state hash, which is the same for the same scene and seed on every run (D-011). "
+					"Data of the scene, and of the scenes and prefabs that scripts loaded, that no registered type can "
+					"read is missing in the simulation: the warnings of the result list it.",
 				.Arguments = { IntegerArg("ticks", "Number of fixed ticks to run (at the project's simulation rate)")
 		                           .WithRange(0, MaxTicks)
 		                           .Require(),

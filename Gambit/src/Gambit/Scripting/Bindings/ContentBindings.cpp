@@ -109,6 +109,7 @@ namespace Gambit
 			const InstantiateArguments arguments = ReadOptions(engine, options);
 			World& world = *engine.GetWorld();
 			CountScriptWork(engine, asset->GetEntities().size() * InstantiateWork);
+			engine.ReportDataLoss(asset->GetPath(), asset->GetLoadWarnings());
 			const Result<Entity> created = PrefabUtils::Instantiate(world, *asset, arguments.Parent);
 			if (!created)
 			{
@@ -137,6 +138,7 @@ namespace Gambit
 		{
 			ScriptEngine& engine = *self.Engine;
 			const Ref<SceneAsset> asset = RequireAsset<SceneAsset>(engine, scene, "World:LoadScene");
+			engine.ReportDataLoss(asset->GetPath(), asset->GetLoadWarnings());
 			engine.RequestSceneLoad(asset, std::string(asset->GetPath()));
 		}
 
@@ -464,12 +466,16 @@ namespace Gambit
 				"Data.Has", ApiEntryKind::Function, "Data.Has(table: string, row?: string) -> boolean",
 				"Whether the table exists and, with a row id, whether it has that row.",
 				"if Data.Has(\"Data/Weapons.csv\", id) then ... end");
-			registry.Document(
-				"DataRow", ApiEntryKind::Type, "DataRow",
-				"A row of a data table: its cells by column name (row.Damage). Integers, numbers, booleans and strings "
-				"as they are, asset columns as handle strings, entity columns as entities; empty handles and UUIDs are "
-				"nil. Read-only.",
-				"print(row.Name)");
+			registry
+				.Document(
+					"DataRow", ApiEntryKind::Type, "DataRow",
+					"A row of a data table: its cells by column name (row.Damage). Integers, numbers, booleans and "
+					"strings "
+					"as they are, asset columns as handle strings, entity columns as entities; empty handles and UUIDs "
+					"are "
+					"nil. Read-only.",
+					"print(row.Name)")
+				.Annotations = { "field [string] any" };
 		}
 	}
 

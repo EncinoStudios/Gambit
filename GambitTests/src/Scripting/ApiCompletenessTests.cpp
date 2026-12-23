@@ -6,8 +6,12 @@
 #include "Gambit/Scripting/Bindings/TestContext.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
+#include <algorithm>
+#include <array>
+#include <format>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Every name a script can reach is documented in the ApiRegistry, and every documented name exists (D-041): the
@@ -119,6 +123,13 @@ TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can re
 		reachable.insert(type);
 	}
 
+	// Tables that scripts write; the tests below compare their keys with what the engine takes.
+	constexpr std::array Written = { "SystemDefinition", "TestDefinition", "StateMachineDefinition",
+		                             "StateDefinition" };
+	const auto isWritten = [&](std::string_view name) {
+		return std::ranges::find(Written, name.substr(0, name.find('.'))) != Written.end();
+	};
+
 	std::set<std::string> documented;
 	for (const ApiEntry* entry : api.GetEntries())
 	{
@@ -126,7 +137,10 @@ TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can re
 		CHECK_FALSE(entry->Signature.empty());
 		CHECK_FALSE(entry->Description.empty());
 		CHECK_FALSE(entry->Module.empty());
-		documented.insert(Member(entry->Name));
+		if (!isWritten(entry->Name))
+		{
+			documented.insert(Member(entry->Name));
+		}
 	}
 
 	for (const std::string& name : reachable)
@@ -138,4 +152,108 @@ TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can re
 		CHECK_MESSAGE(reachable.contains(name), "documented but not reachable: ", name);
 	}
 	CHECK(reachable.size() > 150); // the walk saw the API
+}
+
+TEST_CASE("Scripting: the documented keys of the tables that scripts write are the ones the engine takes")
+{
+	ApiRegistry api;
+	RegisterEngineScriptApi(api);
+	const auto documentedKeys = [&](std::string_view type) {
+		std::set<std::string> keys;
+		for (const ApiEntry* entry : api.GetEntries())
+		{
+			if (entry->Name.starts_with(std::string(type) + "."))
+			{
+				keys.insert(entry->Name.substr(type.size() + 1));
+			}
+		}
+		return keys;
+	};
+	// "... (known keys: Run, Scene)" as a set.
+	const auto knownKeys = [](const std::string& message) {
+		std::set<std::string> keys;
+		constexpr std::string_view Prefix = "(known keys: ";
+		const size_t start = message.find(Prefix);
+		REQUIRE_MESSAGE(start != std::string::npos, message);
+		std::string_view rest = std::string_view(message).substr(start + Prefix.size());
+		rest = rest.substr(0, rest.find(')'));
+		while (!rest.empty())
+		{
+			const size_t comma = rest.find(", ");
+			keys.insert(std::string(rest.substr(0, comma)));
+			rest.remove_prefix(comma == std::string_view::npos ? rest.size() : comma + 2);
+		}
+		return keys;
+	};
+
+	ScriptFixture fixture;
+	for (const char* function : { "System", "Test" })
+	{
+		ScriptEngine& engine = fixture.Create();
+		const Result<void> loaded =
+			engine.LoadScript("Scripts/Main.lua", std::string(function) + "(\"Name\", { Nonsense = 1 })");
+		REQUIRE_FALSE(loaded.HasValue());
+		CHECK(knownKeys(loaded.GetError().Message) == documentedKeys(std::string(function) + "Definition"));
+	}
+
+	CHECK(documentedKeys("StateMachineDefinition") == std::set<std::string>{ "Field", "Initial", "States" });
+	CHECK(documentedKeys("StateDefinition") == std::set<std::string>{ "Enter", "Exit", "Update" });
+	fixture.Start("");
+	CHECK_NOTHROW(static_cast<void>(
+		fixture.Eval("local none = function() end return StateMachine.New({ Field = 'State', Initial = 'A', States = { "
+	                 "A = { Enter = none, Update = none, Exit = none } } }) ~= nil")));
+	CHECK(Contains(
+		fixture.EvalError(
+			"return StateMachine.New({ Field = 'State', Initial = 'A', States = { A = { Leave = 1 } } })"),
+		"Enter, Update and Exit"));
+}
+
+TEST_CASE("Scripting: a module adds its own helpers to the test context")
+{
+	Ref<Bindings::TestRun> run;
+	ApiRegistry api;
+	RegisterEngineScriptApi(api);
+	api.RegisterBinder("Module", [&](ScriptBindingContext& context) {
+		using Bindings::ScriptTestContext;
+		Bindings::AddTestMethod(
+			context, "ExpectEven", [](const ScriptTestContext& self, int64_t value, sol::this_state state) {
+				return Bindings::RecordExpectation(self, state, value % 2 == 0, std::format("{} is odd", value));
+			});
+		Bindings::AddTestMethod(context, "TicksSoFar", [](const ScriptTestContext& self, sol::this_state state) {
+			return static_cast<int64_t>(Bindings::RequireTestRun(self, state).Ticks);
+		});
+		context.GetLua().set_function("MakeTestContext", [&run](sol::this_state state) {
+			Bindings::PushTestContext(state, run);
+			return sol::stack::pop<sol::object>(state);
+		});
+	});
+	ScriptFixture fixture;
+	ScriptEngineSpecification specification = fixture.MakeSpecification();
+	specification.Api = &api;
+	ScriptEngine& engine = fixture.Create(std::move(specification));
+	engine.FinishLoading();
+	Bindings::TestRunSettings settings;
+	settings.Timeout = 10;
+	settings.Step = TimeStep(1.0f / 60.0f);
+	settings.MaxWork = 1'000'000'000;
+	run = CreateRef<Bindings::TestRun>(engine, *fixture.Scene, settings);
+
+	// The module's helpers work beside the engine's.
+	const ScriptValue results =
+		fixture.Eval("local t = MakeTestContext() t:Tick(3) return { t:ExpectEven(4), t:ExpectEven(5), t:TicksSoFar(), "
+	                 "t:ExpectEq(1, 1) }");
+	const ScriptTable* table = results.TryGet<ScriptTable>();
+	REQUIRE(table != nullptr);
+	REQUIRE(table->size() == 4);
+	CHECK(*(*table)[0].Value.TryGet<bool>());
+	CHECK_FALSE(*(*table)[1].Value.TryGet<bool>());
+	CHECK(Number((*table)[2].Value) == 3.0);
+	CHECK(run->Expectations == 3);
+	REQUIRE(run->Failures.size() == 1);
+	CHECK(run->Failures[0].Message == "5 is odd");
+	CHECK(run->Failures[0].Line == 1);
+
+	run->Engine = nullptr;
+	run->Scene = nullptr;
+	CHECK(Contains(fixture.EvalError("return MakeTestContext():TicksSoFar()"), "the test has finished"));
 }

@@ -35,21 +35,6 @@ namespace Gambit
 			return std::string(dot == std::string_view::npos || dot == 0 ? name : name.substr(0, dot));
 		}
 
-		// The warnings of a load as "<source><pointer>: <message>" lines.
-		std::vector<std::string> DescribeWarnings(std::string_view source, const LoadReport& report)
-		{
-			std::vector<std::string> lines;
-			for (const Diagnostic& warning : report.GetWarnings())
-			{
-				lines.push_back(std::format("{}{}: {}", source, warning.Path, warning.Message));
-			}
-			if (report.GetSuppressedCount() > 0)
-			{
-				lines.push_back(std::format("... and {} more warnings", report.GetSuppressedCount()));
-			}
-			return lines;
-		}
-
 		constexpr size_t MaxListedDrops = 3;
 	}
 
@@ -240,7 +225,7 @@ namespace Gambit
 			return metadata.GetError();
 		}
 		document->Metadata = std::move(*metadata);
-		document->DroppedOnLoad = DescribeWarnings(document->Path, report);
+		document->DroppedOnLoad = report.Describe(document->Path);
 		m_Scenes.push_back(std::move(document));
 		return m_Scenes.back().get();
 	}
@@ -394,8 +379,9 @@ namespace Gambit
 	Result<void> EditorContext::RegisterSaved(std::string_view path)
 	{
 		AssetManager& assets = m_Project->GetAssets();
-		if (assets.FindByPath(path) != nullptr)
+		if (const AssetHandle known = assets.GetHandle(path); known.IsValid())
 		{
+			assets.UnloadAsset(known); // simulations that load the scene must see what was saved
 			return {};
 		}
 		Result<AssetHandle> registered = assets.RegisterFile(path);
@@ -572,7 +558,15 @@ namespace Gambit
 		{
 			return loaded.GetError();
 		}
-		return CreateSimulationWorld(scene, seed, scripts);
+		Result<Scope<World>> world = CreateSimulationWorld(scene, seed, scripts);
+		if (world)
+		{
+			if (ScriptEngine* engine = ScriptEngine::Find(**world); engine != nullptr)
+			{
+				engine->ReportDataLoss(path, report.Describe(path));
+			}
+		}
+		return world;
 	}
 
 	PlayState EditorContext::GetPlayState() const

@@ -160,6 +160,20 @@ TEST_CASE("Scripting: the JUnit XML stays well-formed for any name and message")
 	CHECK(IsValidUtf8(FormatSummary(HostileReport())));
 }
 
+TEST_CASE("Scripting: the JUnit XML groups tests by a dotted class name and keeps their file and line")
+{
+	LuaTestReport report;
+	report.Project = "Game";
+	LuaTestResult test;
+	test.Name = "opens";
+	test.File = "Tests/Doors/v1.2 Open.lua";
+	test.Line = 7;
+	report.Tests.push_back(test);
+	const std::string xml = ToJUnitXml(report);
+	CHECK(xml.find("name=\"opens\" classname=\"Tests.Doors.v1_2 Open\"") != std::string::npos);
+	CHECK(xml.find("file=\"Tests/Doors/v1.2 Open.lua\" line=\"7\"") != std::string::npos);
+}
+
 TEST_CASE("Scripting: a run that failed as a whole is an error in the JUnit XML")
 {
 	LuaTestReport report;

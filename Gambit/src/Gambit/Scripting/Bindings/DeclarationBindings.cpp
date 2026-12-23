@@ -582,17 +582,65 @@ namespace Gambit
 				"Component(\"Spin\", { Speed = 1.0, Axis = Vec3(0, 1, 0), Count = Int(0), Mode = Enum({ \"Local\", "
 				"\"World\" }) })");
 			registry.Document(
-				"System", ApiEntryKind::Function, "System(name: string, definition: table)",
-				"Declares a system that runs every tick (D-024): { Phase = \"Update\" (any phase name), Order = 0, "
-				"OnCreate = function(world), OnUpdate = function(world, dt) (required), OnDestroy = function(world), "
-				"RunInEditMode = false }. Systems run by phase, then order, then name, with the C++ systems. A system "
-				"that raises an error is disabled for the session.",
+				"System", ApiEntryKind::Function, "System(name: string, definition: SystemDefinition)",
+				"Declares a system that runs every tick (D-024), with the C++ systems by phase, then order, then name. "
+				"A "
+				"system that raises an error is disabled for the session. Only at the top level of a script.",
 				"System(\"SpinSystem\", { OnUpdate = function(world, dt) end })");
 			registry.Document(
-				"Test", ApiEntryKind::Function, "Test(name: string, definition: table)",
-				"Declares a test that `gambit test` runs: { Run = function(t) (required), Scene = \"Scenes/X.gscene\", "
-				"Tags = { ... }, Timeout = ticks, Seed = n }.",
+				"Test", ApiEntryKind::Function, "Test(name: string, definition: TestDefinition)",
+				"Declares a test that `gambit test` runs. Only at the top level of a script.",
 				"Test(\"Spin rotates\", { Run = function(t) t:Tick(60) end })");
+
+			const auto member = [&](std::string_view owner, std::string_view name, std::string_view type,
+			                        std::string_view description, std::string_view example) {
+				const std::string entry =
+					std::format("{}.{}", owner, name.ends_with('?') ? name.substr(0, name.size() - 1) : name);
+				registry.Document(
+					entry, ApiEntryKind::Property, std::format("{}.{}: {}", owner, name, type), description, example);
+			};
+			std::string phases;
+			for (size_t index = 0; index < SystemPhaseCount; ++index)
+			{
+				phases += std::format("{}\"{}\"", phases.empty() ? "" : "|", ToString(static_cast<SystemPhase>(index)));
+			}
+			registry.Document(
+				"SystemDefinition", ApiEntryKind::Type, "SystemDefinition", "What System takes.",
+				"{ Phase = \"LateUpdate\", OnUpdate = function(world, dt) end }");
+			member(
+				"SystemDefinition", "Phase?", phases, "When in the tick it runs (default \"Update\").",
+				"Phase = \"LateUpdate\"");
+			member(
+				"SystemDefinition", "Order?", "integer", "Its place in the phase, lowest first (default 0).",
+				"Order = 10");
+			member(
+				"SystemDefinition", "OnCreate?", "fun(world: World)", "Runs once when the simulation starts.",
+				"OnCreate = function(world) world:Spawn(\"Score\", { Score = {} }) end");
+			member(
+				"SystemDefinition", "OnUpdate", "fun(world: World, dt: number)",
+				"Runs every tick; dt is the fixed time step in seconds.", "OnUpdate = function(world, dt) end");
+			member(
+				"SystemDefinition", "OnDestroy?", "fun(world: World)", "Runs once when the simulation ends.",
+				"OnDestroy = function(world) end");
+			member(
+				"SystemDefinition", "RunInEditMode?", "boolean",
+				"Also run while the editor does not play (default false).", "RunInEditMode = true");
+			registry.Document(
+				"TestDefinition", ApiEntryKind::Type, "TestDefinition", "What Test takes.",
+				"{ Scene = \"Scenes/Main.gscene\", Run = function(t) t:Tick() end }");
+			member("TestDefinition", "Run", "fun(t: TestContext)", "The test.", "Run = function(t) t:Tick() end");
+			member(
+				"TestDefinition", "Scene?", "string", "The scene the test starts in (default: an empty world).",
+				"Scene = \"Scenes/Main.gscene\"");
+			member(
+				"TestDefinition", "Tags?", "string[]", "Words that `gambit test --tag` selects tests by.",
+				"Tags = { \"doors\" }");
+			member(
+				"TestDefinition", "Timeout?", "integer",
+				"The ticks the test may run (default 3600); reaching for more fails it.", "Timeout = 600");
+			member(
+				"TestDefinition", "Seed?", "integer", "The seed of the world's Random (default: the project's).",
+				"Seed = 7");
 			registry.Document(
 				"Int", ApiEntryKind::Function, "Int(default?: integer) -> FieldSpec",
 				"A 32-bit integer field (default 0).", "Count = Int(3)");

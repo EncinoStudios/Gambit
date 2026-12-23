@@ -66,7 +66,9 @@ gambit sim run --ticks 120 --components Transform    # headless; deterministic s
   It stops at the first failing line and saves nothing; `--keep-going` continues. `-` reads standard input.
 - **Check your work**: `entity get`/`list`, `sim run` (same scene and seed give the same `stateHash` on every run; a changed
   hash after an edit proves the edit reached the simulation), `log read --level warn` as a line of a batch (it shows the
-  warnings of the commands before it; a new process has an empty log), and `gambit test` once T12 exists.
+  warnings of the commands before it; a new process has an empty log), and `gambit test`, which
+  runs the project's Lua tests (see the write-lua-test skill). Read the `warnings` of `sim run`: they name scene and prefab
+  data that could not be read.
   `undo`/`redo` only work inside one session (a batch or the editor); to revert a saved change, edit again or use git.
 - Files are text: commit scenes (`Scenes/*.gscene`), data (`Data/*.csv`), `*.meta` and `Comments/` like source.
 

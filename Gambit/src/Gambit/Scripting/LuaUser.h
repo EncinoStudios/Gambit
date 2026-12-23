@@ -30,6 +30,14 @@ double gb_lua_pow(double base, double exponent);
 #undef lua_pointer2str
 #define lua_pointer2str(buffer, size, pointer) ((void)(pointer), l_sprintf(buffer, size, "%s", "(address hidden)"))
 
+/* ---- Diagnostics ---- */
+
+/* How much of a script's path error messages and tracebacks show. Lua's 60 characters cut the paths of nested
+   directories ("...ts/Combat/Weapons/Sword.lua:12:"), and a cut path names no file: tools could not open it, and the
+   location of an error could not be compared with a script's path. */
+#undef LUA_IDSIZE
+#define LUA_IDSIZE 512
+
 /* ---- Limits (D-064), implemented by ScriptEngine.cpp ---- */
 
 /* The watchdog's unit of work is one VM instruction. The library functions that loop in C report their work with these,

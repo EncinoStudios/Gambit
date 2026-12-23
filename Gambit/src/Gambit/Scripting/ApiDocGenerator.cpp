@@ -2,7 +2,6 @@
 
 #include "Gambit/Scripting/ApiDocGenerator.h"
 
-#include "Gambit/Input/KeyCode.h"
 #include "Gambit/Reflection/ComponentInfo.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 #include "Gambit/Scripting/ApiRegistry.h"
@@ -26,13 +25,14 @@ namespace Gambit
 			bool Optional = false;
 		};
 
-		// The parts of a signature: "Name(a?: T, ...: U) -> R, S", "Name: T" or "Name".
+		// The parts of a signature: "Name(a?: T, ...: U) -> R, S", "Name: T", "Name?: T" or "Name".
 		struct Signature
 		{
 			bool Callable = false;
 			std::vector<Parameter> Parameters;
 			std::vector<std::string> Returns;
-			std::string Type; // of a property or constant
+			std::string Type;      // of a property or constant
+			bool Optional = false; // a property that may be absent: "Name?: T"
 		};
 
 		std::string_view Trim(std::string_view text)
@@ -61,7 +61,9 @@ namespace Gambit
 				{
 					++depth;
 				}
-				else if (character == ')' || character == '}' || character == ']')
+				else if (
+					character == ')' || character == '}' || character == ']'
+					|| (character == '>' && index > 0 && text[index - 1] != '-')) // not the arrow "->"
 				{
 					--depth;
 				}
@@ -86,6 +88,11 @@ namespace Gambit
 			if (rest.starts_with(entry.Name))
 			{
 				rest.remove_prefix(entry.Name.size());
+			}
+			if (rest.starts_with("?:"))
+			{
+				signature.Optional = true;
+				rest.remove_prefix(1);
 			}
 			if (rest.starts_with(':'))
 			{
@@ -167,78 +174,33 @@ namespace Gambit
 			return separator == std::string_view::npos ? name : name.substr(separator + 1);
 		}
 
-		// The operators of the math types, which have no API entry of their own.
-		std::string_view OperatorsOf(std::string_view type)
-		{
-			if (type == "Vec2")
-			{
-				return "---@operator add(Vec2): Vec2\n---@operator sub(Vec2): Vec2\n---@operator mul(Vec2|number): "
-					   "Vec2\n---@operator div(Vec2|number): Vec2\n---@operator unm: Vec2\n";
-			}
-			if (type == "Vec3")
-			{
-				return "---@operator add(Vec3): Vec3\n---@operator sub(Vec3): Vec3\n---@operator mul(Vec3|number): "
-					   "Vec3\n---@operator div(Vec3|number): Vec3\n---@operator unm: Vec3\n";
-			}
-			if (type == "Vec4")
-			{
-				return "---@operator add(Vec4): Vec4\n---@operator sub(Vec4): Vec4\n---@operator mul(Vec4|number): "
-					   "Vec4\n---@operator div(Vec4|number): Vec4\n---@operator unm: Vec4\n";
-			}
-			if (type == "Quat")
-			{
-				return "---@operator mul(Quat): Quat\n---@operator mul(Vec3): Vec3\n";
-			}
-			if (type == "Mat4")
-			{
-				return "---@operator mul(Mat4): Mat4\n---@operator mul(Vec4): Vec4\n";
-			}
-			return {};
-		}
-
-		template<typename E>
-		std::string EnumStub(std::string_view name, int first, std::string_view description)
-		{
-			std::string text = Comment(description);
-			text += std::format("---@enum {0}\n{0} = {{\n", name);
-			for (int code = first; code < static_cast<int>(E::Count); ++code)
-			{
-				text += std::format("\t{} = {},\n", ToString(static_cast<E>(code)), code);
-			}
-			text += "}\n\n";
-			return text;
-		}
-
 		std::string ConstantStub(const ApiEntry& entry, const Signature& signature)
 		{
-			if (entry.Name == "Key")
+			std::string text = Comment(entry.Description);
+			if (entry.Values.empty())
 			{
-				return EnumStub<KeyCode>(entry.Name, 1, entry.Description);
+				return text
+					+ std::format(
+						   "---@type {}\n{} = nil\n\n", signature.Type.empty() ? "any" : signature.Type, entry.Name);
 			}
-			if (entry.Name == "MouseButton")
+			text += std::format("---@enum {0}\n{0} = {{\n", entry.Name);
+			for (const auto& [name, value] : entry.Values)
 			{
-				return EnumStub<MouseButton>(entry.Name, 0, entry.Description);
+				text += std::format("\t{} = {},\n", name, value);
 			}
-			if (entry.Name == "GamepadButton")
-			{
-				return EnumStub<GamepadButton>(entry.Name, 0, entry.Description);
-			}
-			if (entry.Name == "GamepadAxis")
-			{
-				return EnumStub<GamepadAxis>(entry.Name, 0, entry.Description);
-			}
-			return std::format(
-				"{}---@type {}\n{} = nil\n\n", Comment(entry.Description),
-				signature.Type.empty() ? "any" : signature.Type, entry.Name);
+			return text + "}\n\n";
 		}
 
-		std::string
-		FunctionStub(const ApiEntry& entry, const Signature& signature, std::span<const std::string> overloads)
+		std::string FunctionStub(const ApiEntry& entry, const Signature& signature)
 		{
 			std::string text = Comment(entry.Description);
 			if (!entry.Example.empty())
 			{
 				text += std::format("---\n--- Example: `{}`\n", OneLine(entry.Example));
+			}
+			if (!entry.Stub.empty())
+			{
+				return text + entry.Stub + "\n\n";
 			}
 			std::string arguments;
 			for (const Parameter& parameter : signature.Parameters)
@@ -252,33 +214,15 @@ namespace Gambit
 			{
 				text += std::format("---@return {}\n", type == "..." ? "any ..." : type);
 			}
-			for (const std::string& overload : overloads)
+			for (const std::string& annotation : entry.Annotations)
 			{
-				text += std::format("---@overload {}\n", overload);
+				text += std::format("---@{}\n", annotation);
 			}
 			text += std::format("function {}({}) end\n\n", entry.Name, arguments);
 			return text;
 		}
 
-		// Entity:Get("Transform") is a TransformComponent for the language server.
-		std::vector<std::string> ComponentOverloads(std::string_view function, const TypeRegistry& types)
-		{
-			std::vector<std::string> overloads;
-			if (function != "Entity:Get" && function != "Entity:Add")
-			{
-				return overloads;
-			}
-			const bool add = function == "Entity:Add";
-			for (const ComponentInfo* info : types.GetComponents())
-			{
-				overloads.push_back(std::format(
-					"fun(self: Entity, component: \"{0}\"{1}): {0}Component{2}", info->GetName(),
-					add ? ", values?: table" : "", add ? "" : "?"));
-			}
-			return overloads;
-		}
-
-		std::string ApiStub(const ApiRegistry& api, const TypeRegistry& types)
+		std::string ApiStub(const ApiRegistry& api)
 		{
 			const std::vector<const ApiEntry*> entries = api.GetEntries();
 			std::map<std::string_view, std::vector<const ApiEntry*>> members;
@@ -314,11 +258,14 @@ namespace Gambit
 						{
 							const Signature property = ParseSignature(*member);
 							text += std::format(
-								"---@field {} {} {}\n", MemberOf(member->Name), property.Type,
-								OneLine(member->Description));
+								"---@field {}{} {} {}\n", MemberOf(member->Name), property.Optional ? "?" : "",
+								property.Type, OneLine(member->Description));
 						}
 					}
-					text += OperatorsOf(entry->Name);
+					for (const std::string& annotation : entry->Annotations)
+					{
+						text += std::format("---@{}\n", annotation);
+					}
 					if (signature.Callable)
 					{
 						std::string parameters;
@@ -342,8 +289,7 @@ namespace Gambit
 			{
 				if (entry->Kind == ApiEntryKind::Function || entry->Kind == ApiEntryKind::Method)
 				{
-					const std::vector<std::string> overloads = ComponentOverloads(entry->Name, types);
-					text += FunctionStub(*entry, ParseSignature(*entry), overloads);
+					text += FunctionStub(*entry, ParseSignature(*entry));
 				}
 			}
 			return text;
@@ -418,6 +364,12 @@ namespace Gambit
 		std::string ComponentStub(const TypeRegistry& types)
 		{
 			std::string text = std::format("---@meta\n-- {}\n\n", GeneratedNotice);
+			text += "--- The name of a component: of the engine or of this project.\n---@alias ComponentName\n";
+			for (const ComponentInfo* info : types.GetComponents())
+			{
+				text += std::format("---| \"{}\"\n", info->GetName());
+			}
+			text += '\n';
 			std::set<const StructInfo*> used;
 			for (const ComponentInfo* info : types.GetComponents())
 			{
@@ -527,7 +479,7 @@ namespace Gambit
 
 	std::vector<GeneratedFile> GenerateLuaStubs(const ApiRegistry& api, const TypeRegistry& types)
 	{
-		return { { "library/gambit.lua", ApiStub(api, types) }, { "library/components.lua", ComponentStub(types) } };
+		return { { "library/gambit.lua", ApiStub(api) }, { "library/components.lua", ComponentStub(types) } };
 	}
 
 	std::string GenerateLuaLanguageServerConfig()
@@ -538,7 +490,8 @@ namespace Gambit
 			   "\t\"runtime.path\": [\"Scripts/?.lua\"],\n"
 			   "\t\"runtime.builtin\": { \"io\": \"disable\", \"os\": \"disable\", \"debug\": \"disable\", "
 			   "\"package\": \"disable\" },\n"
-			   "\t\"workspace.library\": [\"library\"]\n"
+			   "\t\"workspace.library\": [\"library\"],\n"
+			   "\t\"diagnostics.disable\": [\"need-check-nil\"]\n"
 			   "}\n";
 	}
 
@@ -575,6 +528,15 @@ namespace Gambit
 				}
 				section += std::format("### {}\n\n", entry->Name);
 				section += std::format("`{}`\n\n{}\n\n", entry->Signature, entry->Description);
+				if (!entry->Values.empty())
+				{
+					std::string names;
+					for (const auto& [name, value] : entry->Values)
+					{
+						names += std::format("{}`{}`", names.empty() ? "" : ", ", name);
+					}
+					section += std::format("Values: {}.\n\n", names);
+				}
 				if (!entry->Example.empty())
 				{
 					section += std::format("```lua\n{}\n```\n\n", entry->Example);

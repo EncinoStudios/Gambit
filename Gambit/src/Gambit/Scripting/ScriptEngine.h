@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -189,8 +190,10 @@ namespace Gambit
 		// Adds the engine's systems to its world (simulation mode, after FinishLoading): "ScriptRuntime" (first of the
 		// Input phase: it owns the engine for the world and feeds the tick's input) and one ScriptSystem per declared
 		// system, whose OnCreate runs now. The world then keeps the engine alive. Fails when a system cannot be added
-		// (its name is taken); OnCreate errors disable their system and are recorded, they do not fail this.
-		[[nodiscard]] Result<void> AttachToWorld();
+		// (its name is taken); OnCreate errors disable their system and are recorded, they do not fail this. Systems
+		// that `include` refuses are left out (all are added without it).
+		using SystemFilter = std::function<bool(const ScriptSystemDeclaration& system)>;
+		[[nodiscard]] Result<void> AttachToWorld(const SystemFilter& include = {});
 		// The engine attached to `world`, null when there is none.
 		[[nodiscard]] static ScriptEngine* Find(World& world);
 
@@ -229,6 +232,12 @@ namespace Gambit
 		[[nodiscard]] std::span<const ScriptError> GetErrors() const noexcept;
 		// Records and logs an error found by engine code that runs on behalf of scripts.
 		void ReportError(ScriptError error);
+
+		// What the simulation's scenes and prefabs lacked of their files: data that no registered type can read, in the
+		// words of LoadReport::Describe. The simulation runs without it, so its results prove little: tests fail for
+		// it and sim.run reports it. Of each file (`source`) only the first report counts.
+		void ReportDataLoss(std::string_view source, std::span<const std::string> lines);
+		[[nodiscard]] std::span<const std::string> GetDataLoss() const noexcept;
 
 		// The Lua state, for binders (Scripting/LuaBindings.h). Owned by the engine.
 		[[nodiscard]] lua_State* GetLuaState() const noexcept;

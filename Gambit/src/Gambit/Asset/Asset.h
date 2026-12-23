@@ -35,6 +35,9 @@ namespace Gambit
 		[[nodiscard]] AssetHandle GetHandle() const noexcept { return m_Handle; }
 		// Project-relative path with forward slashes ("Assets/Meshes/Crate.glb").
 		[[nodiscard]] const std::string& GetPath() const noexcept { return m_Path; }
+		// What the importer left out or could not read of the file, as "<path><pointer>: <message>". The AssetManager
+		// logs it once, when it loads the asset; whoever uses the asset can still ask.
+		[[nodiscard]] const std::vector<std::string>& GetLoadWarnings() const noexcept { return m_LoadWarnings; }
 
 		// The assets this one refers to by handle (a scene's prefabs and textures, a table's asset columns): sorted,
 		// distinct, without the null handle. They are not loaded together with the asset.
@@ -51,5 +54,6 @@ namespace Gambit
 
 		AssetHandle m_Handle;
 		std::string m_Path;
+		std::vector<std::string> m_LoadWarnings;
 	};
 }

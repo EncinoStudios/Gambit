@@ -46,6 +46,15 @@ binding code.
 - `registry.Document(name, kind, signature, description, example)` for every name: `"Table.Function"`,
   `"Type:Method"`, `"Type.Property"`. `ApiCompletenessTests.cpp` fails for anything undocumented or documented and
   missing; add new usertype objects to its walk.
+- The editor stubs are generated from the same entry. Name real types in the signature (`Vec3`, `ComponentName`,
+  `fun(hit: RayHit)`, `Name?: T` for a field that may be absent). What it cannot say goes on the entry that `Document`
+  returns: `.Annotations` (operators, overloads, `field [string] any`), `.Values` (a table of codes such as `Key`),
+  `.Stub` (a whole declaration with generics, as `Entity:Get` has). Check with `gambit api-stubs` and
+  `lua-language-server --check` (D-099).
+- A helper for tests (`t:ExpectPlaying(...)`) goes into the module's own binder with `AddTestMethod` and
+  `RecordExpectation` (`Bindings/TestContext.h`), registered after `RegisterTestApi` and documented as
+  `TestContext:ExpectPlaying`. Helpers that only one project needs are Lua modules below `Scripts/`.
+- Regenerate the reference: `gambit api-docs --out docs/api/Lua.md`.
 - Test from Lua with `ScriptFixture` (`GambitTests/src/Scripting/ScriptTestSupport.h`): the success path, every error
   message with `(evaluate):1:`, stale handles, and a determinism test when it changes the simulation.
 - Extend the memory-limit sweep (`ScriptUnwindTests.cpp`) when a binding creates Lua values in a new way.

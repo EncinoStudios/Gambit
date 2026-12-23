@@ -94,6 +94,7 @@ namespace Gambit
 			std::vector<std::pair<uint64_t, uint64_t>> Hashes;
 			bool ReplayRequested = false;
 			uint64_t Ticks = 0;
+			uint64_t Expectations = 0;
 
 			[[nodiscard]] LuaTestStatus Status() const noexcept
 			{
@@ -108,12 +109,26 @@ namespace Gambit
 				return SkipReason.has_value() ? LuaTestStatus::Skipped : LuaTestStatus::Passed;
 			}
 
-			// The first thing that went wrong, for the comparison of two runs.
-			[[nodiscard]] std::string Outcome() const
+			// What a person sees of the run, for the comparison of two: how it ended, every message and the log.
+			[[nodiscard]] std::vector<std::string> Transcript() const
 			{
-				const std::vector<LuaTestMessage>& messages = Errors.empty() ? Failures : Errors;
-				return messages.empty() ? std::string(ToString(Status()))
-										: std::format("{}: {}", ToString(Status()), messages.front().Message);
+				std::vector<std::string> lines{ std::string(ToString(Status())) };
+				for (const std::vector<LuaTestMessage>* messages : { &Errors, &Failures })
+				{
+					for (const LuaTestMessage& message : *messages)
+					{
+						lines.push_back(std::format("{} (tick {})", message.Message, message.Tick));
+					}
+				}
+				for (const std::string& line : Log)
+				{
+					lines.push_back(std::format("log: {}", line));
+				}
+				if (SkipReason.has_value())
+				{
+					lines.push_back(*SkipReason);
+				}
+				return lines;
 			}
 		};
 
@@ -136,6 +151,7 @@ namespace Gambit
 			const ProjectSettings& settings = specification.ProjectData->GetSettings();
 			ScriptAttachOptions scripts;
 			scripts.IncludeTests = true;
+			scripts.TestFile = test.Location.File;
 			scripts.Limits = specification.Limits;
 
 			Result<Scope<World>> created = specification.CreateWorld(test.Scene, seed, scripts);
@@ -197,33 +213,60 @@ namespace Gambit
 				run->RecordHash();
 			}
 
+			// The test is over: OnDestroy runs now, while errors and expectations are collected. Whatever still holds
+			// `t` afterwards finds out.
+			const bool stopped = run->Stopped.has_value() || run->SkipReason.has_value();
+			const uint64_t lastTick = world->GetTick();
+			run->Finished = true;
+			engine->SetInputSource(nullptr);
+			world->GetScheduler().RemoveAllSystems();
+			run->Engine = nullptr;
+			run->Scene = nullptr;
+
 			Execution execution;
 			execution.Ticks = run->Ticks;
+			execution.Expectations = run->Expectations;
 			execution.Hashes = std::move(run->Hashes);
 			execution.ReplayRequested = run->ReplayRequested;
 			execution.Log = std::move(run->Log);
 			execution.SkipReason = run->SkipReason;
-			execution.Failures = std::move(run->Failures);
 			execution.DroppedMessages = run->DroppedFailures;
-			const bool stopped = run->Stopped.has_value() || run->SkipReason.has_value();
+			// First, because what a test expects of data that is not there cannot hold.
+			for (const std::string& line : engine->GetDataLoss())
+			{
+				if (execution.Failures.size() >= MaxLuaTestMessages)
+				{
+					++execution.DroppedMessages;
+					continue;
+				}
+				LuaTestMessage message;
+				message.File = test.Location.File;
+				message.Line = test.Location.Line;
+				message.Message = std::format("the test ran without data that could not be read: {}", line);
+				execution.Failures.push_back(std::move(message));
+			}
+			execution.Failures.insert(
+				execution.Failures.end(), std::make_move_iterator(run->Failures.begin()),
+				std::make_move_iterator(run->Failures.end()));
+			// What the scripts were told when the runner stopped the test; an error that repeats it says nothing new.
+			std::string stopMessage;
 			if (run->Stopped.has_value())
 			{
-				execution.Failures.push_back(std::move(*run->Stopped));
+				stopMessage = run->Stopped->Message;
+				(run->Stopped->IsError ? execution.Errors : execution.Failures).push_back(std::move(*run->Stopped));
 			}
-
-			// The test is over: what still holds `t` finds that out. OnDestroy runs now, while errors are collected.
-			run->Engine = nullptr;
-			run->Scene = nullptr;
-			engine->SetInputSource(nullptr);
-			const uint64_t lastTick = world->GetTick();
-			world->GetScheduler().RemoveAllSystems();
+			else if (run->SkipReason.has_value())
+			{
+				stopMessage = std::format("t:Skip: {}", *run->SkipReason);
+			}
 
 			bool testFailed = false;
 			for (const ScriptError& error : engine->GetErrors())
 			{
 				const bool ofTest = error.Context == context;
 				testFailed = testFailed || ofTest;
-				if (ofTest && stopped)
+				if ((ofTest && stopped)
+				    || (!stopMessage.empty() && Bindings::WithoutLocation(error.Message) == stopMessage))
 				{
 					continue; // the runner stopped it, and says why itself
 				}
@@ -232,7 +275,13 @@ namespace Gambit
 					++execution.DroppedMessages;
 					continue;
 				}
-				execution.Errors.push_back(FromScriptError(error, ofTest ? std::string_view() : error.Context));
+				LuaTestMessage message = FromScriptError(error, ofTest ? std::string_view() : error.Context);
+				if (ofTest && message.File.empty())
+				{
+					message.File = test.Location.File; // an error without a place: the script ran out of memory
+					message.Line = test.Location.Line;
+				}
+				execution.Errors.push_back(std::move(message));
 			}
 			if (budgetExceeded && !stopped && !testFailed)
 			{
@@ -275,11 +324,16 @@ namespace Gambit
 					"not deterministic: the first run ran {} ticks and the second {}", first.Ticks, second.Ticks);
 				return message;
 			}
-			if (first.Outcome() != second.Outcome())
+			// The state is the same, so scripts told the runs apart by something outside of it.
+			const std::vector<std::string> firstLines = first.Transcript();
+			const std::vector<std::string> secondLines = second.Transcript();
+			const auto [one, other] = std::ranges::mismatch(firstLines, secondLines);
+			if (one != firstLines.end() || other != secondLines.end())
 			{
 				message.Message = std::format(
-					"not deterministic: the two runs ended differently (first: {}; second: {})", first.Outcome(),
-					second.Outcome());
+					"not deterministic: the two runs went differently (first: {}; second: {})",
+					one != firstLines.end() ? *one : "nothing more",
+					other != secondLines.end() ? *other : "nothing more");
 				return message;
 			}
 			return std::nullopt;
@@ -316,6 +370,7 @@ namespace Gambit
 
 			result.Status = execution.Status();
 			result.Ticks = execution.Ticks;
+			result.Expectations = execution.Expectations;
 			result.Messages = std::move(execution.Failures);
 			result.Messages.insert(
 				result.Messages.end(), std::make_move_iterator(execution.Errors.begin()),

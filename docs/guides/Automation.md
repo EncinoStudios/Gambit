@@ -147,10 +147,11 @@ Notes on behaviour that is easy to get wrong:
   returns the state hash (`stateHash`; with `hashes` the hash after every tick; with `components` a dump of those
   components). The copy starts exactly like the scene loaded from its file (`World::BeginSimulation`, D-020): same scene and
   seed, same hashes, in any process, and the same as editor play (both use `EditorContext::CreateSimulationWorld`). Seeds
-  are 64-bit unsigned integers (`seed` takes the whole range).
+  are 64-bit unsigned integers (`seed` takes the whole range). Its `warnings` name the data of the scene, and of scenes and
+  prefabs that scripts load during the run, that could not be read (D-097): the run went on without it.
 - `test.run` fails (`failed`, or `not-found` when no test matches) when a test fails, raises or a script does not load,
   and its result carries the data **also then** (`{"ok": false, "error": {...}, "data": {...}}`). `gambit test` (without
-  `list` or `run`) is the form for people and CI: a summary, `--junit <file>`, exit code 0 or 1
+  `list` or `run`) is the form for people and CI: a summary, `--junit <file>`, exit code 0, 1 or 2 (wrong options)
   (`docs/guides/Scripting.md`, "Testing"). `gambit api-stubs --out <dir>` and `gambit api-docs --out <file>` write what
   the `api.*` commands return.
 - `log.read` returns the host's recent log messages (`level`, `contains`, `count`); pass the `lastSequence` of one call as

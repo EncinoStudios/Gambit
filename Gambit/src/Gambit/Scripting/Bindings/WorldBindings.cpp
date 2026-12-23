@@ -369,6 +369,28 @@ namespace Gambit
 			}
 		}
 
+		// The declaration of a query for the editor stubs: up to eight components are proxies of their own types.
+		// `results` is what it returns, with a place for those types.
+		std::string QueryStub(std::string_view name, std::string_view results)
+		{
+			constexpr std::string_view Types = "ABCDEFGH";
+			std::string stub = "---@generic A, B, C, D, E, F, G, H\n";
+			std::string types;
+			std::string arguments;
+			for (const char type : Types)
+			{
+				const char parameter = static_cast<char>(type - 'A' + 'a');
+				stub += std::format(
+					"---@param {}{} `{}`Component|ComponentName\n", parameter, type == 'A' ? "" : "?", type);
+				types += std::format("{}{}", types.empty() ? "" : ", ", type);
+				arguments += std::format("{}, ", parameter);
+			}
+			return stub
+				+ std::format(
+					   "---@param ... ComponentName\n---@return {}\nfunction World:{}({}...) end",
+					   std::vformat(results, std::make_format_args(types)), name, arguments);
+		}
+
 		void DocumentWorld(ApiRegistry& registry)
 		{
 			registry.Document(
@@ -378,7 +400,8 @@ namespace Gambit
 				"matching.",
 				"OnUpdate = function(world, dt) print(world.Tick) end");
 			registry.Document(
-				"World:Spawn", ApiEntryKind::Method, "World:Spawn(name?: string, components?: table) -> Entity",
+				"World:Spawn", ApiEntryKind::Method,
+				"World:Spawn(name?: string, components?: table<ComponentName, table>) -> Entity",
 				"Creates an entity (its UUID comes from the world's Random) with the components the table names, each "
 				"with its defaults and the fields given. Nothing is created when a component or value is wrong.",
 				"local e = world:Spawn(\"Bullet\", { Transform = { Translation = Vec3(0, 1, 0) }, Velocity = {} })");
@@ -392,19 +415,24 @@ namespace Gambit
 			registry.Document(
 				"World:FindByUUID", ApiEntryKind::Method, "World:FindByUUID(uuid: string) -> Entity?",
 				"The entity with this UUID (\"0x...\"), or nil.", "local e = world:FindByUUID(saved.UUID)");
+			registry
+				.Document(
+					"World:Query", ApiEntryKind::Method, "World:Query(...: ComponentName) -> iterator",
+					"Iterates the active entities that have every named component: each step yields the entity and a "
+					"proxy "
+					"of each component. Iterates a snapshot; entities destroyed or changed during the loop are skipped "
+					"when "
+					"they no longer match.",
+					"for entity, transform, spin in world:Query(\"Transform\", \"Spin\") do ... end")
+				.Stub = QueryStub("Query", "fun(): Entity, {}");
+			registry
+				.Document(
+					"World:QueryFirst", ApiEntryKind::Method, "World:QueryFirst(...: ComponentName) -> Entity?, ...",
+					"The first entity of World:Query and its component proxies, or nil.",
+					"local camera, transform = world:QueryFirst(\"Camera\", \"Transform\")")
+				.Stub = QueryStub("QueryFirst", "Entity?, {}");
 			registry.Document(
-				"World:Query", ApiEntryKind::Method, "World:Query(...: string) -> iterator",
-				"Iterates the active entities that have every named component: each step yields the entity and a proxy "
-				"of each component. Iterates a snapshot; entities destroyed or changed during the loop are skipped "
-				"when "
-				"they no longer match.",
-				"for entity, transform, spin in world:Query(\"Transform\", \"Spin\") do ... end");
-			registry.Document(
-				"World:QueryFirst", ApiEntryKind::Method, "World:QueryFirst(...: string) -> Entity?, ...",
-				"The first entity of World:Query and its component proxies, or nil.",
-				"local camera, transform = world:QueryFirst(\"Camera\", \"Transform\")");
-			registry.Document(
-				"World:Count", ApiEntryKind::Method, "World:Count(...: string) -> integer",
+				"World:Count", ApiEntryKind::Method, "World:Count(...: ComponentName) -> integer",
 				"The number of active entities with every named component (at least one).",
 				"local enemies = world:Count(\"Enemy\")");
 			registry.Document(

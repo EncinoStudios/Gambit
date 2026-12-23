@@ -77,6 +77,18 @@ namespace Gambit
 			context.GetGlobals()[name] = proxy;
 		}
 
+		// The same table for the editor stubs and the reference.
+		template<typename E>
+		std::vector<std::pair<std::string, int64_t>> ConstantValues(int first)
+		{
+			std::vector<std::pair<std::string, int64_t>> values;
+			for (int code = first; code < static_cast<int>(E::Count); ++code)
+			{
+				values.emplace_back(ToString(static_cast<E>(code)), code);
+			}
+			return values;
+		}
+
 		void BindInput(ScriptBindingContext& context)
 		{
 			ScriptEngine* engine = &context.GetEngine();
@@ -270,22 +282,33 @@ namespace Gambit
 				"The raw axis in [-1, 1] (triggers [0, 1]), without dead zone; of any gamepad when nil, the one "
 				"pushed furthest.",
 				"local x = Input.GamepadAxis(GamepadAxis.LeftX)");
-			registry.Document(
-				"Key", ApiEntryKind::Constant, "Key",
-				"The keyboard keys, by the names InputActions.json uses: Key.Space, Key.A, Key.LeftShift, Key.Up, ...",
-				"Input.IsKeyDown(Key.W)");
-			registry.Document(
-				"MouseButton", ApiEntryKind::Constant, "MouseButton",
-				"The mouse buttons: Left, Right, Middle, Button4 to Button8.", "Input.IsMouseDown(MouseButton.Middle)");
-			registry.Document(
-				"GamepadButton", ApiEntryKind::Constant, "GamepadButton",
-				"The gamepad buttons: A, B, X, Y, LeftBumper, RightBumper, Back, Start, Guide, LeftThumb, RightThumb, "
-				"DpadUp, DpadRight, DpadDown, DpadLeft.",
-				"Input.IsGamepadButtonDown(GamepadButton.B)");
-			registry.Document(
-				"GamepadAxis", ApiEntryKind::Constant, "GamepadAxis",
-				"The gamepad axes: LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger.",
-				"Input.GamepadAxis(GamepadAxis.RightTrigger)");
+			registry
+				.Document(
+					"Key", ApiEntryKind::Constant, "Key",
+					"The keyboard keys, by the names InputActions.json uses: Key.Space, Key.A, Key.LeftShift, Key.Up, "
+					"...",
+					"Input.IsKeyDown(Key.W)")
+				.Values = ConstantValues<KeyCode>(1);
+			registry
+				.Document(
+					"MouseButton", ApiEntryKind::Constant, "MouseButton",
+					"The mouse buttons: Left, Right, Middle, Button4 to Button8.",
+					"Input.IsMouseDown(MouseButton.Middle)")
+				.Values = ConstantValues<MouseButton>(0);
+			registry
+				.Document(
+					"GamepadButton", ApiEntryKind::Constant, "GamepadButton",
+					"The gamepad buttons: A, B, X, Y, LeftBumper, RightBumper, Back, Start, Guide, LeftThumb, "
+					"RightThumb, "
+					"DpadUp, DpadRight, DpadDown, DpadLeft.",
+					"Input.IsGamepadButtonDown(GamepadButton.B)")
+				.Values = ConstantValues<GamepadButton>(0);
+			registry
+				.Document(
+					"GamepadAxis", ApiEntryKind::Constant, "GamepadAxis",
+					"The gamepad axes: LeftX, LeftY, RightX, RightY, LeftTrigger, RightTrigger.",
+					"Input.GamepadAxis(GamepadAxis.RightTrigger)")
+				.Values = ConstantValues<GamepadAxis>(0);
 		}
 	}
 

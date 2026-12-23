@@ -29,14 +29,23 @@ namespace
 		throttle.Type = InputBindingType::Composite1D;
 		throttle.NegativeKey = KeyCode::Q;
 		throttle.Key = KeyCode::E;
-		InputBinding unbound = space;
-		unbound.Key = KeyCode::Escape;
+		InputBinding escape = space;
+		escape.Key = KeyCode::Escape;
+		InputBinding mouse;
+		mouse.Type = InputBindingType::MouseDelta;
+		mouse.Scale = 0.5f;
+		InputBinding pad;
+		pad.Type = InputBindingType::GamepadButton;
+		pad.PadButton = GamepadButton::A;
 
 		std::vector<InputAction> actions;
 		actions.push_back({ "Move", InputActionType::Axis2D, { wasd } });
 		actions.push_back({ "Jump", InputActionType::Button, { space } });
 		actions.push_back({ "Throttle", InputActionType::Axis1D, { throttle } });
-		actions.push_back({ "Menu", InputActionType::Button, { unbound } });
+		actions.push_back({ "Menu", InputActionType::Button, { escape } });
+		actions.push_back({ "Confirm", InputActionType::Button, { space } });
+		actions.push_back({ "Look", InputActionType::Axis2D, { mouse } });
+		actions.push_back({ "Fire", InputActionType::Button, { pad } });
 		Result<InputActions> created = InputActions::Create(std::move(actions));
 		REQUIRE_MESSAGE(created.HasValue(), (created ? "" : created.GetError().Message));
 		return std::move(*created);
@@ -84,4 +93,53 @@ TEST_CASE("Scripting: test input says why an action cannot be driven")
 	CHECK_FALSE(input.SetAxis2D("Throttle", { 1.0f, 0.0f }).HasValue());
 	CHECK(Message(input.SetAxis2D("Move", { 0.3f, 0.0f })).find("no binding") != std::string::npos);
 	CHECK(Message(input.SetAxis("Throttle", 0.5f)).find("no binding") != std::string::npos);
+}
+
+TEST_CASE("Scripting: test input holds an action until it is released, whatever shares its device")
+{
+	const Ref<const InputActions> actions = CreateRef<const InputActions>(MakeActions());
+	TestInput input(actions);
+	InputState state(actions);
+
+	// The mouse has no position to hold, only movement: every tick gets it.
+	CHECK(input.SetAxis2D("Look", { 2.0f, -1.0f }).HasValue());
+	for (int tick = 0; tick < 3; ++tick)
+	{
+		state.Update(input.Sample());
+		CHECK(state.GetAxis2D("Look").x == doctest::Approx(2.0f));
+		CHECK(state.GetAxis2D("Look").y == doctest::Approx(-1.0f));
+	}
+	// Movement of its own adds to that for one tick.
+	input.MoveMouse({ 4.0f, 0.0f });
+	state.Update(input.Sample());
+	CHECK(state.GetAxis2D("Look").x == doctest::Approx(4.0f));
+	state.Update(input.Sample());
+	CHECK(state.GetAxis2D("Look").x == doctest::Approx(2.0f));
+	CHECK(input.SetAxis2D("Look", { 0.0f, 0.0f }).HasValue());
+	state.Update(input.Sample());
+	CHECK(state.GetAxis2D("Look").x == 0.0f);
+
+	// Two actions of one key: each holds it.
+	CHECK(input.Press("Jump").HasValue());
+	CHECK(input.Press("Confirm").HasValue());
+	CHECK(input.Release("Jump").HasValue());
+	state.Update(input.Sample());
+	CHECK(state.IsDown("Confirm"));
+	CHECK(input.Release("Confirm").HasValue());
+	state.Update(input.Sample());
+	CHECK_FALSE(state.IsDown("Confirm"));
+
+	// A value that no binding gives leaves the action as it is.
+	CHECK(input.SetAxis("Throttle", 1.0f).HasValue());
+	CHECK_FALSE(input.SetAxis("Throttle", 0.5f).HasValue());
+	state.Update(input.Sample());
+	CHECK(state.GetAxis("Throttle") == 1.0f);
+
+	// The gamepad stays when its button is let go.
+	CHECK(input.Press("Fire").HasValue());
+	state.Update(input.Sample());
+	CHECK(state.IsDown("Fire"));
+	CHECK(input.Release("Fire").HasValue());
+	const InputFrame frame = input.Sample();
+	CHECK(frame.Gamepads[0].Connected);
 }

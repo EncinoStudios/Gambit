@@ -151,3 +151,55 @@ TEST_CASE("Automation: a script that fails to load is reported, and a simulation
 	const CommandResult run = fixture.Reject("sim.run", J(R"({"ticks": 1})"), CommandErrorCode::Failed);
 	CHECK(run.Message.find("scripts failed to load") != std::string::npos);
 }
+
+TEST_CASE("Automation: sim.run warns about data that its scenes and prefabs lack")
+{
+	AutomationFixture fixture;
+	CreateSpinProject(fixture);
+	const std::string half = R"({ "Version": 1, "Name": "Half", "Entities": [ { "UUID": "0x00000000000000AA",
+	"Components": { "Tag": { "Name": "Half" }, "Gone": { "A": 1 } } } ] })";
+	WriteProjectFile(fixture, "Scenes/Half.gscene", half);
+	WriteProjectFile(fixture, "Scenes/Later.gscene", half);
+	WriteProjectFile(fixture, "Assets/Half.gprefab", half);
+	WriteProjectFile(fixture, "Scripts/Loads.lua", R"lua(
+System("Loads", { OnUpdate = function(world, dt)
+	if world.Tick <= 2 then world:Instantiate("Assets/Half.gprefab") end
+	if world.Tick == 3 then world:LoadScene("Scenes/Later.gscene") end
+end })
+)lua");
+	Reopen(fixture);
+	CHECK(fixture.Run("sim.run", J(R"({"ticks": 0})")).Warnings.empty());
+	const std::vector<std::string> loaded = {
+		"Assets/Half.gprefab/Entities/0/Components/Gone: unknown component, ignored",
+		"Scenes/Later.gscene/Entities/0/Components/Gone: unknown component, ignored",
+	};
+	const CommandResult result = fixture.Run("sim.run", J(R"({"ticks": 5})"));
+	REQUIRE(result.Ok);
+	CHECK(result.Warnings == loaded);
+
+	// The scene that is simulated, too: the command says it, whether or not the host said it when the scene opened.
+	fixture.Succeed("scene.open", J(R"({"path": "Scenes/Half.gscene"})"));
+	const CommandResult start = fixture.Run("sim.run", J(R"({"ticks": 1})"));
+	REQUIRE(start.Ok);
+	CHECK(
+		start.Warnings
+		== std::vector<std::string>{ "Scenes/Half.gscene/Entities/0/Components/Gone: unknown component, ignored",
+	                                 loaded[0] });
+}
+
+TEST_CASE("Automation: a simulation loads a scene as it was saved last")
+{
+	AutomationFixture fixture;
+	CreateSpinProject(fixture);
+	WriteProjectFile(fixture, "Scripts/Loads.lua", R"lua(
+System("Loads", { OnUpdate = function(world, dt)
+	if world.Tick == 1 then world:LoadScene("Scenes/Main.gscene") end
+end })
+)lua");
+	Reopen(fixture);
+	const Json before = fixture.Succeed("sim.run", J(R"({"ticks": 2})"));
+	fixture.Create("Added");
+	fixture.Succeed("scene.save");
+	const Json after = fixture.Succeed("sim.run", J(R"({"ticks": 2})"));
+	CHECK(after.at("entityCount").get<int>() == before.at("entityCount").get<int>() + 1);
+}

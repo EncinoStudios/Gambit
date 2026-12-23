@@ -17,13 +17,18 @@ Model and the whole `t` API: `docs/guides/Scripting.md` ("Testing") and `docs/ap
 3. Act: drive input (`t:Press`, `t:SetAxis2D`, `t:PressKey`), then `t:Tick(n)` or `t:WaitUntil(condition, maxTicks)`.
    Input is read by the next tick; a change made in one tick's events is visible in the next.
 4. Assert on component values and events, not on internals: `t:ExpectEq`, `t:ExpectNear` for floating point,
-   `t:ExpectError(fn, pattern)` for refused calls. Give a message when the values alone do not explain the failure.
+   `t:ExpectError(fn, pattern)` for refused calls: always with a pattern, or a typo in `fn` passes too. Give a message
+   when the values alone do not explain the failure.
 5. Run `gambit test --project <dir> --filter "<name>"`, then everything with `--verify-determinism`.
-6. See the test fail once (break the behaviour or the expectation): a test that cannot fail proves nothing.
+6. See the test fail once (break the behaviour or the expectation): a test that cannot fail proves nothing. The summary
+   counts tests "without an expectation"; there should be none unless not raising an error is what you test.
 
 ## Rules
 
-- Tests are independent: each has its own Lua state and world. Do not pass data between them.
+- Tests are independent: each has its own Lua state and world. Do not pass data between them. A system that a file in
+  `Tests/` declares runs only in the tests of that file.
+- A scene or prefab with data that cannot be read (an unknown component, a wrong field) fails the test that uses it. Fix
+  the content.
 - Never wait with a guessed large tick count when a condition exists (`WaitUntil`).
 - Randomness comes from `t.World.Random`; set `Seed` when the exact values matter, and prefer asserting ranges.
 - A non-determinism report names the first differing tick: look for `pairs` order, locals that keep state between runs

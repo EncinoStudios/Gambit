@@ -277,21 +277,30 @@ namespace Gambit
 			registry.Document(
 				"Entity.Parent", ApiEntryKind::Property, "Entity.Parent: Entity?", "The parent, or nil for a root.",
 				"if entity.Parent == nil then print(\"root\") end");
+			registry
+				.Document(
+					"Entity:Get", ApiEntryKind::Method, "Entity:Get(component: ComponentName) -> Component?",
+					"A live proxy of the component, nil when the entity does not have it. Reading a field reads the "
+					"component, assigning one writes it; vectors and structs it returns write through too.",
+					"entity:Get(\"Transform\").Translation.y = 2")
+				.Stub = "---@generic T\n---@param component `T`Component|ComponentName\n---@return T?\n"
+						"function Entity:Get(component) end";
 			registry.Document(
-				"Entity:Get", ApiEntryKind::Method, "Entity:Get(component: string) -> Component?",
-				"A live proxy of the component, nil when the entity does not have it. Reading a field reads the "
-				"component, assigning one writes it; vectors and structs it returns write through too.",
-				"entity:Get(\"Transform\").Translation.y = 2");
-			registry.Document(
-				"Entity:Has", ApiEntryKind::Method, "Entity:Has(component: string) -> boolean",
+				"Entity:Has", ApiEntryKind::Method, "Entity:Has(component: ComponentName) -> boolean",
 				"Whether the entity has the component.", "if entity:Has(\"Health\") then ... end");
+			registry
+				.Document(
+					"Entity:Add", ApiEntryKind::Method,
+					"Entity:Add(component: ComponentName, values?: table) -> Component",
+					"Adds the component with its defaults and the fields `values` names, and returns its proxy. Adding "
+					"one "
+					"the entity has is an error.",
+					"entity:Add(\"Health\", { Current = 50 })")
+				.Stub =
+				"---@generic T\n---@param component `T`Component|ComponentName\n---@param values? table\n---@return T\n"
+				"function Entity:Add(component, values) end";
 			registry.Document(
-				"Entity:Add", ApiEntryKind::Method, "Entity:Add(component: string, values?: table) -> Component",
-				"Adds the component with its defaults and the fields `values` names, and returns its proxy. Adding one "
-				"the entity has is an error.",
-				"entity:Add(\"Health\", { Current = 50 })");
-			registry.Document(
-				"Entity:Remove", ApiEntryKind::Method, "Entity:Remove(component: string) -> boolean",
+				"Entity:Remove", ApiEntryKind::Method, "Entity:Remove(component: ComponentName) -> boolean",
 				"Removes the component; false when the entity did not have it.", "entity:Remove(\"Burning\")");
 			registry.Document(
 				"Entity:SetParent", ApiEntryKind::Method,

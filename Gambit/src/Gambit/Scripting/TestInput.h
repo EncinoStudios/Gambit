@@ -6,7 +6,6 @@
 #include "Gambit/Input/InputSource.h"
 #include "Gambit/Math/Math.h"
 
-#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,8 +14,8 @@ namespace Gambit
 {
 	// The input of a Lua test (D-041): a test says which actions, keys and axes are held, and every tick gets an
 	// InputFrame of that, so that the simulation reads it exactly like the input of a player. Actions are driven
-	// through their bindings. Keys, buttons and gamepad axes stay until they are changed; mouse movement and scrolling
-	// belong to the next tick only.
+	// through their bindings, and hold their value until it is changed, whatever else is pressed or released on the
+	// same device. So do keys, buttons and gamepad axes; MoveMouse and Scroll belong to the next tick only.
 	class TestInput final : public InputSource
 	{
 	public:
@@ -65,15 +64,21 @@ namespace Gambit
 			glm::vec2 Value{ 0.0f }; // of an axis (x), the mouse movement or the scrolling
 		};
 
+		// An action that is held, and the physical inputs that hold it.
+		struct DrivenAction
+		{
+			std::string Name;
+			std::vector<Change> Changes;
+		};
+
 		[[nodiscard]] Result<const InputAction*> FindAction(std::string_view name) const;
-		// Sets the action to the first of the candidates with which it reads `value`.
+		// Holds the action with the first of its bindings with which it reads `value`; a failure changes nothing.
 		[[nodiscard]] Result<void> Drive(const InputAction& action, glm::vec2 value);
 		static void Apply(InputFrame& frame, const Change& change) noexcept;
-		void Undo(const std::string& action) noexcept;
+		void StopDriving(std::string_view action) noexcept;
 
 		Ref<const InputActions> m_Actions;
-		InputFrame m_Held;
-		// What Press and SetAxis changed for each action, to take back.
-		std::map<std::string, std::vector<Change>, std::less<>> m_Driven;
+		InputFrame m_Held;                  // without the driven actions, which every sample adds
+		std::vector<DrivenAction> m_Driven; // in the order they were driven
 	};
 }

@@ -25,18 +25,18 @@ namespace Gambit
 
 	InputFrame TestInput::Sample()
 	{
-		const InputFrame frame = m_Held;
+		InputFrame frame = m_Held;
+		for (const DrivenAction& action : m_Driven)
+		{
+			for (const Change& change : action.Changes)
+			{
+				Apply(frame, change);
+			}
+		}
 		m_Held.MouseDeltaX = 0;
 		m_Held.MouseDeltaY = 0;
 		m_Held.ScrollX = 0;
 		m_Held.ScrollY = 0;
-		// What was consumed must not be taken back later.
-		for (auto& [action, changes] : m_Driven)
-		{
-			std::erase_if(changes, [](const Change& change) {
-				return change.Type == Change::Kind::MouseDelta || change.Type == Change::Kind::Scroll;
-			});
-		}
 		return frame;
 	}
 
@@ -84,40 +84,9 @@ namespace Gambit
 		}
 	}
 
-	void TestInput::Undo(const std::string& action) noexcept
+	void TestInput::StopDriving(std::string_view action) noexcept
 	{
-		const auto driven = m_Driven.find(action);
-		if (driven == m_Driven.end())
-		{
-			return;
-		}
-		for (const Change& change : driven->second)
-		{
-			switch (change.Type)
-			{
-				case Change::Kind::Key:
-					m_Held.SetKey(static_cast<KeyCode>(change.Code), false);
-					break;
-				case Change::Kind::MouseButton:
-					m_Held.SetMouseButton(static_cast<MouseButton>(change.Code), false);
-					break;
-				case Change::Kind::GamepadButton:
-					m_Held.Gamepads[change.Gamepad].SetButton(static_cast<GamepadButton>(change.Code), false);
-					break;
-				case Change::Kind::GamepadAxis:
-					m_Held.Gamepads[change.Gamepad].Axes[static_cast<size_t>(change.Code)] = 0;
-					break;
-				case Change::Kind::MouseDelta:
-					m_Held.MouseDeltaX -= QuantizeToFixedPoint(static_cast<double>(change.Value.x));
-					m_Held.MouseDeltaY -= QuantizeToFixedPoint(static_cast<double>(change.Value.y));
-					break;
-				case Change::Kind::Scroll:
-					m_Held.ScrollX -= QuantizeToFixedPoint(static_cast<double>(change.Value.x));
-					m_Held.ScrollY -= QuantizeToFixedPoint(static_cast<double>(change.Value.y));
-					break;
-			}
-		}
-		m_Driven.erase(driven);
+		std::erase_if(m_Driven, [&](const DrivenAction& driven) { return driven.Name == action; });
 	}
 
 	Result<void> TestInput::Drive(const InputAction& action, glm::vec2 value)
@@ -253,11 +222,14 @@ namespace Gambit
 			{
 				continue;
 			}
-			for (const Change& change : candidate)
+			for (size_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
 			{
-				Apply(m_Held, change);
+				// It stays connected when the action is released.
+				m_Held.Gamepads[gamepad].Connected =
+					m_Held.Gamepads[gamepad].Connected || frame.Gamepads[gamepad].Connected;
 			}
-			m_Driven[action.Name] = std::move(candidate);
+			StopDriving(action.Name);
+			m_Driven.push_back(DrivenAction{ action.Name, std::move(candidate) });
 			return {};
 		}
 		if (button)
@@ -280,7 +252,6 @@ namespace Gambit
 		{
 			return Error::Format("the input action '{}' is an axis: use SetAxis or SetAxis2D", action);
 		}
-		Undo((*found)->Name);
 		return Drive(**found, { 1.0f, 0.0f });
 	}
 
@@ -291,7 +262,7 @@ namespace Gambit
 		{
 			return found.GetError();
 		}
-		Undo((*found)->Name);
+		StopDriving((*found)->Name);
 		return {};
 	}
 
@@ -306,8 +277,12 @@ namespace Gambit
 		{
 			return Error::Format("SetAxis needs an Axis1D action, which '{}' is not", action);
 		}
-		Undo((*found)->Name);
-		return value == 0.0f ? Result<void>() : Drive(**found, { value, 0.0f });
+		if (value == 0.0f)
+		{
+			StopDriving((*found)->Name);
+			return {};
+		}
+		return Drive(**found, { value, 0.0f });
 	}
 
 	Result<void> TestInput::SetAxis2D(std::string_view action, glm::vec2 value)
@@ -321,8 +296,12 @@ namespace Gambit
 		{
 			return Error::Format("SetAxis2D needs an Axis2D action, which '{}' is not", action);
 		}
-		Undo((*found)->Name);
-		return value.x == 0.0f && value.y == 0.0f ? Result<void>() : Drive(**found, value);
+		if (value.x == 0.0f && value.y == 0.0f)
+		{
+			StopDriving((*found)->Name);
+			return {};
+		}
+		return Drive(**found, value);
 	}
 
 	void TestInput::SetMousePosition(glm::vec2 position) noexcept

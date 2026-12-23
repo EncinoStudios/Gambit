@@ -63,6 +63,9 @@ namespace Gambit
 
 		// Logs every warning as "<source>: <path>: <message>".
 		void Log(std::string_view source) const;
+		// Every warning as "<source><path>: <message>" ("Scenes/Main.gscene/entities/0/components/Spin: unknown
+		// component, ignored"), for people who see them apart from the log.
+		[[nodiscard]] std::vector<std::string> Describe(std::string_view source) const;
 
 	private:
 		std::vector<Diagnostic> m_Warnings;

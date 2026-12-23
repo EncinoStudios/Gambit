@@ -17,7 +17,7 @@ namespace Gambit
 	enum class LuaTestStatus : uint8_t
 	{
 		Passed,
-		Failed, // an expectation did not hold, the test ran out of time or it is not deterministic
+		Failed, // an expectation did not hold, the test ran out of time, lacked data or is not deterministic
 		Error,  // a script raised an error: the test, a system or a callback
 		Skipped // the test called t:Skip
 	};
@@ -49,7 +49,9 @@ namespace Gambit
 		std::vector<std::string> Log; // what t:Log wrote
 		std::string SkipReason;
 		uint64_t Seed = 0;
-		uint64_t Ticks = 0;   // run by t:Tick and t:WaitUntil
+		uint64_t Ticks = 0; // run by t:Tick and t:WaitUntil
+		// Checked by the test, whether or not they held. A test without any proves only that no script raised an error.
+		uint64_t Expectations = 0;
 		double Seconds = 0.0; // wall clock, for people; it never reaches the simulation
 	};
 
@@ -62,6 +64,7 @@ namespace Gambit
 		size_t Failed = 0;
 		size_t Errors = 0;
 		size_t Skipped = 0;
+		size_t Unchecked = 0; // passed without checking an expectation
 	};
 
 	struct LuaTestReport
@@ -79,7 +82,7 @@ namespace Gambit
 		[[nodiscard]] bool Succeeded() const noexcept;
 	};
 
-	// { total, passed, failed, errors, skipped, durationSeconds, problem?, loadErrors, tests: [...] }
+	// { total, passed, failed, errors, skipped, unchecked, durationSeconds, problem?, loadErrors, tests: [...] }
 	[[nodiscard]] Json ToJson(const LuaTestReport& report);
 	// A JUnit XML document that is well-formed whatever the names and messages hold.
 	[[nodiscard]] std::string ToJUnitXml(const LuaTestReport& report);

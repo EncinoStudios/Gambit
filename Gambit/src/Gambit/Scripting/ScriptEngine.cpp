@@ -23,6 +23,7 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <limits>
+#include <set>
 #include <utility>
 
 namespace Gambit
@@ -52,6 +53,8 @@ namespace Gambit
 			bool Frozen = false;
 			Random OwnRandom;
 			std::vector<ScriptError> Errors;
+			std::vector<std::string> DataLoss;
+			std::set<std::string, std::less<>> DataLossSources;
 			std::string Warning; // the pieces of a warning so far
 			Bindings::ScriptDeclarations Declarations;
 			InputState Input;
@@ -363,7 +366,15 @@ namespace Gambit
 			if (lua_checkstack(lua, 4 + std::max(resultCount, 0)) == 0)
 			{
 				lua_settop(lua, functionIndex - 1);
-				return Error::Format("{}: the Lua stack is full", context);
+				ScriptError error;
+				error.Message = "the Lua stack is full";
+				error.Context = std::string(context);
+				Error result = Error::Format("{}: {}", context, error.Message);
+				if (record)
+				{
+					state.Owner->ReportError(std::move(error));
+				}
+				return result;
 			}
 			lua_pushcfunction(lua, &MessageHandler);
 			lua_insert(lua, functionIndex);
@@ -1249,7 +1260,7 @@ end
 
 	// ---- Simulation ----
 
-	Result<void> ScriptEngine::AttachToWorld()
+	Result<void> ScriptEngine::AttachToWorld(const SystemFilter& include)
 	{
 		ScriptEngineState& state = *m_State;
 		World* world = state.Specification.Scene;
@@ -1266,8 +1277,15 @@ end
 		{
 			return Error("the world has a script engine already");
 		}
-		for (const ScriptSystemDeclaration& system : state.Declarations.Systems)
+		std::vector<size_t> included;
+		for (size_t index = 0; index < state.Declarations.Systems.size(); ++index)
 		{
+			const ScriptSystemDeclaration& system = state.Declarations.Systems[index];
+			if (include && !include(system))
+			{
+				continue;
+			}
+			included.push_back(index);
 			if (scheduler.FindSystem(system.Name) != nullptr)
 			{
 				return Error::Format(
@@ -1284,7 +1302,7 @@ end
 		{
 			return added;
 		}
-		for (size_t index = 0; index < state.Declarations.Systems.size(); ++index)
+		for (const size_t index : included)
 		{
 			if (Result<void> added = scheduler.AddSystem(CreateScope<ScriptSystem>(self, index)); !added)
 			{
@@ -1415,6 +1433,21 @@ end
 			GB_TRACE("[script] {}", error.Traceback);
 		}
 		m_State->Errors.push_back(std::move(error));
+	}
+
+	void ScriptEngine::ReportDataLoss(std::string_view source, std::span<const std::string> lines)
+	{
+		if (lines.empty() || m_State->DataLossSources.contains(source))
+		{
+			return;
+		}
+		m_State->DataLossSources.emplace(source);
+		m_State->DataLoss.insert(m_State->DataLoss.end(), lines.begin(), lines.end());
+	}
+
+	std::span<const std::string> ScriptEngine::GetDataLoss() const noexcept
+	{
+		return m_State->DataLoss;
 	}
 
 	lua_State* ScriptEngine::GetLuaState() const noexcept

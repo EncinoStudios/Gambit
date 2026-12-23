@@ -56,7 +56,8 @@ TEST_CASE("Scripting: the Lua stubs declare every API entry and a class per comp
 				expected = "function " + name + "(";
 				break;
 			case ApiEntryKind::Property:
-				expected = "---@field " + name.substr(name.find('.') + 1) + " ";
+				expected = "---@field " + name.substr(name.find('.') + 1)
+					+ (entry->Signature.starts_with(name + "?:") ? "? " : " ");
 				break;
 			case ApiEntryKind::Type:
 				expected = "---@class " + name;
@@ -70,9 +71,15 @@ TEST_CASE("Scripting: the Lua stubs declare every API entry and a class per comp
 		}
 		CHECK_MESSAGE(Contains(api, expected), name);
 	}
-	CHECK(Contains(api, "---@overload fun(self: Entity, component: \"Transform\"): TransformComponent?"));
+	CHECK(
+		Contains(api, "---@param component `T`Component|ComponentName\n---@return T?\nfunction Entity:Get(component)"));
+	CHECK(Contains(api, "function World:Query(a, b, c, d, e, f, g, h, ...) end"));
+	CHECK(Contains(api, "---@enum Key\nKey = {\n"));
 	CHECK(Contains(api, "\tSpace = "));
 	CHECK(Contains(api, "---@param values? table"));
+	CHECK(Contains(api, "---@field Run fun(t: TestContext) "));
+	CHECK(Contains(api, "---@field Timeout? integer "));
+	CHECK(Contains(api, "---@operator mul(Vec3|number): Vec3"));
 
 	const std::string& components = files[1].Content;
 	for (const ComponentInfo* info : registries.Types.GetComponents())
@@ -80,6 +87,8 @@ TEST_CASE("Scripting: the Lua stubs declare every API entry and a class per comp
 		CHECK_MESSAGE(Contains(components, "---@class " + info->GetName() + "Component"), info->GetName());
 	}
 	CHECK(Contains(components, "---@field Translation Vec3"));
+	CHECK(Contains(components, "---@alias ComponentName\n"));
+	CHECK(Contains(components, "---| \"Transform\"\n"));
 	CHECK(files[0].Content == GenerateLuaStubs(registries.Api, registries.Types)[0].Content);
 	CHECK_FALSE(Contains(api, "\r"));
 
@@ -93,6 +102,36 @@ TEST_CASE("Scripting: the Lua stubs declare every API entry and a class per comp
 			": ", lua_tostring(lua, -1));
 		lua_pop(lua, 1);
 	}
+}
+
+TEST_CASE("Scripting: a module's API entries bring their own annotations, values and declarations to the stubs")
+{
+	ApiRegistry api;
+	api.RegisterBinder("Physics", [](ScriptBindingContext&) {});
+	api.Document("RayHit", ApiEntryKind::Type, "RayHit", "What a ray met.").Annotations = {
+		"operator unm: RayHit",
+		"field [string] any",
+	};
+	api.Document("RayHit.Tag", ApiEntryKind::Property, "RayHit.Tag?: table<string, fun(): integer>", "Its tag.");
+	api.Document("Layer", ApiEntryKind::Constant, "Layer", "The layers.").Values = { { "Static", 0 }, { "Moving", 3 } };
+	api.Document(
+		   "Cast", ApiEntryKind::Function, "Cast(filter?: fun(a: table<string, integer>, b: any): boolean, n: integer)",
+		   "Casts.")
+		.Annotations = { "overload fun(n: integer)" };
+	api.Document("Pick", ApiEntryKind::Function, "Pick(name: string) -> any", "Picks.").Stub =
+		"---@generic T\n---@param name `T`\n---@return T\nfunction Pick(name) end";
+	CHECK(api.Find("Layer")->Module == "Physics");
+
+	const TypeRegistry types;
+	const std::string stubs = GenerateLuaStubs(api, types)[0].Content;
+	CHECK(Contains(stubs, "---@operator unm: RayHit\n---@field [string] any\n"));
+	CHECK(Contains(stubs, "---@field Tag? table<string, fun(): integer> Its tag."));
+	CHECK(Contains(stubs, "---@enum Layer\nLayer = {\n\tStatic = 0,\n\tMoving = 3,\n}\n"));
+	CHECK(Contains(stubs, "---@param filter? fun(a: table<string, integer>, b: any): boolean\n---@param n integer\n"));
+	CHECK(Contains(stubs, "---@overload fun(n: integer)\nfunction Cast(filter, n) end\n"));
+	CHECK(Contains(stubs, "---@param name `T`\n---@return T\nfunction Pick(name) end\n"));
+	CHECK_FALSE(Contains(stubs, "---@param name string"));
+	CHECK(Contains(GenerateLuaApiReference(api, types), "Values: `Static`, `Moving`."));
 }
 
 TEST_CASE("Scripting: docs/api/Lua.md is up to date")

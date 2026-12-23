@@ -477,6 +477,11 @@ namespace Gambit::Cli
 		{
 			return RunTests(*line, context);
 		}
+		if (!line->Options.Help && !line->Rest.empty()
+		    && (line->Rest.front() == "api-stubs" || line->Rest.front() == "api-docs"))
+		{
+			return WriteApiFiles(*line, context);
+		}
 		const std::optional<ResolvedCommand> command = ResolveCommand(m_Registry, line->Rest);
 		if (!command.has_value())
 		{
@@ -637,6 +642,82 @@ namespace Gambit::Cli
 		return GetExitCode(result);
 	}
 
+	int AutomationProvider::WriteApiFiles(const SplitCommandLine& line, const CommandContext& context)
+	{
+		const bool stubs = line.Rest.front() == "api-stubs";
+		const std::string usage = std::format(
+			"usage: {} {} --out <{}> [--project P]", m_ProgramName, line.Rest.front(), stubs ? "directory" : "file");
+		std::optional<std::string> out;
+		if (line.Rest.size() == 3 && line.Rest[1] == "--out")
+		{
+			out = line.Rest[2];
+		}
+		else if (line.Rest.size() == 2 && line.Rest[1].starts_with("--out="))
+		{
+			out = line.Rest[1].substr(6);
+		}
+		if (!out.has_value() || out->empty())
+		{
+			context.Err << usage << '\n';
+			return ExitUsage;
+		}
+
+		EditorContext editor(m_Types);
+		std::vector<std::string> loadWarnings;
+		if (const Result<void> prepared = PrepareContext(editor, line.Options, false, false, loadWarnings); !prepared)
+		{
+			context.Err << m_ProgramName << ": " << prepared.GetError().Message << '\n';
+			return ExitFailure;
+		}
+		const CommandResult result = m_Registry.Execute(editor, stubs ? "api.stubs" : "api.docs", Json::object());
+		if (!result.Ok)
+		{
+			context.Err << m_ProgramName << ": " << result.Message << '\n';
+			return ExitFailure;
+		}
+
+		const std::filesystem::path target = FileSystem::FromUtf8(*out);
+		const auto write = [&](const std::filesystem::path& path, const std::string& content) {
+			Result<void> written =
+				path.parent_path().empty() ? Result<void>() : FileSystem::CreateDirectories(path.parent_path());
+			if (written)
+			{
+				written = FileSystem::WriteText(path, content);
+			}
+			if (!written)
+			{
+				context.Err << m_ProgramName << ": cannot write '" << FileSystem::ToUtf8(path)
+							<< "': " << written.GetError().Message << '\n';
+				return false;
+			}
+			context.Out << "wrote " << FileSystem::ToUtf8(path) << '\n';
+			return true;
+		};
+		if (!stubs)
+		{
+			return write(target, result.Data.at("markdown").get<std::string>()) ? ExitSuccess : ExitFailure;
+		}
+		for (const Json& file : result.Data.at("files"))
+		{
+			const std::string name = file.at("path").get<std::string>();
+			const std::string content = file.at("content").get<std::string>();
+			const std::filesystem::path path = target / FileSystem::FromUtf8(name);
+			if (name == ".luarc.json" && FileSystem::Exists(path))
+			{
+				if (const Result<std::string> existing = FileSystem::ReadText(path); !existing || *existing != content)
+				{
+					context.Out << "kept " << FileSystem::ToUtf8(path) << " (it differs from the generated one)\n";
+					continue;
+				}
+			}
+			if (!write(path, content))
+			{
+				return ExitFailure;
+			}
+		}
+		return ExitSuccess;
+	}
+
 	bool AutomationProvider::TryPrintHelp(std::span<const std::string> words, const CommandContext& context)
 	{
 		if (const std::optional<ResolvedCommand> command = ResolveCommand(m_Registry, words); command.has_value())
@@ -697,6 +778,7 @@ namespace Gambit::Cli
 			out << "  " << std::left << std::setw(static_cast<int>(width)) << info->Name << "  " << info->Summary
 				<< '\n';
 		}
+		out << "`api-stubs --out <dir>` and `api-docs --out <file>` write the script API's stubs and reference.\n";
 		out << "\n`test` alone runs the project's tests (" << m_ProgramName << " help test).\n";
 		out << "\nOptions of automation commands:\n"
 			<< "  --project <dir|file.gproject>  the project (default: the one in the current directory)\n"

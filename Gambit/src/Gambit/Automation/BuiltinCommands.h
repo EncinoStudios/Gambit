@@ -16,6 +16,7 @@ namespace Gambit
 	//   sim.run, log.read
 	//   comment.add/reply/resolve/reopen/list/get/delete
 	//   test.list/run
+	//   api.stubs/docs
 	// Registering twice into the same registry is a programmer error (verified).
 	void RegisterBuiltinCommands(CommandRegistry& registry);
 
@@ -32,5 +33,6 @@ namespace Gambit
 		void RegisterSimulationCommands(CommandRegistry& registry);
 		void RegisterCommentCommands(CommandRegistry& registry);
 		void RegisterTestCommands(CommandRegistry& registry);
+		void RegisterApiCommands(CommandRegistry& registry);
 	}
 }

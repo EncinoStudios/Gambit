@@ -45,6 +45,9 @@ namespace Gambit::Cli
 		// command test.run for people and CI systems. Prints one line per failure and a summary and writes the JUnit
 		// file. Exit codes: 0 all tests passed, 1 something failed (no matching test included), 2 usage error.
 		[[nodiscard]] int RunTests(const SplitCommandLine& line, const CommandContext& context);
+		// `gambit api-stubs --out <dir>` and `gambit api-docs --out <file>` [--project P]: write what api.stubs and
+		// api.docs return. An existing .luarc.json that differs is the project's own and is kept.
+		[[nodiscard]] int WriteApiFiles(const SplitCommandLine& line, const CommandContext& context);
 
 	private:
 		[[nodiscard]] int RunCommand(

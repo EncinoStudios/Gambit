@@ -17,5 +17,6 @@ namespace Gambit
 		Commands::RegisterSimulationCommands(registry);
 		Commands::RegisterCommentCommands(registry);
 		Commands::RegisterTestCommands(registry);
+		Commands::RegisterApiCommands(registry);
 	}
 }

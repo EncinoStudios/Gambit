@@ -364,3 +364,37 @@ TEST_CASE("CLI: gambit test runs the project's tests, writes JUnit XML and exits
 	CHECK(tool.Execute({ "test", "--project", project, "--nonsense" }).ExitCode() == 2);
 	CHECK(tool.Call({ "test", "list" }).at("count") == 2);
 }
+
+TEST_CASE("CLI: gambit api-stubs and api-docs write the script API, the project's components included")
+{
+	const Tool tool;
+	const std::string project = tool.ProjectDirectory().generic_string();
+	REQUIRE(
+		tool.Execute({ "project", "new", "--directory", project, "--name", "Tetris", "--template", "Empty" }).ExitCode()
+		== 0);
+	std::filesystem::create_directories(tool.ProjectDirectory() / "Scripts");
+	std::ofstream(tool.ProjectDirectory() / "Scripts" / "Block.lua", std::ios::binary)
+		<< "Component(\"Block\", { Rows = Int(2) })\n";
+	const auto read = [](const std::filesystem::path& path) {
+		std::ifstream stream(path, std::ios::binary);
+		return std::string{ std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>() };
+	};
+
+	const std::filesystem::path out = tool.Directory.GetPath() / "stubs";
+	const Run stubs = tool.Execute({ "api-stubs", "--out", out.generic_string(), "--project", project });
+	INFO(stubs.Process.Output, stubs.Process.Errors);
+	REQUIRE(stubs.ExitCode() == 0);
+	CHECK(read(out / "library" / "gambit.lua").starts_with("---@meta\n"));
+	CHECK(read(out / "library" / "components.lua").find("---@field Rows integer") != std::string::npos);
+	CHECK(read(out / ".luarc.json").find("\"Lua 5.4\"") != std::string::npos);
+
+	std::ofstream(out / ".luarc.json", std::ios::binary) << "{}\n";
+	CHECK(tool.Execute({ "api-stubs", "--out", out.generic_string() }).ExitCode() == 0);
+	CHECK(read(out / ".luarc.json") == "{}\n");
+	CHECK(read(out / "library" / "components.lua").find("BlockComponent") == std::string::npos);
+
+	const std::filesystem::path docs = tool.Directory.GetPath() / "api" / "Lua.md";
+	CHECK(tool.Execute({ "api-docs", "--out", docs.generic_string() }).ExitCode() == 0);
+	CHECK(read(docs).starts_with("# Lua API reference\n"));
+	CHECK(tool.Execute({ "api-docs" }).ExitCode() == 2);
+}

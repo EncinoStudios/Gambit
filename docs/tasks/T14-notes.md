@@ -33,7 +33,12 @@
 
 1. [done, a8fc56a] Arguments that a script function does not take are errors (D-129).
 2. [done, ddbaa82] `asset.info` of models; fades, previews, held channels, root motion, mirrored poses (D-128, D-130).
-3. [done] Import: limits of what a file may ask for (D-131), time in proportion to the file, fuzzing
+3. [done, 7007f23] Import: limits of what a file may ask for (D-131), time in proportion to the file, fuzzing
    (`HostileRigTests.cpp`; more rounds with `GB_FUZZ_ROUNDS`, another start with `GB_FUZZ_SEED`). Blending against a second
    implementation and copies in the middle of random play (`AnimationReferenceTests.cpp`). Numbers of any size in
    animators and tweens.
+4. [done, 7007f23] Cost: joint names are looked up once, layers of weight 0 are not sampled (D-132). `xvfb-run` with `-noreset`,
+   because the display started over between window tests.
+5. [done, dac0424 and after] 53 pieces of code broken one at a time; tests for the eleven that no test noticed. Events of a
+   crossfade count its middle of the tick.
+6. [done] Findings in `T14-review.md`; T14 is `done`.

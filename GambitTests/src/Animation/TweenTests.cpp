@@ -374,4 +374,26 @@ TEST_CASE("Animation: any number in a tween leaves a value that can be used")
 			}
 		}
 	}
+
+	// Of a time that a double holds only to whole periods, what is left is still a time within one.
+	for (const TweenMode mode : { TweenMode::Loop, TweenMode::PingPong })
+	{
+		for (const double elapsed : { 1e15, 1e17, 1e300 })
+		{
+			CAPTURE(elapsed);
+			TweenScene late;
+			TweenTrack move = Track("Transform.Translation.x", { 1.0 }, 0.3f);
+			move.From = { 0.0 };
+			move.Mode = mode;
+			move.Elapsed = elapsed;
+			late.Tween(move);
+			late.Step(2);
+			REQUIRE(late.Tracks() == 1); // one with an impossible time is dropped
+			const double left = late.Box.GetComponent<TweenComponent>().Tracks[0].Elapsed;
+			CHECK(left >= 0.0);
+			CHECK(left <= 0.6);
+			CHECK(late.Translation().x >= 0.0f);
+			CHECK(late.Translation().x <= 1.0f);
+		}
+	}
 }

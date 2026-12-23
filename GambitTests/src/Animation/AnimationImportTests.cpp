@@ -419,6 +419,43 @@ TEST_CASE("Animation: a clip's keys are ordered, and what cannot be used is repo
 	CHECK(Contains(clip->GetProblems(), "names a clip 'missing'"));
 }
 
+TEST_CASE("Animation: a clip that moves a node with a sibling of the same name says so")
+{
+	// Two wheels beside each other, and a hub below each: entities, so the clips find them by their path.
+	const auto problemsOf = [](int node, const char* secondName) {
+		RendererProject project;
+		SkinnedTriangle triangle;
+		GltfBuilder& gltf = triangle.Gltf;
+		Json& nodes = gltf.Document["nodes"];
+		const auto first = static_cast<int>(nodes.size());
+		nodes.push_back(Json{ { "name", "Wheel" }, { "children", { first + 2 } } });
+		nodes.push_back(Json{ { "name", secondName }, { "children", { first + 3 } } });
+		nodes.push_back(Json{ { "name", "Hub" } });
+		nodes.push_back(Json{ { "name", "Hub" } });
+		nodes.push_back(Json{ { "name", "Car" }, { "children", { first, first + 1 } } });
+		gltf.Document["scenes"][0]["nodes"].push_back(first + 4);
+		const int time = gltf.Accessor<float>({ 0.0f, 1.0f }, GltfBuilder::Float, "SCALAR");
+		const int value = gltf.Accessor<float>({ 0, 0, 0, 1, 0, 0 }, GltfBuilder::Float, "VEC3");
+		Json animation{ { "name", "roll" } };
+		animation["samplers"] = Json::array({ Json{ { "input", time }, { "output", value } } });
+		animation["channels"] = Json::array(
+			{ Json{ { "sampler", 0 }, { "target", { { "node", first + node }, { "path", "translation" } } } } });
+		gltf.Document["animations"] = Json::array({ animation });
+		const Ref<Model> model = LoadDocument(project, gltf);
+		REQUIRE(model != nullptr);
+		const Ref<AnimationClip> clip = FirstSubAsset<AnimationClip>(project, *model);
+		REQUIRE(clip != nullptr);
+		return clip->GetProblems();
+	};
+	constexpr std::string_view Expected = "have the same name; the clip moves the first";
+	CHECK(problemsOf(0, "Wheel").empty()); // the first is the one that moves
+	CHECK(problemsOf(2, "Wheel").empty());
+	CHECK(Contains(problemsOf(1, "Wheel"), Expected));
+	CHECK(Contains(problemsOf(3, "Wheel"), Expected)); // the hub is unique, the wheel above it is not
+	CHECK(problemsOf(1, "Wheel 2").empty());
+	CHECK(problemsOf(3, "Wheel 2").empty());
+}
+
 TEST_CASE("Animation: corrupt skins and clips fail the import with a reason")
 {
 	const auto fails = [](auto&& corrupt, std::string_view reason) {

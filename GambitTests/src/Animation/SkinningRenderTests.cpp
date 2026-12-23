@@ -244,11 +244,30 @@ TEST_CASE("Animation: a limb scaled to nothing is gone, and the rest is as it wa
 	{
 		pose[*picture.Rig->FindJoint(joint)].Scale = glm::vec3(0.0f);
 	}
+	// Pulled out of the upper arm, what is left of the lower one is a spike: its triangles have corners without a
+	// normal.
+	pose[*picture.Rig->FindJoint("LowerArm.R")].Translation *= 2.0f;
 	picture.DrawSkinned(pose, pose, transform);
 	const Image gpu = picture.Render();
 	picture.DrawSkinnedOnCpu(pose, transform);
-	CHECK(CountDifferences(gpu, picture.Render()) <= 20);
+	const Image cpu = picture.Render();
+	CHECK(CountDifferences(gpu, cpu) <= 20);
 	CHECK(CountDifferences(gpu, whole) > 200);
+
+	// The same from close by the spike.
+	std::vector<glm::mat4> model(pose.size());
+	ComputeModelMatrices(*picture.Rig, pose, model);
+	const auto joint = [&](const char* name) { return transform * model[*picture.Rig->FindJoint(name)][3]; };
+	const glm::vec3 middle = glm::vec3(glm::mix(joint("UpperArm.R"), joint("LowerArm.R"), 0.8f));
+	CameraComponent camera;
+	camera.Near = 0.05f;
+	camera.Far = 30.0f;
+	camera.VerticalFOV = 45.0f;
+	picture.View = MakeView(middle + glm::vec3(0.1f, 0.1f, 0.5f), middle, camera, 1.0f);
+	const Image closeOnCpu = picture.Render();
+	picture.DrawSkinned(pose, pose, transform);
+	const Image close = picture.Render();
+	CHECK(CountDifferences(close, closeOnCpu) <= 20);
 }
 
 TEST_CASE("Animation: a skinned mesh without an animator stands in the rest pose" * doctest::test_suite("gpu"))

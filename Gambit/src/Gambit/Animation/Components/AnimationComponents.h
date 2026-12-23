@@ -111,7 +111,62 @@ namespace Gambit
 		glm::vec3 Scale{ 1.0f };
 	};
 
+	// How a tween's progress maps to the value: In starts slowly, Out ends slowly, InOut both.
+	enum class TweenEasing : uint8_t
+	{
+		Linear,
+		QuadIn,
+		QuadOut,
+		QuadInOut,
+		CubicIn,
+		CubicOut,
+		CubicInOut,
+		SineIn,
+		SineOut,
+		SineInOut,
+		ExpoIn,
+		ExpoOut,
+		ExpoInOut,
+		BackIn, // overshoots
+		BackOut,
+		BackInOut,
+		ElasticIn, // swings past
+		ElasticOut,
+		ElasticInOut,
+		BounceIn,
+		BounceOut,
+		BounceInOut
+	};
+
+	enum class TweenMode : uint8_t
+	{
+		Once,
+		Loop,    // starts over from From
+		PingPong // goes back and forth
+	};
+
+	// One tweened value.
+	struct TweenTrack
+	{
+		// "Component.Field", further into structs, arrays (by 1-based index) and vectors:
+		// "Transform.Translation.y", "Animator.Layers.2.Weight".
+		std::string Field;
+		std::vector<double> From; // one number per component of the value; empty: what it is when the tween starts
+		std::vector<double> To;   // rotations: x, y, z, w
+		float Duration = 1.0f;    // seconds
+		float Delay = 0.0f;       // seconds before it starts
+		float Elapsed = 0.0f;     // seconds since it was made
+		TweenEasing Easing = TweenEasing::Linear;
+		TweenMode Mode = TweenMode::Once;
+	};
+
+	// Values of the entity's components that move over time (D-119). The TweenSystem removes a track that has arrived.
+	struct TweenComponent
+	{
+		std::vector<TweenTrack> Tracks;
+	};
+
 	// Registers the components above and their enums and structs: "Animator", "Pose", "SkinnedMesh",
-	// "BoneAttachment".
+	// "BoneAttachment", "Tween", and the events "AnimationEvent" and "TweenFinished".
 	void RegisterAnimationTypes(TypeRegistry& registry);
 }

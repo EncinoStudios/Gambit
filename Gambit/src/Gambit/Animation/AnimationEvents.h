@@ -19,6 +19,18 @@ namespace Gambit
 		float Weight = 1.0f; // of its layer, times its share of a crossfade
 	};
 
+	// A tween that runs once arrived at its target. In Lua world:Events("TweenFinished").
+	struct TweenFinishedEvent
+	{
+		UUID Entity;
+		std::string Field;
+	};
+
+	inline void HashEvent(Hasher& hasher, const TweenFinishedEvent& event)
+	{
+		HashEventFields(hasher, event.Entity, event.Field);
+	}
+
 	inline void HashEvent(Hasher& hasher, const AnimationEvent& event)
 	{
 		HashEventFields(hasher, event.Entity, event.Layer, event.Clip, event.Name, event.Time, event.Weight);

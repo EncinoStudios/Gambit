@@ -767,3 +767,14 @@ pose of an interrupted crossfade, pending overrides, the transforms of clip-move
 them) is the `AnimationWorld` resource, copied with the world. Changing `Layers[i].Clip` starts the clip, so its event at
 the start fires; setting `Time` jumps and fires nothing. In edit mode poses are previewed from the components alone:
 times stand still and no entity is moved.
+
+**D-126 Skinned draws (T14).** Skinned meshes have their own vertex shader variants and input layouts, so unskinned
+drawing is as it was. All joint matrices of a frame are one structured buffer that grows by doubling; a draw carries its
+offset in the push constants and meshes of one animator share their matrices. A skinned mesh without a pose (a model drawn
+whole by a `MeshRenderer`, or an animator of another skeleton) is drawn in its skeleton's rest pose.
+
+**D-127 What tweens accept (T14).** A track's path is `Component.Field`, further into structs, array elements (numbered
+from 1) and one part of a vector or color; the value is a number, integer (rounded), vector, color or rotation. Internal
+components, read-only fields and the `Tween` component itself are refused. A tween that cannot be is an error where it
+is made; one edited into that state is reported like other animation problems (D-113) and dropped. A `Loop` or
+`PingPong` tween never finishes and needs a duration.

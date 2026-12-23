@@ -7,6 +7,7 @@
 #include "Gambit/Animation/AnimationTime.h"
 #include "Gambit/Animation/AnimationWorld.h"
 #include "Gambit/Animation/Internal/RootMotion.h"
+#include "Gambit/Animation/Tween.h"
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
@@ -675,6 +676,10 @@ namespace Gambit
 		if (AnimationWorld::Find(world) == nullptr)
 		{
 			world.SetResource(CreateScope<AnimationWorld>(setup.Assets));
+		}
+		if (Result<void> added = world.GetScheduler().AddSystem(CreateScope<TweenSystem>()); !added)
+		{
+			return added;
 		}
 		if (Result<void> added = world.GetScheduler().AddSystem(CreateScope<AnimationSystem>()); !added)
 		{

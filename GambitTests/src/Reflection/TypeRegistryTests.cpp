@@ -111,6 +111,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "Structs",
 	                                 "Tag",
 	                                 "Transform",
+	                                 "Tween",
 	                                 "WorldTransform" });
 }
 

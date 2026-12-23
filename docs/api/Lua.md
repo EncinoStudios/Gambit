@@ -2884,6 +2884,12 @@ No fields.
 | `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` | Rotation relative to the parent |
 | `Scale` | Vec3 | `[1.0,1.0,1.0]` | Scale relative to the parent |
 
+### Tween
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Tracks` | TweenTrack[] | `[]` |  |
+
 ### WorldTransform
 
 No fields.

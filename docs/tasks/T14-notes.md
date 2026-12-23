@@ -14,7 +14,8 @@
    from the pose). Tests `SkinningRenderTests.cpp`: GPU image equals a CPU-skinned reference mesh with shadows (also
    halfway between two ticks); golden `GambitTests/Golden/SkinnedRigWalkWave.png` shows the block humanoid mid-stride
    with its right arm raised, on a ground plane with its shadow falling back and to the left.
-5. [ ] Tweens
+5. [done] Tweens (`Animation/Easing`, `Animation/Tween`, `Tween` component, `TweenFinished` event). Tests `TweenTests.cpp`;
+   decisions D-126 (skinned draws), D-127.
 6. [ ] Lua API, FeatureTest, guide, scale test
 
 ## To do later

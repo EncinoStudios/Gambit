@@ -103,7 +103,9 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	                                 "TestStats",
 	                                 "TextureImportSettings",
 	                                 "TriggerEnter",
-	                                 "TriggerExit" });
+	                                 "TriggerExit",
+	                                 "TweenFinished",
+	                                 "TweenTrack" });
 	CHECK(registry.GetStructs()[20] == layer.get());
 	CHECK(registry.GetStructs()[21] == stats.get());
 
@@ -157,7 +159,7 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	TypeRegistry other;
 	RegisterEngineTypes(other);
 	CHECK(other.FindStruct("TestStats") == nullptr);
-	CHECK(other.GetStructs().size() == 23);
+	CHECK(other.GetStructs().size() == 25);
 }
 
 TEST_CASE("Reflection: struct fields are read and written through FieldValue")

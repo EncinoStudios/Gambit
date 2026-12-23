@@ -3,6 +3,7 @@
 #include "Gambit/Animation/Components/AnimationComponents.h"
 
 #include "Gambit/Animation/AnimationEvents.h"
+#include "Gambit/Animation/Easing.h"
 #include "Gambit/ECS/EventReflection.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 
@@ -65,6 +66,31 @@ namespace Gambit
 			.Field("Translation", &BoneAttachmentComponent::Translation)
 			.Field("Rotation", &BoneAttachmentComponent::Rotation)
 			.Field("Scale", &BoneAttachmentComponent::Scale);
+
+		auto easing = registry.RegisterEnum<TweenEasing>("TweenEasing");
+		for (const TweenEasing value : GetTweenEasings())
+		{
+			easing.Value(ToString(value), value);
+		}
+		registry.RegisterEnum<TweenMode>("TweenMode")
+			.Value("Once", TweenMode::Once)
+			.Value("Loop", TweenMode::Loop)
+			.Value("PingPong", TweenMode::PingPong);
+		registry.RegisterStruct<TweenTrack>("TweenTrack")
+			.Field("Field", &TweenTrack::Field)
+			.Field("From", &TweenTrack::From, Attr::Tooltip{ "Empty: the value when the tween starts" })
+			.Field("To", &TweenTrack::To)
+			.Field("Duration", &TweenTrack::Duration)
+			.Field("Delay", &TweenTrack::Delay)
+			.Field("Elapsed", &TweenTrack::Elapsed)
+			.Field("Easing", &TweenTrack::Easing)
+			.Field("Mode", &TweenTrack::Mode);
+		registry.RegisterComponent<TweenComponent>("Tween").Field("Tracks", &TweenComponent::Tracks);
+
+		registry.RegisterStruct<TweenFinishedEvent>("TweenFinished")
+			.Field("Entity", &TweenFinishedEvent::Entity)
+			.Field("Field", &TweenFinishedEvent::Field);
+		RegisterWorldEvent<TweenFinishedEvent>(registry);
 
 		registry.RegisterStruct<AnimationEvent>("AnimationEvent")
 			.Field("Entity", &AnimationEvent::Entity)

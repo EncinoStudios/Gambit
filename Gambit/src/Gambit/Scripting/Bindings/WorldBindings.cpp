@@ -202,11 +202,6 @@ namespace Gambit
 			{
 				ThrowScriptError("World:Spawn: the world is full ({} entities)", world.GetEntityCount());
 			}
-			if (args.size() > 2)
-			{
-				ThrowScriptError(
-					"World:Spawn: expected a name and/or a table of components, got {} arguments", args.size());
-			}
 			std::string name;
 			sol::object components = sol::make_object(lua, sol::lua_nil);
 			for (size_t index = 0; index < args.size(); ++index)
@@ -325,7 +320,7 @@ namespace Gambit
 			sol::state_view& lua = context.GetLua();
 			ScriptEngine& engine = context.GetEngine();
 
-			sol::usertype<ScriptRandom> random = lua.new_usertype<ScriptRandom>("Random", sol::no_constructor);
+			sol::usertype<ScriptRandom> random = context.NewType<ScriptRandom>("Random", sol::no_constructor);
 			random["Float"] = [](const ScriptRandom& self) {
 				return static_cast<double>(GetRandom(self).NextFloat01());
 			};
@@ -348,7 +343,7 @@ namespace Gambit
 				return ScriptVec3{ GetRandom(self).InsideUnitSphere() };
 			};
 
-			sol::usertype<ScriptWorld> type = lua.new_usertype<ScriptWorld>("World", sol::no_constructor);
+			sol::usertype<ScriptWorld> type = context.NewType<ScriptWorld>("World", sol::no_constructor);
 			type["Spawn"] = &Spawn;
 			type["Destroy"] = &Destroy;
 			type["Find"] = &Find;

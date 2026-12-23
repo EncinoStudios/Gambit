@@ -394,7 +394,7 @@ namespace Gambit
 			world["Emit"] = &Emit;
 			world["Events"] = &Events;
 
-			sol::usertype<ScriptDataRow> row = lua.new_usertype<ScriptDataRow>("DataRow", sol::no_constructor);
+			sol::usertype<ScriptDataRow> row = context.NewType<ScriptDataRow>("DataRow", sol::no_constructor);
 			row[sol::meta_function::index] =
 				[engine](const ScriptDataRow& self, sol::stack_object key, sol::this_state state) {
 					if (key.get_type() != sol::type::string)

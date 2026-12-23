@@ -3,6 +3,9 @@
 -- gameplay code whose result depends on the order uses SortedPairs. Without `compare`, keys are ordered by type
 -- (booleans, then numbers, then strings) and then by value; other kinds of keys need a `compare` function. Entries added
 -- or removed while iterating are not seen; the values are read when the iteration reaches their key.
+--
+-- Lua drops arguments that a function does not name. The functions of the engine refuse them (D-129), those of this
+-- library by the look at `...` at their beginning.
 
 local next, type, error, sort = next, type, error, table.sort
 
@@ -19,7 +22,10 @@ local function DefaultLess(a, b)
 	return a < b
 end
 
-local function SortedPairs(t, compare)
+local function SortedPairs(t, compare, ...)
+	if ... ~= nil then
+		error("SortedPairs: takes at most 2 arguments", 2)
+	end
 	if type(t) ~= "table" then
 		error("SortedPairs: expected a table, got " .. type(t), 2)
 	end

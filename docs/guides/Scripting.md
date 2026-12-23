@@ -98,6 +98,9 @@ D-064). Work is counted in VM instructions, and what library and engine function
 size: an endless loop is reported wherever it runs, and so is one call that takes too long. A world holds at most a
 million entities; spawning into a full world is an error.
 
+A function of the engine refuses arguments it does not take, and option tables refuse keys they do not know, so a misplaced or
+misspelled option is an error and not a silent default (D-129). A trailing `nil` counts as not given.
+
 ## Testing
 
 `Test(name, definition)` declares a test, next to the code it tests or in a file below `Tests/` (loaded only by the test

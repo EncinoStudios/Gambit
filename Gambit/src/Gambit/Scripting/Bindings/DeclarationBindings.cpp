@@ -524,7 +524,7 @@ namespace Gambit
 			sol::state_view& lua = context.GetLua();
 			ScriptEngine& engine = context.GetEngine();
 
-			lua.new_usertype<ScriptFieldSpec>(
+			context.NewType<ScriptFieldSpec>(
 				"FieldSpec", sol::no_constructor, sol::meta_function::to_string,
 				[](const ScriptFieldSpec& self) { return std::format("FieldSpec({})", ToString(self.Type)); });
 			lua.globals()["FieldSpec"] = sol::lua_nil; // made by the constructors only
@@ -561,13 +561,15 @@ namespace Gambit
 			});
 
 			// Array(Float, ...) names the element type by its constructor.
-			sol::table typeOf = lua.create_table();
-			for (const char* name : { "Int", "UInt", "Float", "Double", "Bool", "String", "Color3", "Color4",
-			                          "EntityRef", "Vec2", "Vec3", "Vec4", "Quat", "Color" })
-			{
-				typeOf[lua.globals().raw_get<sol::object>(name)] = name;
-			}
-			lua.registry()[TypeOfKey] = typeOf;
+			context.WhenBound([&lua] {
+				sol::table typeOf = lua.create_table();
+				for (const char* name : { "Int", "UInt", "Float", "Double", "Bool", "String", "Color3", "Color4",
+				                          "EntityRef", "Vec2", "Vec3", "Vec4", "Quat", "Color" })
+				{
+					typeOf[lua.globals().raw_get<sol::object>(name)] = name;
+				}
+				lua.registry()[TypeOfKey] = typeOf;
+			});
 		}
 
 		void DocumentDeclarations(ApiRegistry& registry)

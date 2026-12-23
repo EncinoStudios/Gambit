@@ -81,13 +81,13 @@ namespace Gambit::Bindings
 		}
 
 		template<int N>
-		void BindVector(sol::state_view& lua)
+		void BindVector(ScriptBindingContext& context)
 		{
 			using V = Vector<N>;
 			using S = ScriptVector<N>;
 			constexpr std::string_view name = VectorName<N>();
 
-			sol::usertype<S> type = lua.new_usertype<S>(name, sol::no_constructor);
+			sol::usertype<S> type = context.NewType<S>(std::string(name), sol::no_constructor);
 			type[sol::call_constructor] = [](sol::variadic_args args) {
 				if (args.size() == 0)
 				{
@@ -182,10 +182,10 @@ namespace Gambit::Bindings
 			return DMath::Normalize(glm::quat_cast(basis));
 		}
 
-		void BindQuat(sol::state_view& lua)
+		void BindQuat(ScriptBindingContext& context)
 		{
 			using S = ScriptQuat;
-			sol::usertype<S> type = lua.new_usertype<S>("Quat", sol::no_constructor);
+			sol::usertype<S> type = context.NewType<S>("Quat", sol::no_constructor);
 			type[sol::call_constructor] = [](sol::variadic_args args) {
 				if (args.size() == 0)
 				{
@@ -255,10 +255,10 @@ namespace Gambit::Bindings
 			};
 		}
 
-		void BindColor(sol::state_view& lua)
+		void BindColor(ScriptBindingContext& context)
 		{
 			using S = ScriptColor;
-			sol::usertype<S> type = lua.new_usertype<S>("Color", sol::no_constructor);
+			sol::usertype<S> type = context.NewType<S>("Color", sol::no_constructor);
 			type[sol::call_constructor] = [](sol::variadic_args args) {
 				if (args.size() == 0)
 				{
@@ -299,11 +299,17 @@ namespace Gambit::Bindings
 			};
 		}
 
-		void BindMat4(sol::state_view& lua)
+		void BindMat4(ScriptBindingContext& context)
 		{
 			using S = ScriptMat4;
-			sol::usertype<S> type = lua.new_usertype<S>("Mat4", sol::no_constructor);
-			type[sol::call_constructor] = []() { return S{ glm::mat4(1.0f) }; };
+			sol::usertype<S> type = context.NewType<S>("Mat4", sol::no_constructor);
+			type[sol::call_constructor] = [](sol::variadic_args args) {
+				if (args.size() != 0)
+				{
+					ThrowScriptError("Mat4: expected no arguments, got {} arguments", args.size());
+				}
+				return S{ glm::mat4(1.0f) };
+			};
 			type["Translate"] = [](const ScriptVec3& translation) {
 				return S{ glm::translate(glm::mat4(1.0f), translation.Get()) };
 			};
@@ -389,14 +395,13 @@ namespace Gambit::Bindings
 
 		void BindMathTypes(ScriptBindingContext& context)
 		{
-			sol::state_view& lua = context.GetLua();
-			BindVector<2>(lua);
-			BindVector<3>(lua);
-			BindVector<4>(lua);
-			BindQuat(lua);
-			BindColor(lua);
-			BindMat4(lua);
-			BindMath(lua);
+			BindVector<2>(context);
+			BindVector<3>(context);
+			BindVector<4>(context);
+			BindQuat(context);
+			BindColor(context);
+			BindMat4(context);
+			BindMath(context.GetLua());
 		}
 
 		template<int N>

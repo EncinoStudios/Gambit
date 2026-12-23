@@ -236,8 +236,7 @@ namespace Gambit
 
 		void BindEntity(ScriptBindingContext& context)
 		{
-			sol::usertype<ScriptEntity> type =
-				context.GetLua().new_usertype<ScriptEntity>("Entity", sol::no_constructor);
+			sol::usertype<ScriptEntity> type = context.NewType<ScriptEntity>("Entity", sol::no_constructor);
 			type["Name"] = sol::property(&GetName, &SetName);
 			type["UUID"] = sol::property([](const ScriptEntity& self) { return self.Id.ToString(); });
 			type["Parent"] = sol::property(&GetParent);

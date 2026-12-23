@@ -605,7 +605,7 @@ namespace Gambit
 		{
 			using Context = const ScriptTestContext&;
 			sol::usertype<ScriptTestContext> type =
-				context.GetLua().new_usertype<ScriptTestContext>("TestContext", sol::no_constructor);
+				context.NewType<ScriptTestContext>("TestContext", sol::no_constructor);
 			context.GetGlobals()["TestContext"] = sol::lua_nil;               // made by the runner only
 			context.GetLua().registry()[Bindings::TestContextTypeKey] = type; // for the helpers of other modules
 

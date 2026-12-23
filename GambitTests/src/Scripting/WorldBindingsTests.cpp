@@ -55,7 +55,7 @@ return {
 	check("world:Spawn('X', { [1] = {} })", "components are named by strings");
 	check("world:Spawn('\\xff')", "World:Spawn: the name is not valid UTF-8");
 	check("world:Spawn(5)", "expected a name and/or a table of components, got a number as argument 1");
-	check("world:Spawn('X', {}, {})", "expected a name and/or a table of components, got 3 arguments");
+	check("world:Spawn('X', {}, {})", "World:Spawn: takes at most 2 arguments, got 3");
 	check("world:Spawn('X', 'Y')", "got a string as argument 2");
 }
 

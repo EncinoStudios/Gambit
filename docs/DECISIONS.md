@@ -778,3 +778,21 @@ from 1) and one part of a vector or color; the value is a number, integer (round
 components, read-only fields and the `Tween` component itself are refused. A tween that cannot be is an error where it
 is made; one edited into that state is reported like other animation problems (D-113) and dropped. A `Loop` or
 `PingPong` tween never finishes and needs a duration.
+
+**D-128 What a clip holds of an entity (T14 review; extends D-123 to entities).** A clip that moves an entity holds only
+the channels (translation, rotation, scale) it has curves for, and only while a layer with weight plays it; the others
+stay with gameplay, physics and tweens. Blending starts from the value a channel had when it was taken, and the channel
+goes back to that value when nothing holds it any more, at once or at the end of the fade, exactly as a joint goes back to the
+rest pose. To leave an entity where a clip has put it, let the clip end without looping instead of stopping it.
+
+**D-129 No argument of a script is dropped (T14 review).** Lua and sol2 ignore arguments that a function does not take, so
+`Tween(e, path, to, 0, "Linear", { Mode = "Loop" })` ran without its loop. Every function and method of the engine's API now
+refuses more arguments than its documented signature has ("Animation.Tween: takes at most 5 arguments, got 6"); a nil counts as
+not given, and `...` takes any number. The limits are read from the `ApiRegistry`, so a new module gets them by documenting
+its functions and making its types with `ScriptBindingContext::NewType`; the functions of the engine's Lua library check
+themselves. Option tables refuse unknown keys. Lua's own library and functions of scripts behave as Lua does.
+
+**D-130 A preview is not in the scene (T14 review; extends D-125).** In edit mode, entities at joints follow the previewed
+pose with their world transforms only; their `Transform` stays as authored. The previewed `Pose` is state of the edited world but
+of no file, so `World::BeginSimulation` removes the components that files do not store: play from the editor and a run from
+the file start alike.

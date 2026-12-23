@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -33,6 +34,7 @@
 #include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace Gambit
 {
@@ -268,9 +270,38 @@ namespace Gambit
 		[[nodiscard]] sol::state_view& GetLua() noexcept { return m_Lua; }
 		[[nodiscard]] sol::table GetGlobals() { return m_Lua.globals(); }
 
+		// A type of objects that scripts see as the global `name`. Use it instead of sol2's new_usertype, so that the
+		// calls of its methods are checked (LimitArguments).
+		template<typename T, typename... Members>
+		sol::usertype<T> NewType(const std::string& name, Members&&... members)
+		{
+			m_Types.push_back({ name,
+			                    { sol::usertype_traits<T>::metatable(), sol::usertype_traits<const T>::metatable(),
+			                      sol::usertype_traits<T*>::metatable(), sol::usertype_traits<const T*>::metatable(),
+			                      sol::usertype_traits<sol::d::u<T>>::metatable() } });
+			return m_Lua.new_usertype<T>(name, std::forward<Members>(members)...);
+		}
+
+		// Calls `function` when the functions of all binders are the ones that scripts will see: for a binder that
+		// looks at them.
+		void WhenBound(std::function<void()> function) { m_WhenBound.push_back(std::move(function)); }
+
+		// After all binders have run: makes every documented function and method refuse the arguments that it does not
+		// take (D-129), which sol2 would drop, and calls what waits for it (WhenBound).
+		void Finish(const ApiRegistry& api);
+
 	private:
+		struct BoundType
+		{
+			std::string Name;
+			// Their keys in the Lua registry: of values, constant values, pointers to either, and owning pointers.
+			std::array<std::string, 5> Metatables;
+		};
+
 		ScriptEngine& m_Engine;
 		sol::state_view m_Lua;
+		std::vector<BoundType> m_Types;
+		std::vector<std::function<void()>> m_WhenBound;
 	};
 
 	// Calls the function below `argumentCount` arguments on top of the stack in protected mode, under the engine's

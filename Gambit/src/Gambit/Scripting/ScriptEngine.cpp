@@ -1079,6 +1079,14 @@ end
 				return Error::Format("the script binder '{}' failed: {}", binder.Name, exception.what());
 			}
 		}
+		try
+		{
+			context.Finish(*state.Specification.Api);
+		}
+		catch (const std::exception& exception)
+		{
+			return Error::Format("finishing the script API failed: {}", exception.what());
+		}
 
 		// The engine library modules become globals named by their last part.
 		for (const EmbeddedTextFile& module : GetEngineLuaLibrary())

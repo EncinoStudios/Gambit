@@ -2137,7 +2137,7 @@ local time = Animation.GetTime(hero)
 
 `Animation.Play(entity: Entity, clip: string, options?: { Layer?: string, Fade?: number, Loop?: boolean, Speed?: number }) -> integer`
 
-Starts a clip (its name in Animator.Clips, or its handle) from the beginning on a layer of the Animator, over a crossfade of Fade seconds. A layer name that no layer has makes a new layer. Returns the layer's number.
+Starts a clip (its name in Animator.Clips, or its handle) from the beginning, with a negative Speed from the end, on a layer of the Animator, over a crossfade of Fade seconds. A layer name that no layer has makes a new layer. Returns the layer's number.
 
 ```lua
 Animation.Play(hero, "wave", { Layer = "Arms", Loop = false })
@@ -2197,7 +2197,7 @@ Animation.SetTime(hero, 0.5)
 
 `Animation.Stop(entity: Entity, layer?: string|integer, fade?: number)`
 
-Stops a layer, at once or fading out over `fade` seconds.
+Stops a layer, at once or fading out over `fade` seconds. What only this layer moved goes back: joints to the rest pose, entities to where they were.
 
 ```lua
 Animation.Stop(hero, "Arms", 0.3)

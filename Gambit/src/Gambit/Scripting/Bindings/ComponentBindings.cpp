@@ -990,7 +990,7 @@ namespace Gambit
 			sol::state_view& lua = context.GetLua();
 
 			sol::usertype<ScriptComponentRef> component =
-				lua.new_usertype<ScriptComponentRef>("ComponentProxy", sol::no_constructor);
+				context.NewType<ScriptComponentRef>("ComponentProxy", sol::no_constructor);
 			component[sol::meta_function::index] = &IndexComponent;
 			component[sol::meta_function::new_index] = &NewIndexComponent;
 			component[sol::meta_function::equal_to] =
@@ -1002,14 +1002,14 @@ namespace Gambit
 			};
 
 			sol::usertype<ScriptStructRef> structure =
-				lua.new_usertype<ScriptStructRef>("StructProxy", sol::no_constructor);
+				context.NewType<ScriptStructRef>("StructProxy", sol::no_constructor);
 			structure[sol::meta_function::index] = &IndexStruct;
 			structure[sol::meta_function::new_index] = &NewIndexStruct;
 			structure[sol::meta_function::to_string] = [](const ScriptStructRef& self) {
 				return std::format("Struct({})", ResolveField(*self.Binding).Type.Name);
 			};
 
-			sol::usertype<ScriptArrayRef> array = lua.new_usertype<ScriptArrayRef>("ArrayProxy", sol::no_constructor);
+			sol::usertype<ScriptArrayRef> array = context.NewType<ScriptArrayRef>("ArrayProxy", sol::no_constructor);
 			array[sol::meta_function::index] = &IndexArray;
 			array[sol::meta_function::new_index] = &NewIndexArray;
 			array[sol::meta_function::length] = &ArrayLength;

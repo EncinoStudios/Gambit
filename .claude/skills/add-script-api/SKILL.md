@@ -5,7 +5,7 @@ description: Add or change a function, type, constant or event of Gambit's Lua s
 
 # Add to the Lua API
 
-Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091.
+Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091, D-129.
 
 ## 1. Bind it
 
@@ -14,6 +14,9 @@ Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091.
 - Export one `Register<Module>ScriptApi(ApiRegistry&)` that calls `registry.RegisterBinder(name, fn)` and documents
   every name; call it from `RegisterEngineScriptApi` (`Scripting/EngineScriptApi.cpp`), after what it depends on.
 - The binder runs once per Lua state: capture the `ScriptEngine*`, never a `World` or entity pointer.
+- Make types with `context.NewType<T>(name, ...)`, not with sol2's `new_usertype`. After the binders have run, the engine
+  replaces every documented function and method by one that refuses more arguments than the signature has (D-129): a binder that
+  compares or keeps its functions does so in `context.WhenBound`. A constructor (`sol::call_constructor`) counts its own.
 
 Rules that keep scripts safe (each has bitten us):
 

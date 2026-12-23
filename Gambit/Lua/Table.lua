@@ -25,7 +25,10 @@ end
 
 -- Table.Copy(t): a deep copy of `t`. Nested tables are copied too (a table that appears twice, or contains itself, is
 -- copied once); other values are shared. The copies keep the metatables of the originals.
-function Table.Copy(t)
+function Table.Copy(t, ...)
+	if ... ~= nil then
+		error("Table.Copy: takes at most 1 argument", 2)
+	end
 	if type(t) ~= "table" then
 		error("Table.Copy: expected a table, got " .. type(t), 2)
 	end
@@ -33,7 +36,10 @@ function Table.Copy(t)
 end
 
 -- Table.Keys(t): the keys of `t` as an array, in SortedPairs order.
-function Table.Keys(t)
+function Table.Keys(t, ...)
+	if ... ~= nil then
+		error("Table.Keys: takes at most 1 argument", 2)
+	end
 	if type(t) ~= "table" then
 		error("Table.Keys: expected a table, got " .. type(t), 2)
 	end
@@ -45,7 +51,10 @@ function Table.Keys(t)
 end
 
 -- Table.Count(t): the number of entries of `t` (all keys, not only the sequence that `#` counts).
-function Table.Count(t)
+function Table.Count(t, ...)
+	if ... ~= nil then
+		error("Table.Count: takes at most 1 argument", 2)
+	end
 	if type(t) ~= "table" then
 		error("Table.Count: expected a table, got " .. type(t), 2)
 	end

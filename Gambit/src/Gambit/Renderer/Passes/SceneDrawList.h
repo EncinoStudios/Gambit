@@ -23,6 +23,7 @@ namespace Gambit
 		Gpu::DrawConstants Constants;
 		AABB Bounds;           // in world space
 		bool Mirrored = false; // the transform flips the winding (negative determinant)
+		bool Skinned = false;  // posed by the joint matrices from Constants.JointOffset
 		float Distance = 0.0f; // from the eye to the center of the world bounds
 		uint32_t Order = 0;    // position in the scene, the last tie breaker of sorting
 	};

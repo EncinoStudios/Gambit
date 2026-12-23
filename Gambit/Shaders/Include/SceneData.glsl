@@ -66,6 +66,10 @@ layout(push_constant) uniform DrawConstants
 	// receives shadows, NormalMatrix[2].w is 1 when ambient occlusion applies (not to blended surfaces, which the
 	// depth prepass does not hold).
 	vec4 NormalMatrix[3];
+	uint JointOffset; // skinned draws: where their joint matrices start (Skinning.glsl)
+	uint DrawPadding0;
+	uint DrawPadding1;
+	uint DrawPadding2;
 } u_Draw;
 
 mat3 GetNormalMatrix()

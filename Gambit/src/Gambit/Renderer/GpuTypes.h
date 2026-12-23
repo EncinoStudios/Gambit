@@ -56,8 +56,18 @@ namespace Gambit::Gpu
 		glm::mat4 Model{ 1.0f };
 		glm::vec4 NormalMatrix[3] = { glm::vec4(1.0f, 0.0f, 0.0f, 1.0f), glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
 			                          glm::vec4(0.0f, 0.0f, 1.0f, 0.0f) };
+		uint32_t JointOffset = 0; // skinned draws: the first of their matrices in the joint palette
+		uint32_t Padding[3] = {};
 	};
-	static_assert(sizeof(DrawConstants) == 112);
+	static_assert(sizeof(DrawConstants) == 128); // what every Vulkan device can push
+
+	// Push constants of a shadow caster.
+	struct ShadowDrawConstants
+	{
+		glm::mat4 ClipFromModel{ 1.0f };
+		uint32_t JointOffset = 0;
+	};
+	static_assert(sizeof(ShadowDrawConstants) == 68);
 
 	// Set 2, binding 0: the shadows of the view.
 	struct ShadowConstants
@@ -116,6 +126,10 @@ namespace Gambit::Gpu
 	inline constexpr uint32_t EnvironmentCubeSlot = 3;
 	inline constexpr uint32_t BrdfLutSlot = 4;
 	inline constexpr uint32_t EnvironmentSamplerSlot = 5;
+	inline constexpr uint32_t JointPaletteSlot = 6; // the joint matrices of skinned draws
+	// The shadow pass's set 0 holds its push constants and the joint matrices.
+	inline constexpr uint32_t ShadowDrawConstantsSlot = 0;
+	inline constexpr uint32_t ShadowJointPaletteSlot = 1;
 	inline constexpr uint32_t MaterialConstantsSlot = 0;
 	// Texture n of a material (base color, metallic-roughness, normal, occlusion, emissive) is at 1 + 2n, its sampler
 	// at 2 + 2n.
@@ -139,6 +153,14 @@ namespace Gambit::Gpu
 		glm::vec4 Color{ 1.0f };
 	};
 	static_assert(sizeof(VertexAttributes) == 60);
+
+	// The third stream of skinned meshes.
+	struct SkinVertex
+	{
+		glm::u16vec4 Joints{ 0 };
+		glm::vec4 Weights{ 0.0f };
+	};
+	static_assert(sizeof(SkinVertex) == 24);
 
 	// Vertex of the debug line pass.
 	struct LineVertex

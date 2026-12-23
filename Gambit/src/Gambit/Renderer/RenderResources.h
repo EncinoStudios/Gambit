@@ -40,12 +40,15 @@ namespace Gambit
 	};
 
 	// A mesh on the GPU: positions in one vertex buffer, the other attributes interleaved in a second
-	// (Gpu::VertexAttributes, missing streams filled with neutral values), 32-bit indices.
+	// (Gpu::VertexAttributes, missing streams filled with neutral values), 32-bit indices. Skinned meshes have joints
+	// and weights in a third (Gpu::SkinVertex) and keep what posing them needs.
 	struct GpuMesh
 	{
 		nvrhi::BufferHandle Positions;
 		nvrhi::BufferHandle Attributes;
 		nvrhi::BufferHandle Indices;
+		nvrhi::BufferHandle SkinVertices; // null for meshes without a skin
+		std::optional<MeshSkin> Skin;
 		std::vector<Submesh> Submeshes;
 		std::vector<AssetHandle> Materials;
 		AABB Bounds;

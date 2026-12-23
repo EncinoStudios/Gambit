@@ -193,10 +193,22 @@ namespace Gambit
 		void BuildDrawList(
 			const RenderScene& scene, const RenderView& view, float alpha, const Frustum& frustum, bool collectBounds,
 			SceneRenderStats& stats);
+		// One posed skinned mesh of the frame: its joint matrices in m_Palette and the box they can put it in.
+		struct PosedMesh
+		{
+			uint32_t JointOffset = 0;
+			AABB Bounds; // in the animator's space
+		};
 		void AddMesh(
 			AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
 			std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows,
-			const RenderView& view, const Frustum& frustum, bool collectBounds, SceneRenderStats& stats);
+			const RenderView& view, const Frustum& frustum, bool collectBounds, SceneRenderStats& stats,
+			const PosedMesh* posed = nullptr);
+		// Appends the joint matrices of a skinned mesh in the pose at `alpha` (without a pose of its skeleton: its
+		// rest pose) to m_Palette. Nullopt when its skeleton does not load: the mesh is then drawn as it is bound.
+		[[nodiscard]] std::optional<PosedMesh> PoseMesh(const RenderPose* pose, const GpuMesh& mesh, float alpha);
+		// Puts m_Palette into the joint buffer, which grows as needed, and binds it for the passes.
+		[[nodiscard]] Result<void> PrepareJointPalette();
 		// The shadow maps of the view: what is in them, and the constants and slices the shaders sample them with.
 		struct ShadowFrame
 		{
@@ -244,6 +256,7 @@ namespace Gambit
 		nvrhi::SamplerHandle m_ShadowSampler;
 		nvrhi::BufferHandle m_FrameConstants;
 		nvrhi::BufferHandle m_LightBuffer;
+		nvrhi::BufferHandle m_JointBuffer; // the joint matrices of the frame's skinned draws
 		nvrhi::BindingSetHandle m_FrameBindingSet;
 		nvrhi::ITexture* m_BoundCube = nullptr; // the cubemap of m_FrameBindingSet, which keeps it alive
 		nvrhi::TextureHandle m_BrdfLut;
@@ -269,6 +282,7 @@ namespace Gambit
 		std::vector<AABB> m_Bounds;
 		std::vector<DrawCommand> m_Casters; // opaque and masked, sorted like the view's
 		std::vector<AABB> m_CasterBounds;   // of m_Casters
+		std::vector<glm::mat4> m_Palette;   // of m_Draws and m_Casters
 		DebugDrawList m_ShapeLines;
 		std::vector<DebugLine> m_Lines;
 		uint32_t m_NextOrder = 0;

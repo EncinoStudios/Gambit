@@ -2,6 +2,7 @@
 
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
+#include "Gambit/Animation/AnimationControl.h"
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Renderer/EnvironmentMap.h"
@@ -118,6 +119,7 @@ namespace Gambit
 				const std::vector<Entity> children = world.GetChildren(entity);
 				pending.insert(pending.end(), children.begin(), children.end());
 				m_PreviousTransforms.erase(entity.GetUUID());
+				m_PreviousPoses.erase(entity.GetUUID());
 				if (entity.HasComponent<CameraComponent>())
 				{
 					m_CameraEpochs[entity.GetUUID()] = NextHistoryEpoch();
@@ -162,6 +164,41 @@ namespace Gambit
 			                            epoch != m_CameraEpochs.end() ? epoch->second : 0 });
 		}
 		m_CameraEpochs = std::move(cameraEpochs);
+		// The poses that skinned meshes need, one per animator.
+		std::unordered_map<UUID, int32_t> poses; // lookups only
+		std::unordered_map<UUID, std::vector<JointPose>> currentPoses;
+		const auto extractPose = [&](UUID animatorId) -> int32_t {
+			if (const auto found = poses.find(animatorId); found != poses.end())
+			{
+				return found->second;
+			}
+			const Entity animator = world.TryGetEntity(animatorId);
+			const AnimatorComponent* component = animator ? animator.TryGetComponent<AnimatorComponent>() : nullptr;
+			const WorldTransformComponent* transform =
+				animator ? animator.TryGetComponent<WorldTransformComponent>() : nullptr;
+			if (component == nullptr || transform == nullptr)
+			{
+				return -1;
+			}
+			RenderPose pose;
+			pose.Animator = animatorId;
+			pose.Skeleton = component->Skeleton;
+			pose.Transform = makeTransform(animatorId, transform->Matrix);
+			if (const PoseComponent* state = animator.TryGetComponent<PoseComponent>();
+			    state != nullptr && state->Skeleton == component->Skeleton)
+			{
+				pose.Current = ReadPose(*state, state->Translations.size());
+			}
+			const auto previous = m_PreviousPoses.find(animatorId);
+			pose.Previous = previous != m_PreviousPoses.end() && previous->second.size() == pose.Current.size()
+				? previous->second
+				: pose.Current;
+			currentPoses.emplace(animatorId, pose.Current);
+			const auto index = static_cast<int32_t>(m_Scene.Poses.size());
+			m_Scene.Poses.push_back(std::move(pose));
+			poses.emplace(animatorId, index);
+			return index;
+		};
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())
 		{
@@ -177,6 +214,10 @@ namespace Gambit
 			item.MaterialOverrides = renderer.MaterialOverrides;
 			item.CastShadows = renderer.CastShadows;
 			item.ReceiveShadows = renderer.ReceiveShadows;
+			if (const auto* skinned = world.GetRegistry().try_get<SkinnedMeshComponent>(handle))
+			{
+				item.Pose = extractPose(skinned->Animator);
+			}
 			m_Scene.DrawItems.push_back(std::move(item));
 		}
 		for (auto [handle, id, transform, light] :
@@ -204,12 +245,14 @@ namespace Gambit
 		m_Scene.DebugLines = m_DebugDraw.GetLines();
 		m_DebugDraw.Advance(timeStep.GetSeconds());
 		m_PreviousTransforms = std::move(current);
+		m_PreviousPoses = std::move(currentPoses);
 		m_PreviousTime = m_Scene.Time;
 	}
 
 	void RenderExtractionSystem::ResetHistory()
 	{
 		m_PreviousTransforms.clear();
+		m_PreviousPoses.clear();
 		m_PreviousTime.reset();
 		m_Snaps.clear();
 		m_HistoryEpoch = NextHistoryEpoch();

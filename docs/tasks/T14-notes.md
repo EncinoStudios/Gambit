@@ -10,7 +10,10 @@
 3. [done] `AnimationSystem`, `BoneAttachmentSystem`, `AnimationControl` (the C++ side of the Lua API), events, root motion,
    node clips, overrides; `AttachAnimation` in `CreateSimulationWorld`. Tests: `AnimationSystemTests.cpp`,
    `AnimationTimeTests.cpp`. Decisions D-124, D-125.
-4. [ ] GPU skinning
+4. [done] GPU skinning (skinned vertex shader variants, joint palette buffer, pose extraction and interpolation, bounds
+   from the pose). Tests `SkinningRenderTests.cpp`: GPU image equals a CPU-skinned reference mesh with shadows (also
+   halfway between two ticks); golden `GambitTests/Golden/SkinnedRigWalkWave.png` shows the block humanoid mid-stride
+   with its right arm raised, on a ground plane with its shadow falling back and to the left.
 5. [ ] Tweens
 6. [ ] Lua API, FeatureTest, guide, scale test
 

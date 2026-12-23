@@ -304,7 +304,18 @@ namespace Gambit
 		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions");
 		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes");
 		result.Indices = makeBuffer(mesh.Indices.size() * sizeof(uint32_t), true, "indices");
-		if (!result.Positions || !result.Attributes || !result.Indices)
+		std::vector<Gpu::SkinVertex> skin;
+		if (mesh.Skin)
+		{
+			skin.resize(vertexCount);
+			for (size_t vertex = 0; vertex < vertexCount; ++vertex)
+			{
+				skin[vertex] = { mesh.Joints[vertex], mesh.Weights[vertex] };
+			}
+			result.SkinVertices = makeBuffer(vertexCount * sizeof(Gpu::SkinVertex), false, "skin");
+			result.Skin = mesh.Skin;
+		}
+		if (!result.Positions || !result.Attributes || !result.Indices || (mesh.Skin && !result.SkinVertices))
 		{
 			return Error::Format("NVRHI could not create the buffers of '{}' (see the log)", debugName);
 		}
@@ -316,6 +327,10 @@ namespace Gambit
 		Result<void> uploaded = Upload([&](nvrhi::ICommandList& commandList) -> Result<void> {
 			commandList.writeBuffer(result.Positions, mesh.Positions.data(), vertexCount * sizeof(glm::vec3));
 			commandList.writeBuffer(result.Attributes, attributes.data(), vertexCount * sizeof(Gpu::VertexAttributes));
+			if (result.SkinVertices)
+			{
+				commandList.writeBuffer(result.SkinVertices, skin.data(), skin.size() * sizeof(Gpu::SkinVertex));
+			}
 			commandList.writeBuffer(result.Indices, mesh.Indices.data(), mesh.Indices.size() * sizeof(uint32_t));
 			return {};
 		});

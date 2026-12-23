@@ -69,6 +69,19 @@ namespace Gambit
 		const std::array depthAttributes = { position, normal, uv0, color };
 		m_ForwardInputLayout = CreateInputLayout(forwardAttributes, "PBR.vert");
 		m_DepthInputLayout = CreateInputLayout(depthAttributes, "DepthPrepass.vert");
+
+		// Skinned meshes add joints and weights (stream 2) after them.
+		const auto skinned = [](std::span<const nvrhi::VertexAttributeDesc> attributes) {
+			constexpr uint32_t SkinStride = sizeof(Gpu::SkinVertex);
+			std::vector<nvrhi::VertexAttributeDesc> result(attributes.begin(), attributes.end());
+			result.push_back(
+				Attribute("JOINTS", nvrhi::Format::RGBA16_UINT, 2, offsetof(Gpu::SkinVertex, Joints), SkinStride));
+			result.push_back(
+				Attribute("WEIGHTS", nvrhi::Format::RGBA32_FLOAT, 2, offsetof(Gpu::SkinVertex, Weights), SkinStride));
+			return result;
+		};
+		m_SkinnedForwardInputLayout = CreateInputLayout(skinned(forwardAttributes), "PBRSkinned.vert");
+		m_SkinnedDepthInputLayout = CreateInputLayout(skinned(depthAttributes), "DepthPrepassSkinned.vert");
 	}
 
 	nvrhi::InputLayoutHandle
@@ -92,10 +105,10 @@ namespace Gambit
 		return alpha == AlphaMode::Mask ? MeshPass::DepthMasked : MeshPass::DepthOpaque;
 	}
 
-	Result<nvrhi::IGraphicsPipeline*>
-	MeshPipelines::Get(MeshPass pass, bool doubleSided, bool mirrored, const nvrhi::FramebufferInfo& framebuffer)
+	Result<nvrhi::IGraphicsPipeline*> MeshPipelines::Get(
+		MeshPass pass, bool doubleSided, bool mirrored, bool skinned, const nvrhi::FramebufferInfo& framebuffer)
 	{
-		CachedPipeline& cached = m_Pipelines[std::make_tuple(pass, doubleSided, mirrored)];
+		CachedPipeline& cached = m_Pipelines[std::make_tuple(pass, doubleSided, mirrored, skinned)];
 		if (cached.Pipeline)
 		{
 			if (cached.Framebuffer != framebuffer)
@@ -108,14 +121,21 @@ namespace Gambit
 		}
 		const bool depthOnly = pass == MeshPass::DepthOpaque || pass == MeshPass::DepthMasked;
 		ShaderCache& shaders = m_Device.GetShaderCache();
-		Result<nvrhi::ShaderHandle> vertexShader = shaders.Get(depthOnly ? "DepthPrepass.vert" : "PBR.vert");
+		std::string_view vertexShaderName = skinned ? "PBRSkinned.vert" : "PBR.vert";
+		if (depthOnly)
+		{
+			vertexShaderName = skinned ? "DepthPrepassSkinned.vert" : "DepthPrepass.vert";
+		}
+		Result<nvrhi::ShaderHandle> vertexShader = shaders.Get(vertexShaderName);
 		if (!vertexShader)
 		{
 			return vertexShader.GetError();
 		}
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.setPrimType(nvrhi::PrimitiveType::TriangleList)
-			.setInputLayout(depthOnly ? m_DepthInputLayout : m_ForwardInputLayout)
+			.setInputLayout(
+				depthOnly ? (skinned ? m_SkinnedDepthInputLayout : m_DepthInputLayout)
+						  : (skinned ? m_SkinnedForwardInputLayout : m_ForwardInputLayout))
 			.setVertexShader(*vertexShader)
 			.addBindingLayout(m_FrameLayout)
 			.addBindingLayout(m_MaterialLayout);
@@ -175,7 +195,7 @@ namespace Gambit
 		nvrhi::IBindingSet* frameBindingSet, nvrhi::IBindingSet* lightingBindingSet)
 	{
 		Result<nvrhi::IGraphicsPipeline*> pipeline =
-			Get(pass, draw.Material->DoubleSided, draw.Mirrored, framebuffer->getFramebufferInfo());
+			Get(pass, draw.Material->DoubleSided, draw.Mirrored, draw.Skinned, framebuffer->getFramebufferInfo());
 		if (!pipeline)
 		{
 			return pipeline.GetError();
@@ -195,6 +215,11 @@ namespace Gambit
 		                            .setBuffer(draw.Mesh->Indices)
 		                            .setFormat(nvrhi::Format::R32_UINT)
 		                            .setOffset(0));
+		if (draw.Skinned)
+		{
+			state.addVertexBuffer(
+				nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->SkinVertices).setSlot(2).setOffset(0));
+		}
 		if (pass == MeshPass::ForwardOpaque || pass == MeshPass::ForwardBlend)
 		{
 			state.addBindingSet(lightingBindingSet);
@@ -207,12 +232,13 @@ namespace Gambit
 		nvrhi::IFramebuffer* framebuffer, nvrhi::IBindingSet* frameBindingSet, nvrhi::IBindingSet* lightingBindingSet)
 	{
 		uint64_t triangles = 0;
-		std::optional<std::tuple<MeshPass, bool, bool, const GpuMaterial*, const GpuMesh*>> current;
+		std::optional<std::tuple<MeshPass, bool, bool, bool, const GpuMaterial*, const GpuMesh*>> current;
 		for (const DrawCommand& draw : draws)
 		{
 			const MeshPass pass = depthPass ? MeshPipelines::GetDepthPass(draw.Material->Alpha)
 											: MeshPipelines::GetForwardPass(draw.Material->Alpha);
-			const auto key = std::make_tuple(pass, draw.Material->DoubleSided, draw.Mirrored, draw.Material, draw.Mesh);
+			const auto key = std::make_tuple(
+				pass, draw.Material->DoubleSided, draw.Mirrored, draw.Skinned, draw.Material, draw.Mesh);
 			if (current != key)
 			{
 				nvrhi::GraphicsState state;

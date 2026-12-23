@@ -59,6 +59,7 @@ namespace Gambit
 		Cameras.clear();
 		Post.reset();
 		DrawItems.clear();
+		Poses.clear();
 		DirectionalLights.clear();
 		PointLights.clear();
 		SpotLights.clear();

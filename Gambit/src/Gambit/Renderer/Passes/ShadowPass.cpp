@@ -20,6 +20,15 @@ namespace Gambit
 				.setOffset(offset)
 				.setElementStride(stride);
 		}
+
+		const char* GetVertexShaderName(bool masked, bool skinned)
+		{
+			if (masked)
+			{
+				return skinned ? "ShadowDepthMaskedSkinned.vert" : "ShadowDepthMasked.vert";
+			}
+			return skinned ? "ShadowDepthSkinned.vert" : "ShadowDepth.vert";
+		}
 	}
 
 	ShadowPass::ShadowPass(GraphicsDevice& device, nvrhi::IBindingLayout* materialLayout)
@@ -28,30 +37,48 @@ namespace Gambit
 		Result<nvrhi::BindingLayoutHandle> layout = CreateBindingLayout(
 			device,
 			MakeBindingLayoutDesc(
-				nvrhi::ShaderType::Vertex, 0, { nvrhi::BindingLayoutItem::PushConstants(0, sizeof(glm::mat4)) }));
+				nvrhi::ShaderType::Vertex, 0,
+				{ nvrhi::BindingLayoutItem::PushConstants(
+					  Gpu::ShadowDrawConstantsSlot, sizeof(Gpu::ShadowDrawConstants)),
+		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::ShadowJointPaletteSlot) }));
 		GB_CORE_VERIFY(layout.HasValue(), "{}", layout.GetError().Message);
 		m_PushLayout = *layout;
-		Result<nvrhi::BindingSetHandle> bindings =
-			CreateBindingSet(device, m_PushLayout, { nvrhi::BindingSetItem::PushConstants(0, sizeof(glm::mat4)) });
-		GB_CORE_VERIFY(bindings.HasValue(), "{}", bindings.GetError().Message);
-		m_PushBindings = *bindings;
 
 		constexpr uint32_t Stride = sizeof(Gpu::VertexAttributes);
-		const std::array attributes = {
-			Attribute("POSITION", nvrhi::Format::RGB32_FLOAT, 0, 0, sizeof(glm::vec3)),
-			Attribute("TEXCOORD0", nvrhi::Format::RG32_FLOAT, 1, offsetof(Gpu::VertexAttributes, UV0), Stride),
-			Attribute("COLOR", nvrhi::Format::RGBA32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Color), Stride),
-		};
-		const auto createInputLayout = [&](uint32_t count, const char* shaderName) {
+		constexpr uint32_t SkinStride = sizeof(Gpu::SkinVertex);
+		const auto createInputLayout = [&](bool masked, bool skinned, const char* shaderName) {
+			std::vector attributes = { Attribute("POSITION", nvrhi::Format::RGB32_FLOAT, 0, 0, sizeof(glm::vec3)) };
+			if (masked)
+			{
+				attributes.push_back(
+					Attribute("TEXCOORD0", nvrhi::Format::RG32_FLOAT, 1, offsetof(Gpu::VertexAttributes, UV0), Stride));
+				attributes.push_back(
+					Attribute("COLOR", nvrhi::Format::RGBA32_FLOAT, 1, offsetof(Gpu::VertexAttributes, Color), Stride));
+			}
+			if (skinned)
+			{
+				// The stream after the last one in use.
+				const uint32_t stream = masked ? 2 : 1;
+				attributes.push_back(Attribute(
+					"JOINTS", nvrhi::Format::RGBA16_UINT, stream, offsetof(Gpu::SkinVertex, Joints), SkinStride));
+				attributes.push_back(Attribute(
+					"WEIGHTS", nvrhi::Format::RGBA32_FLOAT, stream, offsetof(Gpu::SkinVertex, Weights), SkinStride));
+			}
 			Result<nvrhi::ShaderHandle> shader = device.GetShaderCache().Get(shaderName);
 			GB_CORE_VERIFY(shader.HasValue(), "{}", shader.GetError().Message);
-			nvrhi::InputLayoutHandle inputLayout =
-				device.GetNvrhiDevice()->createInputLayout(attributes.data(), count, *shader);
+			nvrhi::InputLayoutHandle inputLayout = device.GetNvrhiDevice()->createInputLayout(
+				attributes.data(), static_cast<uint32_t>(attributes.size()), *shader);
 			GB_CORE_VERIFY(inputLayout != nullptr, "NVRHI could not create the input layout of {}", shaderName);
 			return inputLayout;
 		};
-		m_OpaqueInputLayout = createInputLayout(1, "ShadowDepth.vert");
-		m_MaskedInputLayout = createInputLayout(3, "ShadowDepthMasked.vert");
+		for (const bool masked : { false, true })
+		{
+			for (const bool skinned : { false, true })
+			{
+				m_InputLayouts[masked][skinned] =
+					createInputLayout(masked, skinned, GetVertexShaderName(masked, skinned));
+			}
+		}
 
 		// Something to bind where no shadow is drawn (the shaders do not sample it then).
 		Result<Ref<Maps>> none = CreateMaps(false, 1, 1, nvrhi::Format::D32);
@@ -151,24 +178,25 @@ namespace Gambit
 		return {};
 	}
 
-	Result<nvrhi::IGraphicsPipeline*> ShadowPass::GetPipeline(bool masked, const nvrhi::FramebufferInfo& info)
+	Result<nvrhi::IGraphicsPipeline*>
+	ShadowPass::GetPipeline(bool masked, bool skinned, const nvrhi::FramebufferInfo& info)
 	{
 		for (const Pipeline& pipeline : m_Pipelines)
 		{
-			if (pipeline.Masked == masked && pipeline.Framebuffer == info)
+			if (pipeline.Masked == masked && pipeline.Skinned == skinned && pipeline.Framebuffer == info)
 			{
 				return pipeline.Handle.Get();
 			}
 		}
 		ShaderCache& shaders = m_Device.GetShaderCache();
-		Result<nvrhi::ShaderHandle> vertex = shaders.Get(masked ? "ShadowDepthMasked.vert" : "ShadowDepth.vert");
+		Result<nvrhi::ShaderHandle> vertex = shaders.Get(GetVertexShaderName(masked, skinned));
 		if (!vertex)
 		{
 			return vertex.GetError();
 		}
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.setPrimType(nvrhi::PrimitiveType::TriangleList)
-			.setInputLayout(masked ? m_MaskedInputLayout : m_OpaqueInputLayout)
+			.setInputLayout(m_InputLayouts[masked][skinned])
 			.setVertexShader(*vertex)
 			.addBindingLayout(m_PushLayout);
 		if (masked)
@@ -189,8 +217,27 @@ namespace Gambit
 		{
 			return Error("NVRHI could not create a shadow pipeline (see the log)");
 		}
-		m_Pipelines.push_back({ info, masked, handle });
+		m_Pipelines.push_back({ info, masked, skinned, handle });
 		return handle.Get();
+	}
+
+	Result<void> ShadowPass::SetJointPalette(nvrhi::IBuffer* palette)
+	{
+		if (palette == m_Palette)
+		{
+			return {};
+		}
+		Result<nvrhi::BindingSetHandle> bindings = CreateBindingSet(
+			m_Device, m_PushLayout,
+			{ nvrhi::BindingSetItem::PushConstants(Gpu::ShadowDrawConstantsSlot, sizeof(Gpu::ShadowDrawConstants)),
+		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::ShadowJointPaletteSlot, palette) });
+		if (!bindings)
+		{
+			return bindings.GetError();
+		}
+		m_PushBindings = *bindings;
+		m_Palette = palette;
+		return {};
 	}
 
 	Result<uint32_t> ShadowPass::Execute(
@@ -209,15 +256,15 @@ namespace Gambit
 				target.Texture, nvrhi::TextureSubresourceSet(0, 1, map.Layer, 1), true, 0.0f, false, 0);
 			const nvrhi::FramebufferInfoEx& info = framebuffer->getFramebufferInfo();
 			// The state only changes with the mesh and, for masked casters, the material.
-			std::optional<std::pair<const GpuMesh*, const GpuMaterial*>> current;
+			std::optional<std::tuple<const GpuMesh*, const GpuMaterial*, bool>> current;
 			for (const uint32_t index : map.Casters)
 			{
 				const DrawCommand& draw = casters[index];
 				const bool masked = draw.Material->Alpha == AlphaMode::Mask;
-				const auto key = std::make_pair(draw.Mesh, masked ? draw.Material : nullptr);
+				const auto key = std::make_tuple(draw.Mesh, masked ? draw.Material : nullptr, draw.Skinned);
 				if (current != key)
 				{
-					Result<nvrhi::IGraphicsPipeline*> pipeline = GetPipeline(masked, info);
+					Result<nvrhi::IGraphicsPipeline*> pipeline = GetPipeline(masked, draw.Skinned, info);
 					if (!pipeline)
 					{
 						return pipeline.GetError();
@@ -241,11 +288,19 @@ namespace Gambit
 							.addVertexBuffer(
 								nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Attributes).setSlot(1).setOffset(0));
 					}
+					if (draw.Skinned)
+					{
+						state.addVertexBuffer(nvrhi::VertexBufferBinding()
+						                          .setBuffer(draw.Mesh->SkinVertices)
+						                          .setSlot(masked ? 2 : 1)
+						                          .setOffset(0));
+					}
 					commandList.setGraphicsState(state);
 					current = key;
 				}
-				const glm::mat4 clipFromModel = map.WorldToShadow * draw.Constants.Model;
-				commandList.setPushConstants(&clipFromModel, sizeof(clipFromModel));
+				const Gpu::ShadowDrawConstants constants{ map.WorldToShadow * draw.Constants.Model,
+					                                      draw.Constants.JointOffset };
+				commandList.setPushConstants(&constants, sizeof(constants));
 				const Submesh& submesh = draw.Mesh->Submeshes[draw.SubmeshIndex];
 				commandList.drawIndexed(
 					nvrhi::DrawArguments().setVertexCount(submesh.IndexCount).setStartIndexLocation(submesh.BaseIndex));

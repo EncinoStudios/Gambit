@@ -27,10 +27,10 @@ namespace Gambit
 	};
 
 	// The graphics pipelines of the scene passes: every combination of pass, culling (double-sided materials draw back
-	// faces) and winding (mirrored transforms) is made on first use, for the view targets' fixed formats (asking for
-	// one with another kind of framebuffer is an error). Meshes are
-	// counter-clockwise (glTF); every pipeline uses the binding layouts of set 0 (frame) and set 1 (material) and the
-	// vertex streams of GpuMesh; the forward passes use set 2 (lighting) too.
+	// faces), winding (mirrored transforms) and skinning is made on first use, for the view targets' fixed formats
+	// (asking for one with another kind of framebuffer is an error). Meshes are counter-clockwise (glTF); every
+	// pipeline uses the binding layouts of set 0 (frame) and set 1 (material) and the vertex streams of GpuMesh; the
+	// forward passes use set 2 (lighting) too.
 	class MeshPipelines
 	{
 	public:
@@ -39,7 +39,7 @@ namespace Gambit
 			nvrhi::IBindingLayout* lightingLayout);
 
 		[[nodiscard]] Result<nvrhi::IGraphicsPipeline*>
-		Get(MeshPass pass, bool doubleSided, bool mirrored, const nvrhi::FramebufferInfo& framebuffer);
+		Get(MeshPass pass, bool doubleSided, bool mirrored, bool skinned, const nvrhi::FramebufferInfo& framebuffer);
 
 		// The pass of a material in the forward pass and in the depth prepass (blended materials have none).
 		[[nodiscard]] static MeshPass GetForwardPass(AlphaMode alpha) noexcept;
@@ -61,12 +61,14 @@ namespace Gambit
 		nvrhi::BindingLayoutHandle m_LightingLayout;
 		nvrhi::InputLayoutHandle m_ForwardInputLayout;
 		nvrhi::InputLayoutHandle m_DepthInputLayout;
+		nvrhi::InputLayoutHandle m_SkinnedForwardInputLayout;
+		nvrhi::InputLayoutHandle m_SkinnedDepthInputLayout;
 		struct CachedPipeline
 		{
 			nvrhi::FramebufferInfo Framebuffer; // what it was made for
 			nvrhi::GraphicsPipelineHandle Pipeline;
 		};
-		std::map<std::tuple<MeshPass, bool, bool>, CachedPipeline> m_Pipelines;
+		std::map<std::tuple<MeshPass, bool, bool, bool>, CachedPipeline> m_Pipelines;
 	};
 
 	// Records draw commands: sets the state only when the pipeline, the material or the mesh changes, then the push

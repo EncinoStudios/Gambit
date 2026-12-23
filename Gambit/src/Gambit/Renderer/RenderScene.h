@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Gambit/Animation/Pose.h"
 #include "Gambit/Asset/AssetType.h"
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Math/Math.h"
@@ -48,6 +49,19 @@ namespace Gambit
 		std::vector<AssetHandle> MaterialOverrides;
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
+		int32_t Pose = -1; // into RenderScene::Poses: a SkinnedMesh posed by that animator
+	};
+
+	// The pose of an animator that skinned meshes are drawn with (D-116): its joint locals of the previous and of the
+	// current tick, empty while it has no pose (the rest pose is drawn). The vertices are in the space of the
+	// animator's entity.
+	struct RenderPose
+	{
+		UUID Animator;
+		AssetHandle Skeleton;
+		RenderTransform Transform; // the animator's entity to world
+		std::vector<JointPose> Previous;
+		std::vector<JointPose> Current;
 	};
 
 	struct RenderDirectionalLight
@@ -87,6 +101,7 @@ namespace Gambit
 	{
 		std::vector<RenderCamera> Cameras;
 		std::vector<RenderDrawItem> DrawItems;
+		std::vector<RenderPose> Poses; // of the animators that draw items name
 		std::vector<RenderDirectionalLight> DirectionalLights;
 		std::vector<RenderPointLight> PointLights;
 		std::vector<RenderSpotLight> SpotLights;

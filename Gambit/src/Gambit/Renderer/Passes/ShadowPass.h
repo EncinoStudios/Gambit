@@ -52,6 +52,8 @@ namespace Gambit
 		// Chooses the maps for the next Execute, once per view and frame: those of these sizes, which are made when
 		// there are none yet (with too few layers: made again), or a single empty texel for maps that are not needed.
 		[[nodiscard]] Result<void> Prepare(const ShadowMapRequirements& requirements);
+		// The joint matrices that skinned casters read; call before the first Execute and when the buffer changes.
+		[[nodiscard]] Result<void> SetJointPalette(nvrhi::IBuffer* palette);
 		// Returns the number of draw calls.
 		[[nodiscard]] Result<uint32_t> Execute(
 			nvrhi::ICommandList& commandList, std::span<const ShadowMapDraw> maps,
@@ -77,6 +79,7 @@ namespace Gambit
 		{
 			nvrhi::FramebufferInfo Framebuffer;
 			bool Masked = false;
+			bool Skinned = false;
 			nvrhi::GraphicsPipelineHandle Handle;
 		};
 
@@ -84,14 +87,15 @@ namespace Gambit
 		CreateMaps(bool local, uint32_t resolution, uint32_t layers, nvrhi::Format format) const;
 		[[nodiscard]] Result<Ref<Maps>>
 		AcquireMaps(bool local, uint32_t resolution, uint32_t layers, nvrhi::Format format);
-		[[nodiscard]] Result<nvrhi::IGraphicsPipeline*> GetPipeline(bool masked, const nvrhi::FramebufferInfo& info);
+		[[nodiscard]] Result<nvrhi::IGraphicsPipeline*>
+		GetPipeline(bool masked, bool skinned, const nvrhi::FramebufferInfo& info);
 
 		GraphicsDevice& m_Device;
 		nvrhi::BindingLayoutHandle m_PushLayout;
 		nvrhi::BindingLayoutHandle m_MaterialLayout;
 		nvrhi::BindingSetHandle m_PushBindings;
-		nvrhi::InputLayoutHandle m_OpaqueInputLayout;
-		nvrhi::InputLayoutHandle m_MaskedInputLayout;
+		nvrhi::IBuffer* m_Palette = nullptr;           // of m_PushBindings, which keeps it alive
+		nvrhi::InputLayoutHandle m_InputLayouts[2][2]; // by masked and skinned
 		std::vector<Pipeline> m_Pipelines;
 		std::vector<Ref<Maps>> m_Maps;
 		Ref<Maps> m_NoMaps; // a single empty texel

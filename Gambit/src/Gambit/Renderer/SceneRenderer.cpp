@@ -2,6 +2,7 @@
 
 #include "Gambit/Renderer/SceneRenderer.h"
 
+#include "Gambit/Animation/Skeleton.h"
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/RHI/GraphicsDevice.h"
 #include "Gambit/RHI/PipelineUtils.h"
@@ -32,6 +33,8 @@ namespace Gambit
 		constexpr float MaxAdaptationStep = 1.0f;
 		// cd/m^2 of an environment value of 1: far beyond the surface of the sun, and finite when exposed.
 		constexpr float MaxLuminance = 1e12f;
+		// Joint matrices the joint buffer holds at least; it doubles when a frame needs more.
+		constexpr size_t MinPaletteCapacity = 256;
 
 		float BoundedEV100(float value, float fallback)
 		{
@@ -149,7 +152,8 @@ namespace Gambit
 		          nvrhi::BindingLayoutItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)),
 		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::EnvironmentCubeSlot),
 		          nvrhi::BindingLayoutItem::Texture_SRV(Gpu::BrdfLutSlot),
-		          nvrhi::BindingLayoutItem::Sampler(Gpu::EnvironmentSamplerSlot) }));
+		          nvrhi::BindingLayoutItem::Sampler(Gpu::EnvironmentSamplerSlot),
+		          nvrhi::BindingLayoutItem::StructuredBuffer_SRV(Gpu::JointPaletteSlot) }));
 		GB_CORE_VERIFY(frameLayout.HasValue(), "{}", frameLayout.GetError().Message);
 		m_FrameLayout = *frameLayout;
 
@@ -168,6 +172,13 @@ namespace Gambit
 		GB_CORE_VERIFY(
 			m_FrameConstants != nullptr && m_LightBuffer != nullptr,
 			"NVRHI could not create the scene renderer's buffers");
+		m_JointBuffer = nvrhiDevice.createBuffer(nvrhi::BufferDesc()
+		                                             .setByteSize(MinPaletteCapacity * sizeof(glm::mat4))
+		                                             .setStructStride(sizeof(glm::mat4))
+		                                             .setInitialState(nvrhi::ResourceStates::ShaderResource)
+		                                             .setKeepInitialState(true)
+		                                             .setDebugName("Joint matrices"));
+		GB_CORE_VERIFY(m_JointBuffer != nullptr, "NVRHI could not create the joint buffer");
 		m_EnvironmentSampler = nvrhiDevice.createSampler(
 			nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::ClampToEdge));
 		m_BlackCube = nvrhiDevice.createTexture(nvrhi::TextureDesc()
@@ -263,7 +274,8 @@ namespace Gambit
 		      nvrhi::BindingSetItem::PushConstants(Gpu::DrawConstantsSlot, sizeof(Gpu::DrawConstants)),
 		      nvrhi::BindingSetItem::Texture_SRV(Gpu::EnvironmentCubeSlot, cube),
 		      nvrhi::BindingSetItem::Texture_SRV(Gpu::BrdfLutSlot, m_BrdfLut),
-		      nvrhi::BindingSetItem::Sampler(Gpu::EnvironmentSamplerSlot, m_EnvironmentSampler) });
+		      nvrhi::BindingSetItem::Sampler(Gpu::EnvironmentSamplerSlot, m_EnvironmentSampler),
+		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::JointPaletteSlot, m_JointBuffer) });
 		if (!set)
 		{
 			return set.GetError();
@@ -673,10 +685,80 @@ namespace Gambit
 		}
 	}
 
+	std::optional<SceneRenderer::PosedMesh>
+	SceneRenderer::PoseMesh(const RenderPose* pose, const GpuMesh& mesh, float alpha)
+	{
+		const MeshSkin& skin = *mesh.Skin;
+		const Ref<Skeleton> skeleton = m_Assets.GetAsset<Skeleton>(skin.Skeleton);
+		if (skeleton == nullptr || skeleton->GetJointCount() != skin.InverseBind.size())
+		{
+			return std::nullopt;
+		}
+		std::vector<JointPose> locals = skeleton->GetRestPose();
+		if (pose != nullptr && pose->Skeleton == skin.Skeleton && pose->Current.size() == locals.size()
+		    && pose->Previous.size() == locals.size())
+		{
+			for (size_t joint = 0; joint < locals.size(); ++joint)
+			{
+				const JointPose& from = pose->Previous[joint];
+				const JointPose& to = pose->Current[joint];
+				locals[joint] = from == to || alpha >= 1.0f
+					? to
+					: JointPose{ glm::mix(from.Translation, to.Translation, alpha),
+					             glm::slerp(from.Rotation, to.Rotation, alpha), glm::mix(from.Scale, to.Scale, alpha) };
+			}
+		}
+		std::vector<glm::mat4> model(locals.size());
+		ComputeModelMatrices(*skeleton, locals, model);
+
+		PosedMesh posed;
+		posed.JointOffset = static_cast<uint32_t>(m_Palette.size());
+		for (size_t joint = 0; joint < model.size(); ++joint)
+		{
+			const glm::mat4& matrix = m_Palette.emplace_back(model[joint] * skin.InverseBind[joint]);
+			// A skinned vertex is a weighted mean of its joints' placements of it, each inside that joint's box.
+			if (!skin.JointBounds[joint].IsEmpty())
+			{
+				posed.Bounds.Expand(skin.JointBounds[joint].Transformed(matrix));
+			}
+		}
+		return posed;
+	}
+
+	Result<void> SceneRenderer::PrepareJointPalette()
+	{
+		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
+		const size_t needed = m_Palette.size() * sizeof(glm::mat4);
+		if (needed > m_JointBuffer->getDesc().byteSize)
+		{
+			size_t size = m_JointBuffer->getDesc().byteSize;
+			while (size < needed)
+			{
+				size *= 2;
+			}
+			nvrhi::BufferDesc desc = m_JointBuffer->getDesc();
+			desc.setByteSize(size);
+			nvrhi::BufferHandle grown = device.createBuffer(desc);
+			if (!grown)
+			{
+				return Error::Format("NVRHI could not create a joint buffer of {} bytes (see the log)", size);
+			}
+			m_JointBuffer = grown;
+			// The frame binding set holds the buffer: make it again.
+			nvrhi::ITexture* cube = m_BoundCube;
+			m_BoundCube = nullptr;
+			if (Result<void> bound = BindEnvironment(cube); !bound)
+			{
+				return bound;
+			}
+		}
+		return m_ShadowPass->SetJointPalette(m_JointBuffer);
+	}
+
 	void SceneRenderer::AddMesh(
 		AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
 		std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows, const RenderView& view,
-		const Frustum& frustum, bool collectBounds, SceneRenderStats& stats)
+		const Frustum& frustum, bool collectBounds, SceneRenderStats& stats, const PosedMesh* posed)
 	{
 		const GpuMesh* mesh = m_Resources->GetMesh(meshHandle);
 		if (mesh == nullptr)
@@ -726,13 +808,18 @@ namespace Gambit
 			// releases what nobody asks for).
 			const GpuMaterial& material = m_Resources->GetMaterial(materialHandle);
 			DrawCommand draw;
-			draw.Bounds = submesh.Bounds.Transformed(world);
+			draw.Bounds = (posed != nullptr ? posed->Bounds : submesh.Bounds).Transformed(world);
 			draw.Mesh = mesh;
 			draw.SubmeshIndex = index;
 			draw.Material = &material;
 			draw.MeshHandle = meshHandle;
 			draw.MaterialHandle = materialHandle;
 			draw.Constants = constants;
+			if (posed != nullptr)
+			{
+				draw.Skinned = true;
+				draw.Constants.JointOffset = posed->JointOffset;
+			}
 			draw.Constants.NormalMatrix[2].w = material.Alpha != AlphaMode::Blend ? 1.0f : 0.0f;
 			draw.Mirrored = determinant < 0.0f;
 			// The view-space depth of the bounds' center: the sort distance of perspective and orthographic views.
@@ -764,7 +851,10 @@ namespace Gambit
 		m_Bounds.clear();
 		m_Casters.clear();
 		m_CasterBounds.clear();
+		m_Palette.clear();
 		m_NextOrder = 0;
+		// Skinned meshes of one animator share their matrices.
+		std::map<std::pair<int32_t, AssetHandle>, std::optional<PosedMesh>> posedMeshes;
 		for (const RenderDrawItem& item : scene.DrawItems)
 		{
 			++stats.DrawItems;
@@ -788,14 +878,50 @@ namespace Gambit
 				}
 				for (const ModelNode& node : model->GetNodes())
 				{
-					if (node.Mesh.IsValid())
+					if (!node.Mesh.IsValid())
 					{
-						AddMesh(
-							node.Mesh, world * node.ModelTransform, -1, {}, item.CastShadows, item.ReceiveShadows, view,
-							frustum, collectBounds, stats);
+						continue;
 					}
+					glm::mat4 nodeWorld = world * node.ModelTransform;
+					std::optional<PosedMesh> posed;
+					if (node.Skin >= 0)
+					{
+						const GpuMesh* mesh = m_Resources->GetMesh(node.Mesh);
+						if (mesh != nullptr && mesh->Skin)
+						{
+							posed = PoseMesh(nullptr, *mesh, alpha);
+						}
+						// Skinned vertices are in the animator's space, not the node's (D-116).
+						const int32_t anchor = model->GetAnimators()[static_cast<size_t>(node.Skin)].Node;
+						nodeWorld =
+							anchor >= 0 ? world * model->GetNodes()[static_cast<size_t>(anchor)].ModelTransform : world;
+					}
+					AddMesh(
+						node.Mesh, nodeWorld, -1, {}, item.CastShadows, item.ReceiveShadows, view, frustum,
+						collectBounds, stats, posed ? &*posed : nullptr);
 				}
 				continue;
+			}
+			if (item.Pose >= 0)
+			{
+				const GpuMesh* mesh = m_Resources->GetMesh(item.Mesh);
+				if (mesh != nullptr && mesh->Skin)
+				{
+					const RenderPose& pose = scene.Poses[static_cast<size_t>(item.Pose)];
+					const auto [posed, added] = posedMeshes.try_emplace({ item.Pose, item.Mesh });
+					if (added)
+					{
+						posed->second = PoseMesh(&pose, *mesh, alpha);
+					}
+					if (posed->second)
+					{
+						AddMesh(
+							item.Mesh, pose.Transform.Interpolate(alpha), item.SubmeshIndex, item.MaterialOverrides,
+							item.CastShadows, item.ReceiveShadows, view, frustum, collectBounds, stats,
+							&*posed->second);
+						continue;
+					}
+				}
 			}
 			AddMesh(
 				item.Mesh, world, item.SubmeshIndex, item.MaterialOverrides, item.CastShadows, item.ReceiveShadows,
@@ -1019,6 +1145,10 @@ namespace Gambit
 		const Frustum frustum = Frustum::FromViewProjection(viewProjection);
 		const bool showBounds = HasFlag(view.Shapes, DebugShapes::Bounds);
 		BuildDrawList(scene, view, alpha, frustum, showBounds, stats);
+		if (Result<void> prepared = PrepareJointPalette(); !prepared)
+		{
+			return prepared.GetError();
+		}
 
 		const float exposure = ExposureFromEV100(post.Tonemap.PreExposureEV100);
 		PackedLights lights = PackLights(scene, alpha, exposure, &frustum);
@@ -1135,6 +1265,10 @@ namespace Gambit
 			if (!lights.empty())
 			{
 				commandList.writeBuffer(m_LightBuffer, lights.data(), lights.size_bytes());
+			}
+			if (!m_Palette.empty())
+			{
+				commandList.writeBuffer(m_JointBuffer, m_Palette.data(), m_Palette.size() * sizeof(glm::mat4));
 			}
 			commandList.writeBuffer(m_ShadowConstants, &shadows.Constants, sizeof(shadows.Constants));
 			if (!shadows.Slices.empty())

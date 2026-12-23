@@ -122,6 +122,8 @@ namespace Gambit
 
 		// Creates, changes and removes bodies, characters and joints to match the components.
 		void Sync(World& world);
+		// Whether a step has run: a physics world copied from a running one is up to date as it is.
+		[[nodiscard]] bool HasStepped() const noexcept;
 		// One tick of `deltaTime` seconds: Sync, the queued commands, the characters, one step of Jolt, then the
 		// results are written to the components and the events emitted.
 		void Step(World& world, float deltaTime);

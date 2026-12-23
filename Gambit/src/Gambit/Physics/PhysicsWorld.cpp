@@ -345,6 +345,11 @@ namespace Gambit
 		impl.BreakJoints(world, deltaTime / static_cast<float>(steps));
 	}
 
+	bool PhysicsWorld::HasStepped() const noexcept
+	{
+		return m_Impl->Stepped;
+	}
+
 	PhysicsCommands& PhysicsWorld::GetCommands() noexcept
 	{
 		return m_Impl->Commands;

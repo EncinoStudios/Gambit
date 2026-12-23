@@ -36,6 +36,7 @@ Every dependency is a pinned git submodule (D-003). Rules:
 | Monocypher | `Monocypher` | tag `4.0.3` | `ab2b16dd619a` | BSD-2-Clause or CC0 | wired: `monocypher::monocypher` (+ Ed25519 module) |
 | LZ4 | `lz4` | tag `v1.10.0` | `ebb370ca83af` | BSD-2-Clause (`lib/` only; the CLI programs are GPL-2.0 and are not built) | wired: `lz4::lz4` |
 | xxHash | `xxHash` | tag `v0.8.3` | `e626a72bc232` | BSD-2-Clause (library only; `xxhsum` is GPL-2.0 and is not built) | wired: `xxhash::xxhash` |
+| SMAA | `smaa` | `master` HEAD (30 commits after `v2.8`) | `71c806a838bd` | MIT | wired: `smaa::smaa` (the lookup textures as C arrays); the engine's shaders include `SMAA.hlsl` (D-135). The demo is not built |
 
 "wired" means `ThirdParty/CMakeLists.txt` already defines the CMake target; otherwise the named task wires it.
 `GambitTests` contains a smoke test per wired target (`GambitTests/src/ThirdParty/ThirdPartyTests.cpp`) that pins

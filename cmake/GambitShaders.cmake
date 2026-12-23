@@ -20,6 +20,8 @@
 # automatically; other targets hand theirs to ShaderLibrary::Register.
 
 set(GB_SHADER_INCLUDE_DIR "${CMAKE_CURRENT_LIST_DIR}/../Gambit/Shaders/Include")
+# Third-party shader code that engine shaders include.
+set(GB_SHADER_THIRD_PARTY_DIR "${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/smaa")
 cmake_path(NORMAL_PATH GB_SHADER_INCLUDE_DIR)
 set(GB_EMBED_SHADERS_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/GambitEmbedShaders.cmake")
 
@@ -49,6 +51,7 @@ function(gb_add_shaders target)
     set(binaries "")
     set(sources "")
     gb_shader_command_path("${GB_SHADER_INCLUDE_DIR}" include_argument)
+    gb_shader_command_path("${GB_SHADER_THIRD_PARTY_DIR}" third_party_argument)
     foreach(source IN LISTS ARGN)
         cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" NORMALIZE OUTPUT_VARIABLE source)
         list(APPEND sources "${source}")
@@ -77,6 +80,7 @@ function(gb_add_shaders target)
                 -S ${stage}
                 "$<$<CONFIG:Debug>:-g>"
                 "-I${include_argument}"
+                "-I${third_party_argument}"
                 --depfile "${depfile}"
                 -o "${binary_argument}"
                 "${source_argument}"

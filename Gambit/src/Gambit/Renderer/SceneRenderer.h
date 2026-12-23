@@ -10,6 +10,7 @@
 #include "Gambit/Renderer/Passes/BloomPass.h"
 #include "Gambit/Renderer/Passes/SceneDrawList.h"
 #include "Gambit/Renderer/Passes/ShadowPass.h"
+#include "Gambit/Renderer/Passes/SmaaPass.h"
 #include "Gambit/Renderer/Passes/TonemapPass.h"
 #include "Gambit/Renderer/RenderScene.h"
 #include "Gambit/Renderer/RenderView.h"
@@ -51,6 +52,7 @@ namespace Gambit
 		uint32_t ShadowDraws = 0;         // draw calls into shadow maps
 		uint32_t ShadowedLocalLights = 0; // point and spot lights that got shadow maps
 		bool AmbientOcclusion = false;    // ambient occlusion was computed
+		bool AntiAliasing = false;        // the picture was anti-aliased
 	};
 
 	// The lights of a scene as the shaders read them (Gpu::Light), with physical intensities converted to
@@ -94,7 +96,9 @@ namespace Gambit
 	//     Background    (no skybox: the view's ClearColor) -> behind the surfaces in the scene color
 	//     BloomPass     (BloomIntensity > 0)               -> the view's bloom chain
 	//     TonemapPass   (exposure, bloom, grading, curve)  -> the target's color attachment
+	//                   (with anti-aliasing: the view's anti-aliasing color instead)
 	//                   or DebugViewPass (RenderDebugView) ->     instead of the picture
+	//     SmaaPass      (AntiAliasingMode SMAA, D-134)     -> the smoothed picture into the target
 	//     DebugLinePass (scene debug lines, engine shapes) -> the target, depth-tested against the view depth
 	//
 	// Draw items are interpolated between their previous and current tick with `alpha`, culled against the view
@@ -156,6 +160,7 @@ namespace Gambit
 			nvrhi::ITexture* CascadeMaps = nullptr;
 			nvrhi::ITexture* LocalMaps = nullptr;
 			OcclusionChain Occlusion; // empty until the view first uses ambient occlusion
+			SmaaChain Smaa;           // empty while the view does not use anti-aliasing
 		};
 		struct TargetSlot
 		{
@@ -181,6 +186,7 @@ namespace Gambit
 			float Blend = 1.0f;
 			std::chrono::steady_clock::time_point Time;
 			RenderDebugView DebugView = RenderDebugView::None;
+			bool AntiAlias = false; // smooth the picture
 		};
 
 		// The targets of the view, made (again) when it has none of this size.
@@ -236,6 +242,9 @@ namespace Gambit
 		// Makes the view's occlusion targets when this frame computes occlusion; false when it does not.
 		[[nodiscard]] Result<bool> PrepareOcclusion(TargetSlot& slot, const AmbientOcclusionSettings& settings);
 		[[nodiscard]] Result<void> BindLighting(TargetSlot& slot);
+		// Makes the view's anti-aliasing targets for a target of this format when the frame needs them, and releases
+		// them when it does not.
+		[[nodiscard]] Result<void> PrepareSmaa(TargetSlot& slot, const PostFrame& post, nvrhi::Format targetFormat);
 		[[nodiscard]] Result<uint64_t> Record(
 			const RenderView& view, const TargetSlot& slot, const PostFrame& post, nvrhi::IFramebuffer* target,
 			const Gpu::FrameConstants& constants, std::span<const Gpu::Light> lights, const ShadowFrame& shadows,
@@ -276,6 +285,7 @@ namespace Gambit
 		Scope<TonemapPass> m_TonemapPass;
 		Scope<DebugLinePass> m_DebugLinePass;
 		Scope<DebugViewPass> m_DebugViewPass;
+		Scope<SmaaPass> m_SmaaPass; // made when a view first needs it
 
 		std::vector<TargetSlot> m_Targets;
 		uint64_t m_RenderCount = 0;

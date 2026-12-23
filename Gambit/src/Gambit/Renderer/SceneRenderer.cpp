@@ -449,6 +449,31 @@ namespace Gambit
 		return &*found;
 	}
 
+	Result<void> SceneRenderer::PrepareSmaa(TargetSlot& slot, const PostFrame& post, nvrhi::Format targetFormat)
+	{
+		SmaaChain& chain = slot.Post.Smaa;
+		if (!post.AntiAlias && post.DebugView != RenderDebugView::Edges)
+		{
+			chain = {};
+			return {};
+		}
+		if (chain.TargetFormat == targetFormat && chain.Size == slot.Targets.Size)
+		{
+			return {};
+		}
+		if (!m_SmaaPass)
+		{
+			m_SmaaPass = CreateScope<SmaaPass>(m_Device);
+		}
+		Result<SmaaChain> created = m_SmaaPass->CreateChain(slot.Targets.Size, targetFormat);
+		if (!created)
+		{
+			return created.GetError();
+		}
+		chain = std::move(*created);
+		return {};
+	}
+
 	SceneRenderer::PostFrame
 	SceneRenderer::PreparePost(const RenderScene& scene, const RenderView& view, const TargetSlot& slot)
 	{
@@ -478,6 +503,8 @@ namespace Gambit
 		}
 
 		frame.DebugView = view.DebugView.value_or(scene.DebugView);
+		frame.AntiAlias = frame.DebugView == RenderDebugView::None
+			&& view.AntiAliasing.value_or(scene.AntiAliasing) == AntiAliasingMode::SMAA;
 		frame.Time = std::chrono::steady_clock::now();
 		if (frame.AutoExposure)
 		{
@@ -1140,6 +1167,10 @@ namespace Gambit
 			return slot.GetError();
 		}
 		const PostFrame post = PreparePost(scene, view, **slot);
+		if (Result<void> prepared = PrepareSmaa(**slot, post, targetInfo.colorFormats[0]); !prepared)
+		{
+			return prepared.GetError();
+		}
 
 		SceneRenderStats stats;
 		const glm::mat4 viewProjection = view.Projection * view.View;
@@ -1161,6 +1192,7 @@ namespace Gambit
 				lights.Dropped);
 		}
 		stats.Lights = static_cast<uint32_t>(lights.Lights.size());
+		stats.AntiAliasing = post.AntiAlias;
 
 		Gpu::FrameConstants constants;
 		constants.View = view.View;
@@ -1171,7 +1203,9 @@ namespace Gambit
 		constants.Time = static_cast<float>(scene.GetTime(alpha));
 		constants.LightCount = stats.Lights;
 		constants.WorldFromClip = glm::inverse(viewProjection);
-		constants.DebugView = static_cast<uint32_t>(post.DebugView);
+		// The edges are found in the picture: the scene is shaded as for no debug view.
+		constants.DebugView =
+			static_cast<uint32_t>(post.DebugView == RenderDebugView::Edges ? RenderDebugView::None : post.DebugView);
 		constants.DebugEncodeSrgb = TonemapPass::NeedsSrgbEncoding(targetInfo.colorFormats[0]) ? 1u : 0u;
 
 		const ShadowFrame shadows = PlanShadows(scene, view, alpha, lights, post.DebugView);
@@ -1352,13 +1386,30 @@ namespace Gambit
 					return bloomed.GetError();
 				}
 			}
-			if (post.DebugView == RenderDebugView::None)
+			const bool showEdges = post.DebugView == RenderDebugView::Edges;
+			if (post.DebugView == RenderDebugView::None || showEdges)
 			{
+				// Anti-aliasing (and the view of its edges) reads the tonemapped picture from a texture of its own.
+				const bool filtered = post.AntiAlias || showEdges;
+				nvrhi::IFramebuffer* tonemapTarget = filtered ? slot.Post.Smaa.ColorFramebuffer.Get() : overlay.Get();
 				if (Result<void> tonemapped =
-				        m_TonemapPass->Execute(commandList, slot.Post.TonemapBindings, post.Tonemap, overlay);
+				        m_TonemapPass->Execute(commandList, slot.Post.TonemapBindings, post.Tonemap, tonemapTarget);
 				    !tonemapped)
 				{
 					return tonemapped.GetError();
+				}
+				if (filtered)
+				{
+					if (Result<void> edges = m_SmaaPass->DetectEdges(commandList, slot.Post.Smaa); !edges)
+					{
+						return edges.GetError();
+					}
+					Result<void> written = showEdges ? m_SmaaPass->ShowEdges(commandList, slot.Post.Smaa, colorOnly)
+													 : m_SmaaPass->Resolve(commandList, slot.Post.Smaa, colorOnly);
+					if (!written)
+					{
+						return written.GetError();
+					}
 				}
 			}
 			// Without the view's depth, which the pass reads instead.

@@ -135,7 +135,8 @@ TEST_CASE("Project: the project file is stable JSON")
       "Steps": 6,
       "BlurRadius": 4,
       "BlurTolerance": 0.02
-    }
+    },
+    "AntiAliasing": "SMAA"
   },
   "Export": {
     "OutputName": "Demo",

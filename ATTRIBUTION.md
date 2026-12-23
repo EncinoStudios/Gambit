@@ -12,3 +12,10 @@ How the origin was established (polyhaven.com itself was not reachable when the 
 examples credit Venice Sunset to HDRI Haven and its file is byte-identical to the one of `pmndrs/drei-assets`, whose
 README states that its HDRIs are from HDRI Haven; Poly Haven, HDRI Haven's successor, states that its assets are CC0
 (<https://github.com/Poly-Haven/Public-API>, `ToS.md`). The individual photographers were not verified.
+
+## SMAA
+
+Anti-aliasing (D-121) uses "SMAA: Enhanced Subpixel Morphological Antialiasing" (<https://github.com/iryoku/smaa>,
+commit `71c806a838bd`, MIT), its shader and its two precomputed lookup textures, compiled into the engine from
+`ThirdParty/smaa`. Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego
+Gutierrez; the license is `ThirdParty/smaa/LICENSE.txt`.

@@ -2,6 +2,7 @@
 
 #include "Gambit/Core/Base.h"
 #include "Gambit/Math/Math.h"
+#include "Gambit/Project/ProjectSettings.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
 
 #include <array>
@@ -62,6 +63,8 @@ namespace Gambit
 		std::optional<float> DeltaTime;
 		// What to show instead of the picture; without it the scene's RenderSettings say (an editor viewport's own).
 		std::optional<RenderDebugView> DebugView;
+		// How to smooth edges; without it the scene says (D-134). A pixel-perfect view asks for None.
+		std::optional<AntiAliasingMode> AntiAliasing;
 		bool DrawDebugLines = true; // the scene's debug lines
 		DebugShapes Shapes = DebugShapes::None;
 

@@ -66,6 +66,7 @@ namespace Gambit
 		Environment = {};
 		Shadows = {};
 		AmbientOcclusion = {};
+		AntiAliasing = AntiAliasingMode::SMAA;
 		DebugView = RenderDebugView::None;
 		DebugLines.clear();
 		Tick = 0;

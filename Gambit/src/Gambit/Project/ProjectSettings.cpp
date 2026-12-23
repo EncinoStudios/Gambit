@@ -112,6 +112,10 @@ namespace Gambit
 
 	void RegisterProjectTypes(TypeRegistry& registry)
 	{
+		registry.RegisterEnum<AntiAliasingMode>("AntiAliasingMode")
+			.Value("None", AntiAliasingMode::None)
+			.Value("SMAA", AntiAliasingMode::SMAA);
+
 		registry.RegisterEnum<Tonemapper>("Tonemapper")
 			.Value("ACES", Tonemapper::ACES)
 			.Value("KhronosPBRNeutral", Tonemapper::KhronosPBRNeutral)
@@ -171,7 +175,8 @@ namespace Gambit
 				"ExposureEV100", &RenderingSettings::ExposureEV100, Attr::Range{ MinExposureEV100, MaxExposureEV100 },
 				Attr::Tooltip{ "Exposure value at ISO 100: about 15 in sunlight, 7 indoors" })
 			.Field("Shadows", &RenderingSettings::Shadows)
-			.Field("AmbientOcclusion", &RenderingSettings::AmbientOcclusion);
+			.Field("AmbientOcclusion", &RenderingSettings::AmbientOcclusion)
+			.Field("AntiAliasing", &RenderingSettings::AntiAliasing);
 
 		registry.RegisterStruct<ExportSettings>("ExportSettings")
 			.Field("OutputName", &ExportSettings::OutputName, Attr::Tooltip{ "Name of the exported game" })

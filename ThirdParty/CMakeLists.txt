@@ -43,6 +43,8 @@ target_compile_definitions(gb_doctest INTERFACE DOCTEST_CONFIG_USE_STD_HEADERS)
 gambit_header_only_library(gb_nlohmann_json nlohmann_json::nlohmann_json nlohmann_json include include/nlohmann/json.hpp)
 gambit_header_only_library(gb_entt EnTT::EnTT entt src src/entt/entt.hpp)
 gambit_header_only_library(gb_stb stb::stb stb "." stb_image.h)
+# The lookup textures of SMAA as C arrays; its shader is included by the engine's (GambitShaders.cmake).
+gambit_header_only_library(gb_smaa smaa::smaa smaa Textures Textures/AreaTex.h)
 # All engine IO goes through the VFS (D-014): images are decoded from and encoded to memory, never via stdio. The engine
 # compiles the single implementation translation unit (Gambit/src/Gambit/RHI/Internal/StbImage.cpp).
 target_compile_definitions(gb_stb INTERFACE STBI_NO_STDIO STBI_WRITE_NO_STDIO)

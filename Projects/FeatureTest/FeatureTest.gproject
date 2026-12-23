@@ -43,7 +43,8 @@
       "Steps": 6,
       "BlurRadius": 4,
       "BlurTolerance": 0.02
-    }
+    },
+    "AntiAliasing": "SMAA"
   },
   "Export": {
     "OutputName": "FeatureTest",

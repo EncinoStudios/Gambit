@@ -12,6 +12,13 @@ namespace Gambit
 {
 	class TypeRegistry;
 
+	// How edges are smoothed (D-121, D-134).
+	enum class AntiAliasingMode : uint8_t
+	{
+		None,
+		SMAA // SMAA 1x on the tonemapped picture, the reference's High preset
+	};
+
 	// The tone mapping operator of the final image (D-032).
 	enum class Tonemapper : uint8_t
 	{
@@ -89,6 +96,8 @@ namespace Gambit
 		// The shadows and ambient occlusion of scenes without a RenderSettings component (D-058).
 		ShadowSettings Shadows;
 		AmbientOcclusionSettings AmbientOcclusion;
+		// The anti-aliasing of scenes without a RenderSettings component (D-134).
+		AntiAliasingMode AntiAliasing = AntiAliasingMode::SMAA;
 	};
 
 	// What `gambit export` needs to know (D-070).

@@ -118,11 +118,13 @@ namespace Gambit
 			.Value("Cascades", RenderDebugView::Cascades)
 			.Value("ShadowMap", RenderDebugView::ShadowMap)
 			.Value("Normals", RenderDebugView::Normals)
-			.Value("AmbientOcclusion", RenderDebugView::AmbientOcclusion);
+			.Value("AmbientOcclusion", RenderDebugView::AmbientOcclusion)
+			.Value("Edges", RenderDebugView::Edges);
 
 		registry.RegisterComponent<RenderSettingsComponent>("RenderSettings")
 			.Field("Shadows", &RenderSettingsComponent::Shadows)
 			.Field("AmbientOcclusion", &RenderSettingsComponent::AmbientOcclusion)
+			.Field("AntiAliasing", &RenderSettingsComponent::AntiAliasing)
 			.Field("DebugView", &RenderSettingsComponent::DebugView);
 
 		registry.RegisterEnum<ExposureMode>("ExposureMode")

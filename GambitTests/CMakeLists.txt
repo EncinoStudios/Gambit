@@ -25,6 +25,7 @@ target_link_libraries(GambitTests PRIVATE
     Gambit::Gambit
     doctest::doctest
     glm::glm
+    smaa::smaa
     EnTT::EnTT
     nlohmann_json::nlohmann_json
     glfw::glfw

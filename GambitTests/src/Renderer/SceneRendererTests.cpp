@@ -588,7 +588,9 @@ TEST_CASE("Renderer: what is added to a new scene can be seen" * doctest::test_s
 	const RenderScene& scene = extractor.GetRenderScene();
 	const RenderCamera* camera = scene.FindPrimaryCamera();
 	REQUIRE(camera != nullptr);
-	fixture.Render(scene, RenderView::FromCamera(*camera, 1.0f, fixture.GetAspectRatio()));
+	RenderView view = RenderView::FromCamera(*camera, 1.0f, fixture.GetAspectRatio());
+	view.AntiAliasing = AntiAliasingMode::None;
+	fixture.Render(scene, view);
 	const Image picture = ReadBack(device, fixture.Target);
 	const auto brightness = [&](uint32_t x, uint32_t y) {
 		const glm::vec4 pixel = picture.GetPixel(x, y);
@@ -645,6 +647,7 @@ TEST_CASE("Renderer: a textured glTF model from a world matches its golden image
 	REQUIRE(primary != nullptr);
 	RenderView view = RenderView::FromCamera(*primary, 1.0f, fixture.GetAspectRatio());
 	view.ExposureEV100 = 0.0f;
+	view.AntiAliasing = AntiAliasingMode::None;
 	const SceneRenderStats stats = fixture.Render(scene, view);
 	CHECK(stats.DrawItems == 1);
 	CHECK(stats.DrawCalls == 1);

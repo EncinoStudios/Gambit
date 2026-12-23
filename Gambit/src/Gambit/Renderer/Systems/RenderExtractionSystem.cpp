@@ -69,6 +69,7 @@ namespace Gambit
 			}
 			scene.Shadows = chosen != nullptr ? chosen->Shadows : rendering.Shadows;
 			scene.AmbientOcclusion = chosen != nullptr ? chosen->AmbientOcclusion : rendering.AmbientOcclusion;
+			scene.AntiAliasing = chosen != nullptr ? chosen->AntiAliasing : rendering.AntiAliasing;
 			scene.DebugView = chosen != nullptr ? chosen->DebugView : RenderDebugView::None;
 		}
 

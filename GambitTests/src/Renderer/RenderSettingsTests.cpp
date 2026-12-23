@@ -25,12 +25,15 @@ TEST_CASE("Renderer: render settings come from the scene's component, else from 
 	RenderingSettings project;
 	project.Shadows.CascadeCount = 2;
 	project.AmbientOcclusion.Radius = 2.0f;
+	CHECK(project.AntiAliasing == AntiAliasingMode::SMAA);
+	project.AntiAliasing = AntiAliasingMode::None;
 	extraction.SetRenderingSettings(project);
 
 	world.Tick(TimeStep(1.0f / 60.0f));
 	CHECK(extraction.GetRenderScene().Shadows.CascadeCount == 2);
 	CHECK(extraction.GetRenderScene().AmbientOcclusion.Radius == 2.0f);
 	CHECK(extraction.GetRenderScene().DebugView == RenderDebugView::None);
+	CHECK(extraction.GetRenderScene().AntiAliasing == AntiAliasingMode::None);
 
 	// The component replaces the project's settings as a whole; the smallest UUID wins.
 	RenderSettingsComponent first;
@@ -45,6 +48,8 @@ TEST_CASE("Renderer: render settings come from the scene's component, else from 
 	CHECK(extraction.GetRenderScene().Shadows.CascadeCount == 3);
 	CHECK(extraction.GetRenderScene().AmbientOcclusion.Radius == AmbientOcclusionSettings{}.Radius);
 	CHECK(extraction.GetRenderScene().DebugView == RenderDebugView::Normals);
+	// A component that says nothing about anti-aliasing has its own default, not the project's (D-134).
+	CHECK(extraction.GetRenderScene().AntiAliasing == AntiAliasingMode::SMAA);
 
 	// Inactive entities do not count.
 	world.SetEnabled(chosen, false);

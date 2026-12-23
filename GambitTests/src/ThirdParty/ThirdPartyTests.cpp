@@ -3,7 +3,9 @@
 
 #include <doctest/doctest.h>
 
+#include <AreaTex.h>
 #include <GLFW/glfw3.h>
+#include <SearchTex.h>
 #include <cgltf.h>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -87,6 +89,19 @@ TEST_CASE("ThirdParty: nlohmann json parses and dumps with sorted keys")
 	CHECK(parsed.dump() == R"({"a":"x","b":[1,2,3]})");
 	CHECK(NLOHMANN_JSON_VERSION_MAJOR == 3);
 	CHECK(NLOHMANN_JSON_VERSION_MINOR == 12);
+}
+
+TEST_CASE("ThirdParty: the SMAA lookup textures have the sizes its shader assumes")
+{
+	// SMAA_AREATEX_PIXEL_SIZE and SMAA_SEARCHTEX_PACKED_SIZE of SMAA.hlsl.
+	CHECK(AREATEX_WIDTH == 160);
+	CHECK(AREATEX_HEIGHT == 560);
+	CHECK(AREATEX_SIZE == 160 * 560 * 2);
+	CHECK(SEARCHTEX_WIDTH == 64);
+	CHECK(SEARCHTEX_HEIGHT == 16);
+	CHECK(SEARCHTEX_SIZE == 64 * 16);
+	CHECK(sizeof(areaTexBytes) == AREATEX_SIZE);
+	CHECK(sizeof(searchTexBytes) == SEARCHTEX_SIZE);
 }
 
 TEST_CASE("ThirdParty: GLFW reports its pinned version without being initialized")

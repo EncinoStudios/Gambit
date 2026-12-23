@@ -821,3 +821,14 @@ is how pixel-perfect views (T17) and tests ask for `None`. The default is `SMAA`
 a setting nobody can judge. The pass runs between tonemapping and debug lines, so lines, UI and text stay as they are drawn. A pixel
 without an edge leaves the pass bit for bit as tonemapping made it, in every output format; with `None` the pass and its
 targets do not exist. Golden tests that are about something else render with `None`.
+
+**D-135 SMAA comes from the reference (T32; needs confirmation).** `ThirdParty/smaa` is a submodule of
+<https://github.com/iryoku/smaa> at `71c806a838bd` (the last commit, past the tag `v2.8`; MIT). Its `SMAA.hlsl` is
+included by the engine's GLSL through the reference's porting macros (`SMAA_CUSTOM_SL`), and its lookup textures are
+compiled in from the C headers, so no vendored file is copied or edited. The submodule carries the reference's demo,
+which is not built and makes it large (about 65 MB checked out).
+
+**D-136 What anti-aliasing does beyond D-134 (T32; needs confirmation).** The debug view of the edges is
+`RenderDebugView::Edges`; it is shown also where anti-aliasing is off, because it was asked for. The other debug views
+are never anti-aliased. A target that is neither 8-bit RGBA/BGRA nor a float format is served through a 16-bit float
+intermediate, so there the pixels without edges are not bit for bit those of `None`.

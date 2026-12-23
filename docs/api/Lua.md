@@ -2983,7 +2983,8 @@ No fields.
 |---|---|---|---|
 | `Shadows` | ShadowSettings | `{"Enabled":true,"CascadeCount":4,"SplitLambda":0.75,"Distance":100.0,"DistanceFade":0.1,"CascadeBlend":0.1,"Resolution":2048,"DepthFormat":"D32","ConstantBias":0.5,"SlopeBias":1.0,"NormalBias":1.0,"FilterSamples":24,"BlockerSamples":16,"LocalResolution":512,"MaxLocalLights":4}` |  |
 | `AmbientOcclusion` | AmbientOcclusionSettings | `{"Enabled":true,"HalfResolution":false,"Radius":0.5,"Intensity":1.0,"Falloff":0.5,"Slices":3,"Steps":6,"BlurRadius":4,"BlurTolerance":0.02}` |  |
-| `DebugView` | Enum (None, Cascades, ShadowMap, Normals, AmbientOcclusion) | `"None"` |  |
+| `AntiAliasing` | Enum (None, SMAA) | `"SMAA"` |  |
+| `DebugView` | Enum (None, Cascades, ShadowMap, Normals, AmbientOcclusion, Edges) | `"None"` |  |
 
 ### RigidBody
 

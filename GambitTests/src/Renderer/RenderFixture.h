@@ -143,6 +143,8 @@ namespace Gambit::Tests
 		view.Projection = MakeProjection(camera, aspect);
 		view.ClearColor = camera.ClearColor;
 		view.ExposureEV100 = 0.0f;
+		// What these tests are about shows as tonemapping made it (D-134); SmaaRenderTests ask for anti-aliasing.
+		view.AntiAliasing = AntiAliasingMode::None;
 		return view;
 	}
 

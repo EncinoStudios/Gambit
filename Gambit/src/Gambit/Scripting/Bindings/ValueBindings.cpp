@@ -52,7 +52,7 @@ namespace Gambit::Bindings
 				Result<ScriptValue> key = Read(extent, lua, lua_absindex(lua, -2), depth + 1);
 				if (key && !ScriptValue::IsValidKey(*key))
 				{
-					key = Error::Format("a table key of type {} is not plain data", luaL_typename(lua, -2));
+					key = Error::Format("a table key of type {} is not plain data", GetLuaTypeName(lua, -2));
 				}
 				Result<ScriptValue> value =
 					key ? Read(extent, lua, lua_absindex(lua, -1), depth + 1) : Result<ScriptValue>(key.GetError());
@@ -131,7 +131,7 @@ namespace Gambit::Bindings
 				default:
 					break;
 			}
-			return Error::Format("a value of type {} is not plain data", luaL_typename(lua, index));
+			return Error::Format("a value of type {} is not plain data", GetLuaTypeName(lua, index));
 		}
 	}
 

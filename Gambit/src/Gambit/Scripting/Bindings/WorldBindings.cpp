@@ -218,8 +218,11 @@ namespace Gambit
 				else if (kind != sol::type::lua_nil)
 				{
 					ThrowScriptError(
-						"World:Spawn: expected a name and/or a table of components, got a {} as argument {}",
-						sol::type_name(lua, kind), index + 1);
+						"World:Spawn: expected a name and/or a table of components, got {} as argument {}",
+						args[index].get_type() == sol::type::userdata
+							? GetLuaTypeName(lua.lua_state(), args[index].stack_index())
+							: std::format("a {}", sol::type_name(lua, kind)),
+						index + 1);
 				}
 			}
 
@@ -394,12 +397,15 @@ namespace Gambit
 				"Destroy, Entity:Add/Remove) happen at once; queries iterate a snapshot and skip entities that stopped "
 				"matching.",
 				"OnUpdate = function(world, dt) print(world.Tick) end");
-			registry.Document(
-				"World:Spawn", ApiEntryKind::Method,
-				"World:Spawn(name?: string, components?: table<ComponentName, table>) -> Entity",
-				"Creates an entity (its UUID comes from the world's Random) with the components the table names, each "
-				"with its defaults and the fields given. Nothing is created when a component or value is wrong.",
-				"local e = world:Spawn(\"Bullet\", { Transform = { Translation = Vec3(0, 1, 0) }, Velocity = {} })");
+			registry
+				.Document(
+					"World:Spawn", ApiEntryKind::Method,
+					"World:Spawn(name?: string, components?: table<ComponentName, table>) -> Entity",
+					"Creates an entity (its UUID comes from the world's Random) with the components the table names, "
+					"each "
+					"with its defaults and the fields given. Nothing is created when a component or value is wrong.",
+					"local e = world:Spawn(\"Bullet\", { Transform = { Translation = Vec3(0, 1, 0) }, Velocity = {} })")
+				.OwnArgumentMessages = true; // `name` is a name or the table of components
 			registry.Document(
 				"World:Destroy", ApiEntryKind::Method, "World:Destroy(entity: Entity)",
 				"Destroys the entity and its descendants at once.", "world:Destroy(bullet)");

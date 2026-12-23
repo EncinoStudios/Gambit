@@ -170,10 +170,10 @@ b:SetParent(nil)
 return { before, parented, names[1], names[2], #e:Children(), b.Parent == nil }
 )lua") == fixture.Eval("return { true, true, 'A', 'B', 1, true }"));
 	CHECK(Contains(error("e:SetParent(world:Find('A'))"), "Entity:SetParent:")); // a cycle
-	CHECK(Contains(error("e:SetParent(5)"), "Entity:SetParent: parent: expected an Entity or nil, got number"));
+	CHECK(Contains(error("e:SetParent(5)"), "Entity:SetParent: argument 1 ('parent') must be an Entity, got a number"));
 	CHECK(Contains(
 		error("world:Find('B'):SetParent(e, 'yes')"),
-		"Entity:SetParent: keepWorldTransform: expected a boolean or nil, got string"));
+		"Entity:SetParent: argument 2 ('keepWorldTransform') must be a boolean, got a string"));
 
 	// World transforms follow the hierarchy; keepWorldTransform keeps a child where it is.
 	CHECK(run(R"lua(
@@ -283,7 +283,7 @@ return names
 	check("world:Query()", "World:Query: name at least one component");
 	check("world:QueryFirst()", "World:QueryFirst: name at least one component");
 	check("world:Query('Nope')", "there is no component type 'Nope'");
-	check("world:Query(5)", "World:Query: components are named by strings");
+	check("world:Query(5)", "World:Query: argument 1 must be a ComponentName (a string), got a number");
 }
 
 TEST_CASE("Scripting: World exposes the tick, the time and the random generator")
@@ -330,5 +330,5 @@ return {
 	CHECK(Contains(fixture.EvalError("(...).Random:Int(2, 1)"), "Random:Int: min (2) is greater than max (1)"));
 	CHECK(Contains(
 		fixture.EvalError("(...).Random:Bool('often')"),
-		"Random:Bool: probability: expected a number or nil, got string"));
+		"Random:Bool: argument 1 ('probability') must be a number, got a string"));
 }

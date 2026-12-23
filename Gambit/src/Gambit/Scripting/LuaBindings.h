@@ -53,6 +53,19 @@ namespace Gambit
 		throw ScriptException(std::format(format, std::forward<Args>(args)...));
 	}
 
+	// What a message calls the value at `index`: Lua's name of its type ("string", "nil"), and of an object of the
+	// engine its type with an article ("a Vec3", "an Entity"). Never a C++ name (D-133).
+	[[nodiscard]] std::string GetLuaTypeName(lua_State* lua, int index);
+	template<typename Object>
+	[[nodiscard]] std::string GetLuaTypeName(const Object& object)
+	{
+		lua_State* lua = object.lua_state();
+		object.push(lua);
+		std::string name = GetLuaTypeName(lua, -1);
+		lua_pop(lua, 1);
+		return name;
+	}
+
 	// An optional argument of a binding, taken as a sol::object parameter: nothing when it is nil or absent, the value
 	// when it is a T, and a script error that names it otherwise (`what`: "Entity:SetParent: parent", `expected`: "an
 	// Entity"). Prefer this to a sol::optional<T> parameter, which takes a value of the wrong type for a missing one.
@@ -66,8 +79,7 @@ namespace Gambit
 		}
 		if (!value.is<T>())
 		{
-			ThrowScriptError(
-				"{}: expected {} or nil, got {}", what, expected, sol::type_name(value.lua_state(), value.get_type()));
+			ThrowScriptError("{}: expected {} or nil, got {}", what, expected, GetLuaTypeName(value));
 		}
 		return value.as<T>();
 	}

@@ -49,7 +49,7 @@ namespace Gambit::Bindings
 			{
 				ThrowScriptError(
 					"{}: argument {} must be a number, got {}", function, position,
-					sol::type_name(value.lua_state(), value.get_type()));
+					GetLuaTypeName(value.lua_state(), value.stack_index()));
 			}
 			return static_cast<float>(value.as<double>());
 		}

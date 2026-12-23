@@ -3,6 +3,7 @@
 
 local SortedPairs = require("Gambit.SortedPairs")
 local next, type, getmetatable, setmetatable, error = next, type, getmetatable, setmetatable, error
+local Arguments = require("Gambit.Arguments")
 
 local Table = {}
 
@@ -29,9 +30,7 @@ function Table.Copy(t, ...)
 	if ... ~= nil then
 		error("Table.Copy: takes at most 1 argument", 2)
 	end
-	if type(t) ~= "table" then
-		error("Table.Copy: expected a table, got " .. type(t), 2)
-	end
+	Arguments.Check(type(t) == "table", t, "Table.Copy", 1, "t", "a table")
 	return CopyValue(t, {})
 end
 
@@ -40,9 +39,7 @@ function Table.Keys(t, ...)
 	if ... ~= nil then
 		error("Table.Keys: takes at most 1 argument", 2)
 	end
-	if type(t) ~= "table" then
-		error("Table.Keys: expected a table, got " .. type(t), 2)
-	end
+	Arguments.Check(type(t) == "table", t, "Table.Keys", 1, "t", "a table")
 	local keys = {}
 	for key in SortedPairs(t) do
 		keys[#keys + 1] = key
@@ -55,9 +52,7 @@ function Table.Count(t, ...)
 	if ... ~= nil then
 		error("Table.Count: takes at most 1 argument", 2)
 	end
-	if type(t) ~= "table" then
-		error("Table.Count: expected a table, got " .. type(t), 2)
-	end
+	Arguments.Check(type(t) == "table", t, "Table.Count", 1, "t", "a table")
 	local count = 0
 	for _ in next, t do
 		count = count + 1

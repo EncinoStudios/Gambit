@@ -843,26 +843,26 @@ namespace Gambit
 				"Holds a gamepad axis at a value in [-1, 1] (triggers [0, 1]).",
 				"t:SetGamepadAxis(GamepadAxis.LeftX, -1)");
 			method(
-				"Expect", "Expect(condition: any, message?: string) -> boolean",
+				"Expect", "Expect(condition: any, message?: any) -> boolean",
 				"Fails unless the condition is true in Lua's sense (not nil and not false).",
 				"t:Expect(entity:IsValid(), \"destroyed too early\")");
 			method(
-				"ExpectTrue", "ExpectTrue(value: any, message?: string) -> boolean", "Fails unless the value is true.",
+				"ExpectTrue", "ExpectTrue(value: any, message?: any) -> boolean", "Fails unless the value is true.",
 				"t:ExpectTrue(Input.IsDown(\"Jump\"))");
 			method(
-				"ExpectFalse", "ExpectFalse(value: any, message?: string) -> boolean",
-				"Fails unless the value is false.", "t:ExpectFalse(entity:IsValid())");
+				"ExpectFalse", "ExpectFalse(value: any, message?: any) -> boolean", "Fails unless the value is false.",
+				"t:ExpectFalse(entity:IsValid())");
 			method(
-				"ExpectEq", "ExpectEq(actual: any, expected: any, message?: string) -> boolean",
+				"ExpectEq", "ExpectEq(actual: any, expected: any, message?: any) -> boolean",
 				"Fails unless the values are equal (==); plain tables are compared by their contents.",
 				"t:ExpectEq(world:Count(\"Coin\"), 3)");
 			method(
-				"ExpectNear", "ExpectNear(actual: any, expected: any, tolerance?: number, message?: string) -> boolean",
+				"ExpectNear", "ExpectNear(actual: any, expected: any, tolerance?: number, message?: any) -> boolean",
 				"Fails unless two numbers, or each component of two vectors, quaternions or colors, differ by at most "
 				"the tolerance (default 1e-5).",
 				"t:ExpectNear(transform.Translation, Vec3(1, 0, 0), 0.001)");
 			method(
-				"ExpectError", "ExpectError(fn: function, pattern?: string, message?: string) -> boolean",
+				"ExpectError", "ExpectError(fn: function, pattern?: string, message?: any) -> boolean",
 				"Fails unless the function raises an error whose message, without its location, matches the Lua "
 				"pattern.",
 				"t:ExpectError(function() Data.Get(\"Data/Missing.csv\", \"a\") end, \"Missing\")");
@@ -870,7 +870,7 @@ namespace Gambit
 				"Log", "Log(...: any)", "Adds a line to the test's log, which is shown when the test fails.",
 				"t:Log(\"position\", transform.Translation)");
 			method(
-				"Skip", "Skip(reason?: string)", "Stops the test and reports it as skipped.",
+				"Skip", "Skip(reason?: any)", "Stops the test and reports it as skipped.",
 				"t:Skip(\"needs a gamepad\")");
 		}
 	}

@@ -8,6 +8,7 @@
 -- library by the look at `...` at their beginning.
 
 local next, type, error, sort = next, type, error, table.sort
+local Arguments = require("Gambit.Arguments")
 
 local KeyRanks = { boolean = 1, number = 2, string = 3 }
 
@@ -26,9 +27,8 @@ local function SortedPairs(t, compare, ...)
 	if ... ~= nil then
 		error("SortedPairs: takes at most 2 arguments", 2)
 	end
-	if type(t) ~= "table" then
-		error("SortedPairs: expected a table, got " .. type(t), 2)
-	end
+	Arguments.Check(type(t) == "table", t, "SortedPairs", 1, "t", "a table")
+	Arguments.Check(compare == nil or type(compare) == "function", compare, "SortedPairs", 2, "compare", "a function")
 	local keys = {}
 	for key in next, t do
 		if compare == nil and KeyRanks[type(key)] == nil then

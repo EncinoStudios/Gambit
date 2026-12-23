@@ -71,13 +71,17 @@ namespace Gambit::Bindings
 			"Exit = function(entity, door) door.Triggered = false end");
 		document(
 			"StateMachine:Update", ApiEntryKind::Method,
-			"StateMachine:Update(entity: Entity, component: Component, dt: number)",
-			"Enters the initial state while the field is empty, then runs the current state's Update.",
+			"StateMachine:Update(entity: any, component: Component, dt: any)",
+			"Enters the initial state while the field is empty, then runs the current state's Update. `entity` and "
+			"`dt` "
+			"(usually the entity and the time step) are handed to the callbacks as they are.",
 			"Door:Update(entity, door, dt)");
 		document(
 			"StateMachine:Change", ApiEntryKind::Method,
-			"StateMachine:Change(entity: Entity, component: Component, state: string)",
-			"Exits the current state, stores the new one and enters it.", "Door:Change(entity, door, \"Open\")");
+			"StateMachine:Change(entity: any, component: Component, state: string)",
+			"Exits the current state, stores the new one and enters it. `entity` (usually the entity) is handed to the "
+			"callbacks as it is.",
+			"Door:Change(entity, door, \"Open\")");
 		document(
 			"StateMachine:Get", ApiEntryKind::Method, "StateMachine:Get(component: Component) -> string",
 			"The current state (the initial one while the field is empty).", "if Door:Get(door) == \"Open\" then end");

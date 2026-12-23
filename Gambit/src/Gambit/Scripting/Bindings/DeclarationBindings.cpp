@@ -282,9 +282,9 @@ namespace Gambit
 				ThrowScriptError("{}: a table is not a field type: declare lists with Array(type, {{ ... }})", name);
 			}
 			ThrowScriptError(
-				"{}: cannot declare a field from a {} (use a default value or a type such as Int(), EntityRef(), "
+				"{}: cannot declare a field from {}{} (use a default value or a type such as Int(), EntityRef(), "
 				"Asset(\"Texture\"))",
-				name, sol::type_name(value.lua_state(), value.get_type()));
+				name, value.get_type() == sol::type::userdata ? "" : "a ", GetLuaTypeName(value));
 		}
 
 		void DeclareComponent(std::string_view name, sol::lua_table fields, sol::this_state lua)

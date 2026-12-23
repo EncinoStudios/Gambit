@@ -14,6 +14,8 @@
 
 local type, error, setmetatable, tostring = type, error, setmetatable, tostring
 local SortedPairs = require("Gambit.SortedPairs")
+local Arguments = require("Gambit.Arguments")
+local getmetatable = getmetatable
 
 local StateMachine = {}
 local Machine = {}
@@ -27,9 +29,8 @@ function StateMachine.New(definition, ...)
 	if ... ~= nil then
 		error("StateMachine.New: takes at most 1 argument", 2)
 	end
-	if type(definition) ~= "table" then
-		error("StateMachine.New: expected a table, got " .. type(definition), 2)
-	end
+	Arguments.Check(type(definition) == "table", definition, "StateMachine.New", 1, "definition",
+		"a StateMachineDefinition (a table)")
 	for key in SortedPairs(definition) do
 		if not Keys[key] then
 			error("StateMachine.New: unknown key '" .. tostring(key) .. "' (known keys: Field, Initial, States)", 2)
@@ -59,6 +60,26 @@ function StateMachine.New(definition, ...)
 	return setmetatable({ Field = field, Initial = initial, States = states }, Machine)
 end
 
+-- A method is called with ':': what `.` passes as the machine is something else.
+local function CheckMachine(machine, name)
+	if getmetatable(machine) ~= Machine then
+		error(name .. ": call it with ':', not '.': its object must be a StateMachine, got " ..
+			Arguments.Describe(machine), 3)
+	end
+end
+
+-- The state that the component holds. Anything with fields may hold one: a component or struct of an entity, or a table.
+local function ReadState(machine, component, name, position)
+	local kind = type(component)
+	local state
+	if kind == "table" or kind == "userdata" then
+		state = component[machine.Field]
+	end
+	Arguments.Check(kind == "table" or (kind == "userdata" and type(state) == "string"), component, name, position,
+		"component", "a Component", 1)
+	return state
+end
+
 local function FindState(machine, name)
 	local state = machine.States[name]
 	if state == nil then
@@ -69,10 +90,11 @@ end
 
 -- machine:Get(component): the current state, the initial one while the field is empty.
 function Machine:Get(component, ...)
+	CheckMachine(self, "StateMachine:Get")
 	if ... ~= nil then
 		error("StateMachine:Get: takes at most 1 argument", 2)
 	end
-	local name = component[self.Field]
+	local name = ReadState(self, component, "StateMachine:Get", 1)
 	if name == "" then
 		return self.Initial
 	end
@@ -81,11 +103,13 @@ end
 
 -- machine:Change(entity, component, name): leaves the current state (Exit), stores `name` and enters it (Enter).
 function Machine:Change(entity, component, name, ...)
+	CheckMachine(self, "StateMachine:Change")
 	if ... ~= nil then
 		error("StateMachine:Change: takes at most 3 arguments", 2)
 	end
+	local current = ReadState(self, component, "StateMachine:Change", 2)
+	Arguments.Check(type(name) == "string", name, "StateMachine:Change", 3, "state", "a string")
 	local state = FindState(self, name)
-	local current = component[self.Field]
 	if current ~= "" then
 		local exit = FindState(self, current).Exit
 		if exit ~= nil then
@@ -101,10 +125,11 @@ end
 -- machine:Update(entity, component, dt): enters the initial state while the field is empty, then calls Update of the
 -- current state; a name that it returns is changed to.
 function Machine:Update(entity, component, dt, ...)
+	CheckMachine(self, "StateMachine:Update")
 	if ... ~= nil then
 		error("StateMachine:Update: takes at most 3 arguments", 2)
 	end
-	if component[self.Field] == "" then
+	if ReadState(self, component, "StateMachine:Update", 2) == "" then
 		self:Change(entity, component, self.Initial)
 	end
 	local update = FindState(self, component[self.Field]).Update

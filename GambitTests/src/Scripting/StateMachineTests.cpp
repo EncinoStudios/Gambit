@@ -67,7 +67,7 @@ TEST_CASE("Scripting: StateMachine.New checks its definition")
 	const auto error = [&](std::string_view definition) {
 		return fixture.EvalError("StateMachine.New(" + std::string(definition) + ")");
 	};
-	CHECK(Contains(error("5"), "(evaluate):1: StateMachine.New: expected a table"));
+	CHECK(Contains(error("5"), "(evaluate):1: StateMachine.New: argument 1 ('definition') must be"));
 	CHECK(Contains(error("{ States = {}, Initial = 'A' }"), "Field must name"));
 	CHECK(Contains(error("{ Field = 'S', Initial = 'A' }"), "States must be a table"));
 	CHECK(Contains(error("{ Field = 'S', Initial = 'B', States = { A = {} } }"), "Initial must name one"));

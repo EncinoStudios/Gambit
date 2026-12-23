@@ -5,7 +5,7 @@ description: Add or change a function, type, constant or event of Gambit's Lua s
 
 # Add to the Lua API
 
-Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091, D-129.
+Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091, D-129, D-133.
 
 ## 1. Bind it
 
@@ -17,10 +17,18 @@ Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091, D-1
 - Make types with `context.NewType<T>(name, ...)`, not with sol2's `new_usertype`. After the binders have run, the engine
   replaces every documented function and method by one that refuses more arguments than the signature has (D-129): a binder that
   compares or keeps its functions does so in `context.WhenBound`. A constructor (`sol::call_constructor`) counts its own.
+- Wrong-type and missing arguments (D-133) need no code in a binding: when a call fails, its arguments are compared
+  with the documented signature (`Bindings/ArgumentTypes.cpp`) and the message is made from it. So the signature must
+  say exactly what the function takes (`any` for what it passes on; `integer`, not `number`, only for whole numbers), and
+  a new type name has to be added to `ParseAlternative` there. `ArgumentTypeTests.cpp` walks the whole registry and
+  fails for a wrong signature or an unknown type. A function whose own message says more than the signature can
+  (`World:Spawn`) sets `.OwnArgumentMessages = true` on the entry that `Document` returns. Functions written in Lua
+  check with `Arguments.Check` (`Gambit/Lua/Arguments.lua`).
 
 Rules that keep scripts safe (each has bitten us):
 
-- Report bad input with `ThrowScriptError(...)` (the message gets the script line). Name the function and argument.
+- Report bad input with `ThrowScriptError(...)` (the message gets the script line). Name the function and argument;
+  name the type of a value with `GetLuaTypeName`, never `sol::type_name` or `luaL_typename`.
 - **Never `noexcept`** on a bound function or anything that calls the Lua API: Lua errors are C++ exceptions (D-091)
   and would end the process. No `catch (...)` that swallows between a binding and Lua.
 - Optional arguments are `sol::object` parameters read with `GetOptionalArgument<T>` (sol2's `optional<T>` takes a wrong

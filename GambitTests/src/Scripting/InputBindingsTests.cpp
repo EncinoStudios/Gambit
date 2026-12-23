@@ -115,7 +115,7 @@ TEST_CASE("Scripting: Input refuses unknown actions, constants and changes to th
 	CHECK(Contains(fixture.EvalError("return Key.Spcae"), "(evaluate):1: Key has no constant 'Spcae'"));
 	CHECK(Contains(fixture.EvalError("Key.Space = 3"), "Key is a table of constants"));
 	CHECK(Contains(fixture.EvalError("return Input.IsKeyDown(0)"), "expected a Key constant"));
-	CHECK(Contains(fixture.EvalError("return Input.IsKeyDown('Space')"), "expected a Key constant"));
+	CHECK(Contains(fixture.EvalError("return Input.IsKeyDown('Space')"), "must be a Key constant (Key.<name>)"));
 	CHECK(Contains(fixture.EvalError("return Input.IsMouseDown(99)"), "expected a MouseButton constant"));
 	CHECK(Contains(fixture.EvalError("return Input.IsGamepadConnected(5)"), "a gamepad is a number from 1 to 4"));
 }

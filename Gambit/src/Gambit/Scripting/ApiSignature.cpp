@@ -118,7 +118,7 @@ namespace Gambit
 		return signature;
 	}
 
-	std::optional<size_t> GetMaxArgumentCount(const ApiEntry& entry)
+	std::vector<ApiSignature> GetApiForms(const ApiEntry& entry)
 	{
 		std::vector<ApiSignature> forms{ ParseApiSignature(entry) };
 		constexpr std::string_view Overload = "overload fun";
@@ -131,8 +131,13 @@ namespace Gambit
 				forms.push_back(ParseApiSignature(other));
 			}
 		}
+		return forms;
+	}
+
+	std::optional<size_t> GetMaxArgumentCount(const ApiEntry& entry)
+	{
 		size_t count = 0;
-		for (const ApiSignature& form : forms)
+		for (const ApiSignature& form : GetApiForms(entry))
 		{
 			if (std::ranges::any_of(
 					form.Parameters, [](const ApiParameter& parameter) { return parameter.Name == "..."; }))

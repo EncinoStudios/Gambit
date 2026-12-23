@@ -140,7 +140,8 @@ return results
 	CHECK(Contains(error("world:Instantiate('Scenes/Level2.gscene')"), "is a Scene, not a Prefab"));
 	CHECK(Contains(error("world:Instantiate('Assets/Crate.gprefab', { Positon = Vec3() })"), "'Positon' does not"));
 	CHECK(Contains(error("world:Instantiate('Assets/Crate.gprefab', { Position = 5 })"), "'Position' does not fit"));
-	CHECK(Contains(error("world:Instantiate('Assets/Crate.gprefab', 5)"), "the options must be a table"));
+	CHECK(Contains(
+		error("world:Instantiate('Assets/Crate.gprefab', 5)"), "argument 2 ('options') must be a table, got a number"));
 	CHECK(Contains(error("world:Instantiate('Assets/Crate.gprefab', { Scale = Vec3(1/0, 1, 1) })"), "not finite"));
 	CHECK(fixture.Scene->GetEntityCount() == count);
 }
@@ -434,5 +435,5 @@ TEST_CASE("Scripting: Asset() names one or more distinct asset types")
 	CHECK(Contains(error("local a = Asset()"), "name at least one asset type"));
 	CHECK(Contains(error("local a = Asset('Mesh', 'Mesh')"), "listed twice"));
 	CHECK(Contains(error("local a = Asset('Mesh', 'Nothing')"), "'Nothing' is not an asset type"));
-	CHECK(Contains(error("local a = Asset(5)"), "argument 1 is not an asset type"));
+	CHECK(Contains(error("local a = Asset(5)"), "Asset: argument 1 ('type') must be a string, got a number"));
 }

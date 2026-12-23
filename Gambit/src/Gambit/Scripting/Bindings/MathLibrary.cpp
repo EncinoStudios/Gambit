@@ -170,8 +170,8 @@ namespace Gambit::Bindings
 	{
 		// The sandbox is part of every state, not a binder; its changes to the standard library are documented here.
 		const auto document = [&](std::string_view name, std::string_view signature, std::string_view description,
-		                          std::string_view example) {
-			registry.Document(ApiEntry{
+		                          std::string_view example) -> ApiEntry& {
+			return registry.Document(ApiEntry{
 				.Name = std::string(name),
 				.Kind = ApiEntryKind::Function,
 				.Signature = std::string(signature),
@@ -191,7 +191,7 @@ namespace Gambit::Bindings
 			"local Util = require(\"Util.Math\")");
 		document(
 			"load",
-			"load(chunk: string, chunkName?: string, mode?: \"t\", environment?: table) -> function | nil, string?",
+			"load(chunk: string, chunkName?: string, mode?: \"t\", environment?: any) -> function | nil, string?",
 			"Compiles a text chunk; binary chunks are refused. With `environment` the chunk sees that table as its "
 			"globals. Returns nil and a message when the chunk does not compile.",
 			"local f = load(\"return 1 + 1\")");
@@ -201,7 +201,9 @@ namespace Gambit::Bindings
 			"integer in [1, m] or [m, n], an integer with every bit random for math.random(0).",
 			"local roll = math.random(1, 6)");
 		document(
-			"math.randomseed", "math.randomseed(seed: integer)",
-			"Reseeds the world's Random, which the engine shares. A seed is required.", "math.randomseed(42)");
+			"math.randomseed", "math.randomseed(seed: number)",
+			"Reseeds the world's Random, which the engine shares. A seed is required; its fraction is cut off.",
+			"math.randomseed(42)")
+			.OwnArgumentMessages = true; // says why there is no seed from the clock
 	}
 }

@@ -1088,7 +1088,8 @@ end
 			return Error::Format("finishing the script API failed: {}", exception.what());
 		}
 
-		// The engine library modules become globals named by their last part.
+		// The engine library modules become globals named by their last part, but the one that the others use: it is
+		// loaded here too, first by its name, so that a failure to load it is not reported as one of theirs.
 		for (const EmbeddedTextFile& module : GetEngineLuaLibrary())
 		{
 			lua_State* lua = state.Lua;
@@ -1101,6 +1102,11 @@ end
 				return loaded.GetError();
 			}
 			const std::string_view global = module.Name.substr(module.Name.find_last_of('.') + 1);
+			if (global == "Arguments")
+			{
+				lua_pop(lua, 1);
+				continue;
+			}
 			lua_setglobal(lua, std::string(global).c_str());
 		}
 		if (Result<void> closed = CloseSandbox(state); !closed)

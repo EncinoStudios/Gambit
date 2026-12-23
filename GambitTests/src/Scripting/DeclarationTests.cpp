@@ -204,18 +204,18 @@ TEST_CASE("Scripting: Component rejects bad declarations with the script line")
 	check("Component('A', { ['not valid'] = 1 })", "invalid field name 'not valid'");
 	check("Component('A', { T = {} })", "a table is not a field type");
 	check("Component('A', { F = function() end })", "cannot declare a field from a function");
-	check("Component('A', { M = Mat4() })", "cannot declare a field from a userdata");
+	check("Component('A', { M = Mat4() })", "cannot declare a field from a Mat4");
 	check("Component('A', { N = 0 / 0 })", "A.N: nan is not a finite number");
 	check("Component('A', { S = '\\xff' })", "A.S: the string is not valid UTF-8");
 	check("Component('A', { V = Vec3(1 / 0, 0, 0) })", "is not a finite number");
-	check("Component('A', { I = Int(1.5) })", "Int: 1.5 is not an integer");
-	check("Component('A', { I = Int('x') })", "Int: expected an integer, got string");
+	check("Component('A', { I = Int(1.5) })", "Int: argument 1 ('default') must be an integer, got the float 1.5");
+	check("Component('A', { I = Int('x') })", "Int: argument 1 ('default') must be an integer, got a string");
 	check("Component('A', { I = Int(2147483648) })", "is not an integer from -2147483648 to 2147483647");
 	check("Component('A', { U = UInt(-1) })", "UInt: -1 is not an integer from 0 to 4294967295");
 	check("Component('A', { F = Float(1 / 0) })", "Float: inf is not a finite number");
 	check("Component('A', { F = Float(1e300) })", "Float: 1e+300 is too large for a Float");
-	check("Component('A', { B = Bool(1) })", "Bool: expected a boolean, got number");
-	check("Component('A', { S = String(5) })", "String: expected a string, got number");
+	check("Component('A', { B = Bool(1) })", "Bool: argument 1 ('default') must be a boolean, got a number");
+	check("Component('A', { S = String(5) })", "String: argument 1 ('default') must be a string, got a number");
 	check("Component('A', { C = Color3(1, 2) })", "Color3: expected 0 or 3 numbers, got 2");
 	check("Component('A', { C = Color4(1, 2) })", "Color4: expected 0, 3 or 4 numbers, got 2");
 	check("Component('A', { E = Enum({}) })", "Enum: expected a list of value names");
@@ -229,7 +229,7 @@ TEST_CASE("Scripting: Component rejects bad declarations with the script line")
 	check("Component('A', { L = Array(print) })", "the element type must be a type constructor");
 	check("Component('A', { L = Array(Float, { 1, 'x' }) })", "Array[2]: expected a number, got string");
 	check("Component('A', { L = Array(Float, { a = 1 }) })", "an array is a sequence");
-	check("Component('A', { L = Array(Float, 5) })", "expected an array of Float (a table), got number");
+	check("Component('A', { L = Array(Float, 5) })", "Array: argument 2 ('default') must be a table, got a number");
 
 	// Nothing was registered by the failed declarations.
 	CHECK(fixture.Types.FindComponent("A") == nullptr);

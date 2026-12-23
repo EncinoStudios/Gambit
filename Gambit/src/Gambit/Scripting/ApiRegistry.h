@@ -53,6 +53,10 @@ namespace Gambit
 		// Of a Function or Method: its whole declaration, annotations and the `function` line, when the types of its
 		// results depend on its arguments. Empty: made from the signature.
 		std::string Stub{};
+		// Of a Function or Method that reads its arguments itself and whose own messages say more than the signature
+		// could (a parameter that means two things): only what the binding library refuses is reported from the
+		// signature (D-133).
+		bool OwnArgumentMessages = false;
 	};
 
 	// Adds a module's Lua API to a new script state (ScriptEngine::Create runs every binder).

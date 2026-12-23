@@ -2247,7 +2247,7 @@ local e = t.World:Spawn("Probe")
 
 ### TestContext:Expect
 
-`TestContext:Expect(condition: any, message?: string) -> boolean`
+`TestContext:Expect(condition: any, message?: any) -> boolean`
 
 Fails unless the condition is true in Lua's sense (not nil and not false).
 
@@ -2257,7 +2257,7 @@ t:Expect(entity:IsValid(), "destroyed too early")
 
 ### TestContext:ExpectEq
 
-`TestContext:ExpectEq(actual: any, expected: any, message?: string) -> boolean`
+`TestContext:ExpectEq(actual: any, expected: any, message?: any) -> boolean`
 
 Fails unless the values are equal (==); plain tables are compared by their contents.
 
@@ -2267,7 +2267,7 @@ t:ExpectEq(world:Count("Coin"), 3)
 
 ### TestContext:ExpectError
 
-`TestContext:ExpectError(fn: function, pattern?: string, message?: string) -> boolean`
+`TestContext:ExpectError(fn: function, pattern?: string, message?: any) -> boolean`
 
 Fails unless the function raises an error whose message, without its location, matches the Lua pattern.
 
@@ -2277,7 +2277,7 @@ t:ExpectError(function() Data.Get("Data/Missing.csv", "a") end, "Missing")
 
 ### TestContext:ExpectFalse
 
-`TestContext:ExpectFalse(value: any, message?: string) -> boolean`
+`TestContext:ExpectFalse(value: any, message?: any) -> boolean`
 
 Fails unless the value is false.
 
@@ -2287,7 +2287,7 @@ t:ExpectFalse(entity:IsValid())
 
 ### TestContext:ExpectNear
 
-`TestContext:ExpectNear(actual: any, expected: any, tolerance?: number, message?: string) -> boolean`
+`TestContext:ExpectNear(actual: any, expected: any, tolerance?: number, message?: any) -> boolean`
 
 Fails unless two numbers, or each component of two vectors, quaternions or colors, differ by at most the tolerance (default 1e-5).
 
@@ -2297,7 +2297,7 @@ t:ExpectNear(transform.Translation, Vec3(1, 0, 0), 0.001)
 
 ### TestContext:ExpectTrue
 
-`TestContext:ExpectTrue(value: any, message?: string) -> boolean`
+`TestContext:ExpectTrue(value: any, message?: any) -> boolean`
 
 Fails unless the value is true.
 
@@ -2467,7 +2467,7 @@ t:SetMousePosition(Vec2(640, 360))
 
 ### TestContext:Skip
 
-`TestContext:Skip(reason?: string)`
+`TestContext:Skip(reason?: any)`
 
 Stops the test and reports it as skipped.
 
@@ -2569,9 +2569,9 @@ local Door = StateMachine.New(definition)
 
 ### StateMachine:Change
 
-`StateMachine:Change(entity: Entity, component: Component, state: string)`
+`StateMachine:Change(entity: any, component: Component, state: string)`
 
-Exits the current state, stores the new one and enters it.
+Exits the current state, stores the new one and enters it. `entity` (usually the entity) is handed to the callbacks as it is.
 
 ```lua
 Door:Change(entity, door, "Open")
@@ -2589,9 +2589,9 @@ if Door:Get(door) == "Open" then end
 
 ### StateMachine:Update
 
-`StateMachine:Update(entity: Entity, component: Component, dt: number)`
+`StateMachine:Update(entity: any, component: Component, dt: any)`
 
-Enters the initial state while the field is empty, then runs the current state's Update.
+Enters the initial state while the field is empty, then runs the current state's Update. `entity` and `dt` (usually the entity and the time step) are handed to the callbacks as they are.
 
 ```lua
 Door:Update(entity, door, dt)
@@ -2681,7 +2681,7 @@ for _, key in ipairs(Table.Keys(t)) do print(key) end
 
 ### load
 
-`load(chunk: string, chunkName?: string, mode?: "t", environment?: table) -> function | nil, string?`
+`load(chunk: string, chunkName?: string, mode?: "t", environment?: any) -> function | nil, string?`
 
 Compiles a text chunk; binary chunks are refused. With `environment` the chunk sees that table as its globals. Returns nil and a message when the chunk does not compile.
 
@@ -2701,9 +2701,9 @@ local roll = math.random(1, 6)
 
 ### math.randomseed
 
-`math.randomseed(seed: integer)`
+`math.randomseed(seed: number)`
 
-Reseeds the world's Random, which the engine shares. A seed is required.
+Reseeds the world's Random, which the engine shares. A seed is required; its fraction is cut off.
 
 ```lua
 math.randomseed(42)

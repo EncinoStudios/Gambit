@@ -101,6 +101,21 @@ million entities; spawning into a full world is an error.
 A function of the engine refuses arguments it does not take, and option tables refuse keys they do not know, so a misplaced or
 misspelled option is an error and not a silent default (D-129). A trailing `nil` counts as not given.
 
+An argument of a wrong type or a missing one is reported in the words of the reference
+([Lua.md](../api/Lua.md)): the function, the position and name of the parameter, what it must be and what it got (D-133).
+
+```
+World:Destroy: argument 1 ('entity') must be an Entity, got a string
+Math.Clamp: argument 1 ('value') is missing, it must be a number
+Vec3 +: the right operand must be a Vec3, got a string
+Math.Lerp: argument 1 ('a') must be a number, got a string
+World:Spawn: call it with ':', not '.': its object must be a World, got a string
+Entity.Name must be a string, got a number
+```
+
+Numeric strings are not numbers for the functions of the engine, but Lua's own `math.random` takes them; a parameter
+documented as `integer` may refuse a float even when it is whole.
+
 ## Testing
 
 `Test(name, definition)` declares a test, next to the code it tests or in a file below `Tests/` (loaded only by the test

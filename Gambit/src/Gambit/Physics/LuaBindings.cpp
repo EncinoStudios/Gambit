@@ -99,8 +99,7 @@ namespace Gambit
 		{
 			if (value.get_type() != sol::type::table)
 			{
-				ThrowScriptError(
-					"{}: expected a table, got {}", what, sol::type_name(value.lua_state(), value.get_type()));
+				ThrowScriptError("{}: expected a table, got {}", what, GetLuaTypeName(value));
 			}
 			return value.as<sol::table>();
 		}

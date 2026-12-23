@@ -28,6 +28,9 @@ namespace Gambit
 
 	[[nodiscard]] ApiSignature ParseApiSignature(const ApiEntry& entry);
 
+	// Every way a documented function may be called: its signature and each "overload fun(...)" annotation.
+	[[nodiscard]] std::vector<ApiSignature> GetApiForms(const ApiEntry& entry);
+
 	// The most arguments a call of a documented function takes, its overloads included and without the object of a
 	// method; nullopt for one that takes any number ("...").
 	[[nodiscard]] std::optional<size_t> GetMaxArgumentCount(const ApiEntry& entry);

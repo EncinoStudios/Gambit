@@ -183,7 +183,7 @@ Test("Physics: bad arguments are refused with a reason", { Tags = { "physics" },
 	t:ExpectError(function() Physics.AddForce(still, Vec3(nan, 0, 0)) end, "Physics.AddForce: value")
 	t:ExpectError(function() Physics.AddForce(plain, Vec3(0, 1, 0)) end, "'Plain' has no RigidBody")
 	---@diagnostic disable-next-line: param-type-mismatch
-	t:ExpectError(function() Physics.AddImpulse(still, Vec3(0, 1, 0), 5) end, "point: expected a Vec3")
+	t:ExpectError(function() Physics.AddImpulse(still, Vec3(0, 1, 0), 5) end, "argument 3 %('point'%) must be a Vec3, got a number")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Vec3(0, 0, 0)) end, "no direction")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Down, -1) end, "maxDistance")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Down, 1, { Layer = {} }) end,

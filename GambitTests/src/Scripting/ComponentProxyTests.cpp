@@ -238,14 +238,14 @@ TEST_CASE("Scripting: component proxies check what they are given")
 	check("c.Float = -1 / 0", "AllTypes.Float: -inf is not a finite number");
 	check("c.Float = 1e300", "AllTypes.Float: 1e+300 is too large for a Float");
 	check("c.Double = math.huge", "AllTypes.Double: inf is not a finite number");
-	check("c.Vec2 = Vec3(1, 2, 3)", "AllTypes.Vec2: expected a Vec2, got userdata");
+	check("c.Vec2 = Vec3(1, 2, 3)", "AllTypes.Vec2: expected a Vec2, got a Vec3");
 	check("c.Vec3 = { 1, 2, 3 }", "AllTypes.Vec3: expected a Vec3, got table");
 	check("c.Vec3 = Vec3(0, 0 / 0, 0)", "AllTypes.Vec3: component 2 (nan) is not a finite number");
 	check("c.Vec4 = 5", "AllTypes.Vec4: expected a Vec4, got number");
-	check("c.Quat = Vec4(0, 0, 0, 1)", "AllTypes.Quat: expected a Quat, got userdata");
+	check("c.Quat = Vec4(0, 0, 0, 1)", "AllTypes.Quat: expected a Quat, got a Vec4");
 	check("c.Quat = Quat(0, 0, 0, 1 / 0)", "AllTypes.Quat: component 4 (inf) is not a finite number");
 	check("c.Color3 = 'red'", "AllTypes.Color3: expected a Color, got string");
-	check("c.Color4 = Vec3(1, 1, 1)", "AllTypes.Color4: expected a Color, got userdata");
+	check("c.Color4 = Vec3(1, 1, 1)", "AllTypes.Color4: expected a Color, got a Vec3");
 	check("c.String = 5", "AllTypes.String: expected a string, got number");
 	check("c.String = '\\xff\\xfe'", "AllTypes.String: the string is not valid UTF-8");
 	check("c.Target = 'E'", "AllTypes.Target: expected an Entity or nil, got string");

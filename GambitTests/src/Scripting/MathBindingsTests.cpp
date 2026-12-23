@@ -34,7 +34,7 @@ TEST_CASE("Scripting: vectors have components and operators")
 		== ScriptValue(glm::vec3(1.0f, 2.0f, 3.0f)));
 	CHECK(fixture.Eval("return Vec2.Distance(Vec2(1, 1), Vec2(4, 5))") == ScriptValue(5.0));
 	CHECK(Contains(fixture.EvalError("return Vec3(1, 2)"), "expected 0 or 3 numbers"));
-	CHECK(Contains(fixture.EvalError("return Vec2(1, 'a')"), "argument 2 must be a number"));
+	CHECK(Contains(fixture.EvalError("return Vec2(1, 'a')"), "Vec2: argument 2 ('y') must be a number, got a string"));
 }
 
 TEST_CASE("Scripting: quaternions rotate deterministically")

@@ -305,8 +305,7 @@ namespace Gambit
 
 		[[noreturn]] void ThrowMismatch(const ValueType& type, std::string_view expected, const sol::object& object)
 		{
-			ThrowScriptError(
-				"{}: expected {}, got {}", type.Name, expected, sol::type_name(object.lua_state(), object.get_type()));
+			ThrowScriptError("{}: expected {}, got {}", type.Name, expected, GetLuaTypeName(object));
 		}
 
 		// "nan", "inf" or "-inf": the same text on every platform.
@@ -424,8 +423,7 @@ namespace Gambit
 				if (key.get_type() != sol::type::string)
 				{
 					ThrowScriptError(
-						"{}: struct fields are named by strings, got a {} key", type.Name,
-						sol::type_name(key.lua_state(), key.get_type()));
+						"{}: struct fields are named by strings, got a {} key", type.Name, GetLuaTypeName(key));
 				}
 				const std::string name = key.as<std::string>();
 				const std::optional<size_t> index = info.FindFieldIndex(name);
@@ -1101,7 +1099,7 @@ namespace Gambit
 			{
 				ThrowScriptError(
 					"the values of a {} component must be a table of its fields, got {}", info.GetName(),
-					sol::type_name(values.lua_state(), values.get_type()));
+					GetLuaTypeName(values));
 			}
 			if (info.HasFlag(ComponentFlags::Internal))
 			{

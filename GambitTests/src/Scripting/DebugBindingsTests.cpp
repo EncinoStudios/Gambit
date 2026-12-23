@@ -47,7 +47,9 @@ TEST_CASE("Scripting: Debug shapes are queued and expire with the ticks")
 
 	CHECK(Contains(fixture.EvalError("Debug.DrawSphere(Vec3(), -1)"), "the radius must be zero or more"));
 	CHECK(Contains(fixture.EvalError("Debug.DrawLine(Vec3(), Vec3(0 / 0, 0, 0))"), "not finite"));
-	CHECK(Contains(fixture.EvalError("Debug.DrawLine(Vec3(), Vec3(), 'red')"), "expected a Color or nil"));
+	CHECK(Contains(
+		fixture.EvalError("Debug.DrawLine(Vec3(), Vec3(), 'red')"),
+		"Debug.DrawLine: argument 3 ('color') must be a Color, got a string"));
 	CHECK(Contains(fixture.EvalError("Debug.DrawLine(Vec3(), Vec3(), nil, -1)"), "zero or more seconds"));
 }
 

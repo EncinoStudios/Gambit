@@ -1749,6 +1749,318 @@ Logs at warning level.
 Log.Warn("low health", health)
 ```
 
+## Physics
+
+### Physics
+
+`Physics`
+
+Queries and control of the simulation's bodies (docs/guides/Physics.md). Queries see the bodies as the last physics step left them. Contacts are world events: world:Events("CollisionEnter"), CollisionStay, CollisionExit, TriggerEnter, TriggerExit and JointBroken.
+
+```lua
+local hit = Physics.Raycast(Vec3(0, 10, 0), Vec3(0, -1, 0))
+```
+
+### Physics.AddAngularImpulse
+
+`Physics.AddAngularImpulse(entity: Entity, impulse: Vec3)`
+
+An angular impulse (N m s) on a dynamic body before the next physics step.
+
+```lua
+Physics.AddAngularImpulse(wheel, Vec3(0, 1, 0))
+```
+
+### Physics.AddForce
+
+`Physics.AddForce(entity: Entity, force: Vec3, point?: Vec3)`
+
+A force (N) on a dynamic body for the next physics step, at a point of the world or its centre of mass.
+
+```lua
+Physics.AddForce(self, Vec3(0, 100, 0))
+```
+
+### Physics.AddImpulse
+
+`Physics.AddImpulse(entity: Entity, impulse: Vec3, point?: Vec3)`
+
+An impulse (N s) on a dynamic body before the next physics step.
+
+```lua
+Physics.AddImpulse(ball, Vec3(0, 0, -5))
+```
+
+### Physics.AddTorque
+
+`Physics.AddTorque(entity: Entity, torque: Vec3)`
+
+A torque (N m) on a dynamic body for the next physics step.
+
+```lua
+Physics.AddTorque(wheel, Vec3(0, 10, 0))
+```
+
+### Physics.DrawColliders
+
+`Physics.DrawColliders(duration?: number)`
+
+Draws the outlines of every collider (debugging).
+
+```lua
+Physics.DrawColliders()
+```
+
+### Physics.GetGravity
+
+`Physics.GetGravity() -> Vec3`
+
+The gravity of this world.
+
+```lua
+local down = Physics.GetGravity()
+```
+
+### Physics.GetVelocity
+
+`Physics.GetVelocity(entity: Entity) -> Vec3, Vec3`
+
+The linear and angular velocity of a body or character.
+
+```lua
+local linear, angular = Physics.GetVelocity(ball)
+```
+
+### Physics.MoveCharacter
+
+`Physics.MoveCharacter(entity: Entity, velocity: Vec3)`
+
+Sets the velocity a CharacterController should walk with (DesiredVelocity). A positive Y jumps when it stands on ground.
+
+```lua
+Physics.MoveCharacter(player, Vec3(2, 0, 0))
+```
+
+### Physics.Overlap
+
+`Physics.Overlap(shape: PhysicsShape, position: Vec3, options?: PhysicsQueryOptions) -> Entity[]`
+
+The entities whose bodies are in the volume, ordered by UUID.
+
+```lua
+local near = Physics.Overlap({ Type = "Sphere", Radius = 3 }, position)
+```
+
+### Physics.Raycast
+
+`Physics.Raycast(origin: Vec3, direction: Vec3, maxDistance?: number, options?: PhysicsQueryOptions) -> RayHit?`
+
+The nearest hit of a ray (maxDistance default 1000).
+
+```lua
+local hit = Physics.Raycast(eye, forward, 50, { Ignore = self })
+```
+
+### Physics.RaycastAll
+
+`Physics.RaycastAll(origin: Vec3, direction: Vec3, maxDistance?: number, options?: PhysicsQueryOptions) -> RayHit[]`
+
+Every hit of a ray, nearest first: a body with several shapes may appear more than once.
+
+```lua
+for _, hit in ipairs(Physics.RaycastAll(origin, direction)) do end
+```
+
+### Physics.SetGravity
+
+`Physics.SetGravity(gravity: Vec3)`
+
+The gravity of this world (m/s^2).
+
+```lua
+Physics.SetGravity(Vec3(0, -3.7, 0))
+```
+
+### Physics.SetVelocity
+
+`Physics.SetVelocity(entity: Entity, linear: Vec3, angular?: Vec3)`
+
+Sets RigidBody.LinearVelocity (and AngularVelocity), or a character's Velocity.
+
+```lua
+Physics.SetVelocity(ball, Vec3(0, 5, 0))
+```
+
+### Physics.ShapeCast
+
+`Physics.ShapeCast(shape: PhysicsShape, origin: Vec3, direction: Vec3, maxDistance?: number, options?: PhysicsQueryOptions) -> RayHit?`
+
+The first body a volume moving along the direction touches; Distance is how far it moved.
+
+```lua
+Physics.ShapeCast({ Type = "Sphere", Radius = 0.5 }, origin, forward, 10)
+```
+
+### PhysicsQueryOptions
+
+`PhysicsQueryOptions`
+
+What a query looks at.
+
+```lua
+{ Layers = { "Default" }, Ignore = self }
+```
+
+### PhysicsQueryOptions.Ignore
+
+`PhysicsQueryOptions.Ignore?: Entity`
+
+An entity whose body is not hit.
+
+```lua
+local value = PhysicsQueryOptions.Ignore
+```
+
+### PhysicsQueryOptions.IncludeSensors
+
+`PhysicsQueryOptions.IncludeSensors?: boolean`
+
+Whether sensors are hit (default: no).
+
+```lua
+local value = PhysicsQueryOptions.IncludeSensors
+```
+
+### PhysicsQueryOptions.Layers
+
+`PhysicsQueryOptions.Layers?: string[]`
+
+The collision layers to look at (default: all).
+
+```lua
+local value = PhysicsQueryOptions.Layers
+```
+
+### PhysicsShape
+
+`PhysicsShape`
+
+The volume of a shape cast or overlap.
+
+```lua
+{ Type = "Sphere", Radius = 0.5 }
+```
+
+### PhysicsShape.HalfExtents
+
+`PhysicsShape.HalfExtents?: Vec3`
+
+Of a box.
+
+```lua
+local value = PhysicsShape.HalfExtents
+```
+
+### PhysicsShape.HalfHeight
+
+`PhysicsShape.HalfHeight?: number`
+
+Of a capsule's straight part, along its Y axis.
+
+```lua
+local value = PhysicsShape.HalfHeight
+```
+
+### PhysicsShape.Radius
+
+`PhysicsShape.Radius?: number`
+
+Of a sphere or capsule.
+
+```lua
+local value = PhysicsShape.Radius
+```
+
+### PhysicsShape.Rotation
+
+`PhysicsShape.Rotation?: Quat`
+
+Of a box or capsule.
+
+```lua
+local value = PhysicsShape.Rotation
+```
+
+### PhysicsShape.Type
+
+`PhysicsShape.Type: "Sphere"|"Box"|"Capsule"`
+
+The kind of volume.
+
+```lua
+local value = PhysicsShape.Type
+```
+
+### RayHit
+
+`RayHit`
+
+What a ray or shape cast found.
+
+```lua
+local hit = Physics.Raycast(origin, Vec3(0, -1, 0))
+```
+
+### RayHit.Distance
+
+`RayHit.Distance: number`
+
+How far along the direction.
+
+```lua
+local value = RayHit.Distance
+```
+
+### RayHit.Entity
+
+`RayHit.Entity: Entity`
+
+The entity of the body that was hit.
+
+```lua
+local value = RayHit.Entity
+```
+
+### RayHit.Fraction
+
+`RayHit.Fraction: number`
+
+Distance as a share of maxDistance.
+
+```lua
+local value = RayHit.Fraction
+```
+
+### RayHit.Normal
+
+`RayHit.Normal: Vec3`
+
+The surface's normal there, towards the origin of the query.
+
+```lua
+local value = RayHit.Normal
+```
+
+### RayHit.Point
+
+`RayHit.Point: Vec3`
+
+Where it was hit.
+
+```lua
+local value = RayHit.Point
+```
+
 ## Testing
 
 ### TestContext

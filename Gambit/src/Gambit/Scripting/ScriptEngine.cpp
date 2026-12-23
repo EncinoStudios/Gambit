@@ -9,6 +9,7 @@
 #include "Gambit/Input/InputSource.h"
 #include "Gambit/Input/InputState.h"
 #include "Gambit/Math/Random.h"
+#include "Gambit/Physics/PhysicsWorld.h"
 #include "Gambit/Platform/ScopedClassicLocale.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 #include "Gambit/Renderer/DebugDraw.h"
@@ -1375,9 +1376,20 @@ end
 		{
 			world->DestroyEntity(root);
 		}
+		// The bodies of the old scene go before those of the new one come, which may have the same UUIDs. The new
+		// scene's bodies exist before its first system runs (D-103).
+		PhysicsWorld* physics = PhysicsWorld::Find(*world);
+		if (physics != nullptr)
+		{
+			physics->Sync(*world);
+		}
 		const Result<std::vector<Entity>> spawned = SpawnEntities(*world, entities);
 		GB_CORE_VERIFY(
 			spawned.HasValue(), "spawning a checked scene failed: {}", spawned ? "" : spawned.GetError().Message);
+		if (physics != nullptr)
+		{
+			physics->Sync(*world);
+		}
 		if (RenderExtractionSystem* extraction = RenderExtractionSystem::Find(*world); extraction != nullptr)
 		{
 			extraction->ResetHistory(); // nothing moves from the old scene's places

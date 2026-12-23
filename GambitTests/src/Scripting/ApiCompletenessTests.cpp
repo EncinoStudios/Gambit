@@ -123,9 +123,9 @@ TEST_CASE("Scripting: the ApiRegistry documents exactly the names scripts can re
 		reachable.insert(type);
 	}
 
-	// Tables that scripts write; the tests below compare their keys with what the engine takes.
-	constexpr std::array Written = { "SystemDefinition", "TestDefinition", "StateMachineDefinition",
-		                             "StateDefinition" };
+	// Tables that scripts write or get; the tests of their keys are with the modules that take them.
+	constexpr std::array Written = { "SystemDefinition", "TestDefinition", "StateMachineDefinition", "StateDefinition",
+		                             "RayHit",           "PhysicsShape",   "PhysicsQueryOptions" };
 	const auto isWritten = [&](std::string_view name) {
 		return std::ranges::find(Written, name.substr(0, name.find('.'))) != Written.end();
 	};

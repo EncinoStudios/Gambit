@@ -29,7 +29,7 @@ A task is `done` only when it builds warning-free, all tests pass, it passed cod
 | T12 | Lua test framework, `gambit test` (JUnit), API stubs generation | done |
 
 ## M6–M8 — Physics, animation, audio
-| T13 | Jolt physics: bodies, colliders, joints, queries, events, character controller, Lua API | in progress |
+| T13 | Jolt physics: bodies, colliders, joints, queries, events, character controller, Lua API | review |
 | T14 | Animation: skeletons, clips, layered/masked/additive animator, GPU skinning | todo |
 | T15 | IK (two-bone, FABRIK, look-at), procedural pose API, morph targets, baked cloth + bake tool | todo |
 | T16 | Audio (miniaudio) components + Lua API | todo |

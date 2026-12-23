@@ -1,6 +1,7 @@
 #include "Physics/PhysicsTestSupport.h"
 
 #include "Gambit/Physics/PhysicsSettings.h"
+#include "Gambit/Renderer/DebugDraw.h"
 
 #include <cmath>
 #include <limits>
@@ -180,4 +181,26 @@ TEST_CASE("Physics: the bodies of a world answer queries as soon as physics is a
 	REQUIRE(hit);
 	CHECK(hit->Entity == floor.GetUUID());
 	CHECK(hit->Distance == doctest::Approx(5.0f));
+}
+
+TEST_CASE("Physics: the outlines of colliders lie on what is collided")
+{
+	PhysicsScene scene;
+	scene.Box("Box", { 3.0f, 0.0f, 0.0f }, { 1.0f, 2.0f, 3.0f }, BodyType::Static);
+	scene.Tick();
+	DebugDrawList list;
+	scene.Physics().DrawColliders(list);
+	REQUIRE(list.GetLineCount() > 0);
+	glm::vec3 lowest(1.0e9f);
+	glm::vec3 highest(-1.0e9f);
+	for (const DebugLine& line : list.GetLines())
+	{
+		for (const glm::vec3& point : { line.Start, line.End })
+		{
+			lowest = glm::min(lowest, point);
+			highest = glm::max(highest, point);
+		}
+	}
+	CHECK(glm::distance(lowest, glm::vec3(2.0f, -2.0f, -3.0f)) < 0.01f);
+	CHECK(glm::distance(highest, glm::vec3(4.0f, 2.0f, 3.0f)) < 0.01f);
 }

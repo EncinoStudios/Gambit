@@ -622,3 +622,32 @@ rays, sensors, other bodies and other characters notice them.
 
 **D-104 Jolt is built for SSE4.2 on x86-64.** Every CPU that current systems support has it, while an AVX2 build crashes on
 others. `JPH_CROSS_PLATFORM_DETERMINISTIC` makes the results independent of the instruction set, so this only costs speed.
+
+**D-105 Which colliders make a body.** A collider belongs to the nearest entity, itself included, that has a `RigidBody` or
+a `CharacterController`; with neither above it, it is a static body of its own with a `RigidBody`'s default values, so a
+level needs no `RigidBody`. Colliders under a character are ignored (it has its capsule). Content that cannot be simulated
+(sizes, transforms, hulls, missing meshes, a `RigidBody` without colliders) is reported once with the entity's name and
+makes no body; values out of range are clamped or replaced by their default. A dynamic body with a mesh collider or with
+every axis locked is simulated as kinematic.
+
+**D-106 Contact event payloads.** `EntityA` is the sensor of a trigger pair, otherwise the smaller UUID; the normal points
+from A to B. `Impulse` is Jolt's estimate of what the contact takes this step (`EstimateCollisionResponse`: exact for two
+bodies, not for a pile), 0 for triggers. `CollisionStay` is sent while a contact is awake; a sleeping pair sends nothing.
+
+**D-107 Query details (extends D-103).** Sensors are hit only when asked for. `RaycastAll` asks for all hits: a body with
+several shapes, or a mesh, can appear more than once; `Raycast`, `ShapeCast` and `Overlap` report a body once. Ties in
+distance go to the smaller UUID. A ray that starts inside a shape hits it at distance 0.
+
+**D-108 Joints.** A joint sits on an entity with a body and connects it to `ConnectedEntity`, or to the world when that is
+null; one of the two must be dynamic. `Anchor` and `Axis` are in the entity's space, `ConnectedAnchor` in the connected
+entity's (the world's when null); the joint takes the poses the bodies have when it is made, and a `DistanceJoint` distance
+of -1 is the distance then. Jointed bodies still collide with each other. A joint breaks when the force or torque its solver
+applies in a step exceeds `BreakForce` or `BreakTorque` (0: never); `IsBroken` stays set until gameplay clears it, which
+makes the joint anew.
+
+**D-109 Character velocity.** A character's up is +Y and its origin the middle of its capsule. Gameplay writes
+`DesiredVelocity`: the horizontal part is walked on the ground and in the air, a positive Y jumps from the ground, and in a
+world without gravity it is the velocity. `Velocity` is what the character did (a wall stops it) and carries its fall.
+
+**D-110 World resources (extends D-022).** State of a simulation that no component shows lives in an `IWorldResource` of
+the `World`, which `World::Copy` clones and `BeginSimulation` resets. Physics is the first one.

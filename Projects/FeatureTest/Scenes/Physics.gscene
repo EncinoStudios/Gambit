@@ -1,0 +1,632 @@
+{
+  "Version": 1,
+  "Name": "Physics",
+  "Seed": 1,
+  "Settings": {},
+  "Entities": [
+    {
+      "UUID": "0xDC748DF35EDF6427",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            20.0,
+            0.5,
+            20.0
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": false,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Ground"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x24D7D24A3DC90FF9",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Dynamic",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": false,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Crate1"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x46D724CEA3E4212F",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Dynamic",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": false,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Crate2"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0xB618D1A917CC30F6",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Dynamic",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": false,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Crate3"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            2.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0xD2A1B214B491E909",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.125,
+            1.0
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Stair1"
+        },
+        "Transform": {
+          "Translation": [
+            3.0,
+            0.125,
+            5.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0xB7777FF688343F6D",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.25,
+            1.0
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Stair2"
+        },
+        "Transform": {
+          "Translation": [
+            4.0,
+            0.25,
+            5.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x200B25C19DCAFFF4",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            0.375,
+            1.0
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Stair3"
+        },
+        "Transform": {
+          "Translation": [
+            5.0,
+            0.375,
+            5.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0xAA5E67377E613A40",
+      "Components": {
+        "CharacterController": {
+          "Height": 1.8,
+          "Radius": 0.3,
+          "MaxSlopeDeg": 45.0,
+          "StepHeight": 0.3,
+          "Mass": 70.0,
+          "MaxStrength": 100.0,
+          "Layer": "Default",
+          "DesiredVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Hero"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.9,
+            5.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x2941140AAFB03C7C",
+      "Components": {
+        "BoxCollider": {
+          "HalfExtents": [
+            0.5,
+            1.0,
+            2.0
+          ],
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "RigidBody": {
+          "Type": "Static",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": true,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Gate"
+        },
+        "Transform": {
+          "Translation": [
+            6.0,
+            1.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x67AF3A867701D7A4",
+      "Components": {
+        "RigidBody": {
+          "Type": "Dynamic",
+          "Mass": 0.0,
+          "LinearDamping": 0.05,
+          "AngularDamping": 0.05,
+          "GravityFactor": 1.0,
+          "Friction": 0.5,
+          "Restitution": 0.0,
+          "IsSensor": false,
+          "AllowSleeping": true,
+          "MotionQuality": "Discrete",
+          "LockTranslation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "LockRotation": {
+            "X": false,
+            "Y": false,
+            "Z": false
+          },
+          "Layer": "Default",
+          "LinearVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "AngularVelocity": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "SphereCollider": {
+          "Radius": 0.5,
+          "Offset": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Ball"
+        },
+        "Transform": {
+          "Translation": [
+            3.0,
+            0.5,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  ]
+}

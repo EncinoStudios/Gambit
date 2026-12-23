@@ -481,7 +481,8 @@ TEST_CASE("Physics: collision events enter, stay and leave per entity pair, and 
 	scene.Tick();
 	std::vector<CollisionEnterEvent> first = scene.Events<CollisionEnterEvent>();
 	run(5);
-	first.insert(first.end(), scene.Events<CollisionEnterEvent>().begin(), scene.Events<CollisionEnterEvent>().end());
+	const std::vector<CollisionEnterEvent> later = scene.Events<CollisionEnterEvent>();
+	first.insert(first.end(), later.begin(), later.end());
 	run(150);
 	CHECK(enters == 1);
 	CHECK(stays > 0);

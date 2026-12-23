@@ -6,7 +6,7 @@
    `AnimationClip` assets, skinned mesh data, glTF import (`Renderer/Internal/GltfRig`, `GltfClips`), prefab layout with
    the `Animator`, `SkinnedMesh` and `BoneAttachment` components (registered; no system reads them yet). Tests:
    `GambitTests/src/Animation/AnimationImportTests.cpp`.
-2. [ ] Pose math
+2. [done] Pose math (`Animation/PoseMath`, tests `PoseMathTests.cpp`); decision D-123.
 3. [ ] Animator, AnimationSystem, attachments
 4. [ ] GPU skinning
 5. [ ] Tweens

@@ -748,3 +748,10 @@ bind the same joint differently, the inverse bind matrices are stored with each 
 its first skin), and a mesh drawn with two skins is imported once per skin. Nodes below a joint (props, rigid meshes) hang
 under a generated entity that follows the joint with `BoneAttachment`. Clip events come from the animation's
 `extras.Events` and from the sidecar `<model>.ganim`.
+
+**D-123 How layers blend (T14).** A clip only says something about what it has curves for (its coverage). Override layers
+move the pose below towards their values by weight × mask × coverage; additive layers add the difference from the clip's
+first frame. A crossfade interpolates coverage and weights values by it, so a joint that only one of the two clips moves
+keeps that clip's value. Rotations take the shorter arc from a canonical sign, so `q` and `-q` give the same pose. A bone
+mask is part of its layer (`Include`, `Exclude`, `Weights` of joint names, inherited down the hierarchy); there is no
+separate mask asset. Clips bind to joints by name, so one rig's clips play on another with the same names.

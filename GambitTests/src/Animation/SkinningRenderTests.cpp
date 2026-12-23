@@ -7,6 +7,7 @@
 
 #include "Gambit/Animation/PoseMath.h"
 #include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
 #include <algorithm>
@@ -238,6 +239,63 @@ TEST_CASE("Animation: skinned draws are culled by where the pose puts them" * do
 	picture.View = MakeView(glm::vec3(0.0f, 1.2f, 3.0f), glm::vec3(0.0f, 1.0f, 0.0f), camera, 1.0f);
 	const SceneRenderStats unseen = picture.Fixture.Render(picture.Scene, picture.View);
 	CHECK(unseen.DrawCalls == 0);
+}
+
+TEST_CASE("Animation: many skinned draws in one frame grow the joint buffer" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	const std::vector<JointPose> pose = picture.Sample("walk", 0.25);
+	const glm::mat4 transform = Place(glm::vec3(0.0f, 0.0f, -0.3f));
+	picture.DrawSkinnedOnCpu(pose, transform);
+	const Image cpu = picture.Render();
+
+	// Forty animators of 21 joints: far more matrices than the buffer starts with. All but the last stand behind the
+	// camera, so the picture shows the one whose matrices are at the end.
+	picture.DrawSkinned(pose, pose, transform);
+	const RenderPose seen = picture.Scene.Poses.front();
+	const RenderDrawItem item = picture.Scene.DrawItems.back();
+	picture.Scene.Poses.clear();
+	picture.Scene.DrawItems.resize(1);
+	for (int index = 0; index < 40; ++index)
+	{
+		RenderPose added = seen;
+		if (index != 39)
+		{
+			added.Transform.Previous = added.Transform.Current = Place(glm::vec3(0.0f, 0.0f, 20.0f));
+		}
+		picture.Scene.Poses.push_back(std::move(added));
+		picture.Scene.DrawItems.push_back(item);
+		picture.Scene.DrawItems.back().Pose = index;
+	}
+	// Behind the camera they cast no shadow into the view either: the sun comes from the front.
+	CHECK(CountDifferences(picture.Render(), cpu) <= 20);
+	CHECK(CountDifferences(picture.Render(), cpu) <= 20);
+}
+
+TEST_CASE("Animation: a model drawn whole shows its skin in the rest pose" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	const AssetHandle handle = picture.Fixture.Project.Assets.GetHandle("Assets/Rig.glb");
+	const Ref<Model> model = picture.Fixture.Project.Assets.GetAsset<Model>(handle);
+	const glm::mat4 transform = Place(glm::vec3(0.0f, 0.0f, -0.3f), 1.0f, Turned(glm::vec3(0, 1, 0), 40.0f));
+
+	picture.Scene.DrawItems.resize(1);
+	picture.Scene.DrawItems.push_back(MakeDraw(handle, transform));
+	const Image whole = picture.Render();
+
+	// The reference: the body skinned on the CPU and the other meshes where their nodes are.
+	picture.DrawSkinnedOnCpu(picture.Rig->GetRestPose(), transform);
+	picture.Scene.DrawItems.back().MaterialOverrides.clear();
+	for (const ModelNode& node : model->GetNodes())
+	{
+		if (node.Mesh.IsValid() && node.Skin < 0)
+		{
+			picture.Scene.DrawItems.push_back(MakeDraw(node.Mesh, transform * node.ModelTransform));
+		}
+	}
+	CHECK(CountDifferences(whole, picture.Render()) <= 20);
 }
 
 TEST_CASE("Animation: extraction gives the poses of the last two ticks and snaps them")

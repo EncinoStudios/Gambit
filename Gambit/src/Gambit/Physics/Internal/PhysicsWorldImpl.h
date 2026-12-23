@@ -13,6 +13,7 @@
 #include "Gambit/Math/Math.h"
 #include "Gambit/Physics/Components/PhysicsComponents.h"
 #include "Gambit/Physics/Internal/IndexAllocator.h"
+#include "Gambit/Physics/Internal/JointedPairs.h"
 #include "Gambit/Physics/Internal/JoltRuntime.h"
 #include "Gambit/Physics/Internal/Layers.h"
 #include "Gambit/Physics/Internal/ShapeBuilder.h"
@@ -128,7 +129,7 @@ namespace Gambit
 		CharacterParams Params;
 		uint32_t CharacterIndex = 0; // in CharacterIds
 		JPH::BodyID InnerBody;
-		Pose Components; // as last applied or written
+		glm::vec3 Position{ 0.0f }; // of the entity, as last applied or written
 		bool Stepped = false;
 	};
 
@@ -142,7 +143,9 @@ namespace Gambit
 	// What makes a joint anew when it changes.
 	struct JointFrame
 	{
-		UUID Connected;
+		UUID Connected;     // the component's ConnectedEntity
+		UUID Body;          // the entity whose body the joint holds: its own or the nearest above it (D-112)
+		UUID ConnectedBody; // the same for ConnectedEntity; null for the world
 		glm::vec3 Anchor{ 0.0f };
 		glm::vec3 ConnectedAnchor{ 0.0f };
 		glm::vec3 Axis{ 0.0f, 1.0f, 0.0f };
@@ -161,20 +164,30 @@ namespace Gambit
 		float MaxMotorTorque = 0.0f;
 		float BreakForce = 0.0f;
 		float BreakTorque = 0.0f;
+		bool CollideConnected = false;
 
 		[[nodiscard]] bool operator==(const JointParams&) const = default;
 	};
 
-	struct JointRecord
+	// An entity has at most one joint of each kind.
+	struct JointKey
 	{
 		UUID Entity;
 		JointKind Kind = JointKind::Fixed;
+
+		[[nodiscard]] auto operator<=>(const JointKey&) const = default;
+	};
+
+	struct JointRecord
+	{
+		JointKey Key;
 		JointFrame Frame;
 		JointParams Params;
 		JPH::Ref<JPH::TwoBodyConstraintSettings> Settings; // in the local space of the bodies: rebuilds it anywhere
 		JPH::Ref<JPH::TwoBodyConstraint> Constraint;
 		uint32_t Index = 0; // in ConstraintIds, also the solver priority
 		float InitialDistance = 0.0f;
+		bool HoldsPair = false; // whether it is counted in Impl::Jointed
 	};
 
 	// An entity pair that touches.
@@ -255,7 +268,7 @@ namespace Gambit
 
 		// PhysicsWorld.cpp
 		bool EnsureSystem(); // false without room for bodies (never, with valid settings)
-		void Report(Gambit::World* world, UUID entity, const std::string& problem);
+		void Report(Gambit::World& world, UUID entity, const std::string& problem);
 		[[nodiscard]] JPH::BodyInterface& Bodies_() { return System->GetBodyInterface(); }
 		void CopyFrom(const Impl& source);
 		void Clear();
@@ -272,7 +285,7 @@ namespace Gambit
 		void ApplyParams(const BodyRecord& record);
 		[[nodiscard]] std::optional<uint32_t> FindLayerIndex(std::string_view name) const;
 		void RemoveBody(UUID entity);
-		void ApplyCommands();
+		void ApplyCommands(float deltaTime);
 		void WriteBackBodies(Gambit::World& world);
 		[[nodiscard]] JPH::BodyID AllocateBodyId();
 		void ReleaseBodyId(JPH::BodyID id);
@@ -283,14 +296,21 @@ namespace Gambit
 		// Internal/Characters.cpp
 		void SyncCharacters(Gambit::World& world, Gathered& gathered);
 		void RemoveCharacter(UUID entity);
-		void MakeCharacter(UUID entity, CharacterRecord& record, const Pose& pose);
+		void MakeCharacter(UUID entity, CharacterRecord& record, const glm::vec3& position);
 		void UpdateCharacters(Gambit::World& world, float deltaTime);
 
 		// Internal/Joints.cpp
 		void SyncJoints(Gambit::World& world);
+		// The entity whose body `entity` belongs to: itself or the nearest one above it. Null without one.
+		[[nodiscard]] UUID FindBodyEntity(Gambit::World& world, UUID entity) const;
 		void RemoveJointsOf(UUID entity);
 		void RemoveJoint(size_t index);
-		void AddJoint(JointRecord& record, JPH::Body& first, JPH::Body& second);
+		// Makes the joint or reports why it cannot be made.
+		void MakeJoint(Gambit::World& world, const JointKey& key, const JointFrame& frame, const JointParams& params);
+		void AddJoint(JointRecord record, JPH::Body& first, JPH::Body& second);
+		void ApplyJointParams(JointRecord& record);
+		// Whether the two bodies of the joint pass through each other because of it.
+		void HoldPair(JointRecord& record, bool hold);
 		void BreakJoints(Gambit::World& world, float subStep);
 
 		// Internal/Contacts.cpp
@@ -308,11 +328,14 @@ namespace Gambit
 		Scope<JPH::PhysicsSystem> System; // made with the first body
 
 		glm::vec3 Gravity;
+		bool Synced = false;  // whether the bodies stand for the components
 		bool Stepped = false; // whether Jolt has a contact cache to copy
 
 		std::map<UUID, BodyRecord> Records;
 		std::map<UUID, CharacterRecord> Characters;
-		std::vector<JointRecord> Joints; // in the order Jolt holds them
+		std::vector<JointRecord> Joints;         // in the order Jolt holds them
+		std::map<JointKey, size_t> JointIndices; // into Joints
+		JPH::Ref<JointedPairs> Jointed = new JointedPairs();
 		std::map<PairKey, TouchState> Touching;
 		IndexAllocator BodyIds;
 		IndexAllocator ConstraintIds;

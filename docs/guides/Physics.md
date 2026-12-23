@@ -33,7 +33,8 @@ as the last physics step left them.
 `CharacterController` is an upright capsule (`Height`, `Radius`, `MaxSlopeDeg`, `StepHeight`). Steer it with
 `Physics.MoveCharacter(entity, velocity)`; read `IsGrounded`, `GroundEntity` and `Velocity`. `FixedJoint`, `HingeJoint`
 (limits, motor) and `DistanceJoint` connect to `ConnectedEntity` or the world, and break above `BreakForce` /
-`BreakTorque`. Jointed bodies still collide: leave room, or put them on layers that do not.
+`BreakTorque`. Jointed bodies pass through each other unless `CollideConnected` is set. An entity has one joint of each
+kind; child entities without a body carry more for the same body (glue between many chunks).
 
 ## C++ and debugging
 

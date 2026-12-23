@@ -103,9 +103,11 @@ namespace Gambit
 
 		void RegisterJointComponents(TypeRegistry& registry)
 		{
+			const Attr::Tooltip CollideTooltip{ "Whether the two bodies still collide with each other" };
 			registry.RegisterComponent<FixedJointComponent>("FixedJoint")
 				.Field("ConnectedEntity", &FixedJointComponent::ConnectedEntity)
 				.Field("Anchor", &FixedJointComponent::Anchor)
+				.Field("CollideConnected", &FixedJointComponent::CollideConnected, CollideTooltip)
 				.Field("BreakForce", &FixedJointComponent::BreakForce, Attr::Tooltip{ "0 = unbreakable" })
 				.Field("BreakTorque", &FixedJointComponent::BreakTorque, Attr::Tooltip{ "0 = unbreakable" })
 				.Field("IsBroken", &FixedJointComponent::IsBroken, Attr::NotSerialized{});
@@ -114,6 +116,7 @@ namespace Gambit
 				.Field("ConnectedEntity", &HingeJointComponent::ConnectedEntity)
 				.Field("Anchor", &HingeJointComponent::Anchor)
 				.Field("Axis", &HingeJointComponent::Axis)
+				.Field("CollideConnected", &HingeJointComponent::CollideConnected, CollideTooltip)
 				.Field("LimitsEnabled", &HingeJointComponent::LimitsEnabled)
 				.Field("MinAngleDeg", &HingeJointComponent::MinAngleDeg, Attr::Range{ -180.0, 0.0 })
 				.Field("MaxAngleDeg", &HingeJointComponent::MaxAngleDeg, Attr::Range{ 0.0, 180.0 })
@@ -128,6 +131,7 @@ namespace Gambit
 				.Field("ConnectedEntity", &DistanceJointComponent::ConnectedEntity)
 				.Field("Anchor", &DistanceJointComponent::Anchor)
 				.Field("ConnectedAnchor", &DistanceJointComponent::ConnectedAnchor)
+				.Field("CollideConnected", &DistanceJointComponent::CollideConnected, CollideTooltip)
 				.Field("MinDistance", &DistanceJointComponent::MinDistance, Attr::Tooltip{ "-1 = as made" })
 				.Field("MaxDistance", &DistanceJointComponent::MaxDistance, Attr::Tooltip{ "-1 = as made" })
 				.Field("BreakForce", &DistanceJointComponent::BreakForce, Attr::Tooltip{ "0 = unbreakable" })

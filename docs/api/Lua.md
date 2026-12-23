@@ -2665,6 +2665,7 @@ No fields.
 | `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
 | `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
 | `ConnectedAnchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `CollideConnected` | Bool | `false` | Whether the two bodies still collide with each other |
 | `MinDistance` | Float | `-1.0` | -1 = as made |
 | `MaxDistance` | Float | `-1.0` | -1 = as made |
 | `BreakForce` | Float | `0.0` | 0 = unbreakable |
@@ -2686,6 +2687,7 @@ No fields.
 |---|---|---|---|
 | `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
 | `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `CollideConnected` | Bool | `false` | Whether the two bodies still collide with each other |
 | `BreakForce` | Float | `0.0` | 0 = unbreakable |
 | `BreakTorque` | Float | `0.0` | 0 = unbreakable |
 | `IsBroken` | Bool | `false` |  |
@@ -2697,6 +2699,7 @@ No fields.
 | `ConnectedEntity` | Entity | `"0x0000000000000000"` |  |
 | `Anchor` | Vec3 | `[0.0,0.0,0.0]` |  |
 | `Axis` | Vec3 | `[0.0,1.0,0.0]` |  |
+| `CollideConnected` | Bool | `false` | Whether the two bodies still collide with each other |
 | `LimitsEnabled` | Bool | `false` |  |
 | `MinAngleDeg` | Float | `-90.0` |  |
 | `MaxAngleDeg` | Float | `90.0` |  |

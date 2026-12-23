@@ -46,6 +46,17 @@ namespace Gambit
 			return vector;
 		}
 
+		// Of a force or impulse: large bodies need large ones, so only the physics limits what comes of it (D-111).
+		glm::vec3 CheckForce(const ScriptVec3& value, std::string_view function)
+		{
+			const glm::vec3 force = value.Get();
+			if (!std::isfinite(force.x) || !std::isfinite(force.y) || !std::isfinite(force.z))
+			{
+				ThrowScriptError("{}: value: the vector must be finite", function);
+			}
+			return force;
+		}
+
 		float CheckDistance(const sol::object& value, std::string_view function)
 		{
 			const std::optional<double> distance =
@@ -256,7 +267,7 @@ namespace Gambit
 			{
 				ThrowScriptError("{}: '{}' has no RigidBody", function, entity.GetName());
 			}
-			const glm::vec3 amount = CheckVector(value, function, "value");
+			const glm::vec3 amount = CheckForce(value, function);
 			const std::optional<glm::vec3> at = CheckPointArgument(point, function);
 			PhysicsCommands& commands = physics.GetCommands();
 			bool added = false;
@@ -424,7 +435,8 @@ namespace Gambit
 				PhysicsWorld& physics = RequirePhysics(*engine, "Physics.SetGravity");
 				if (!physics.SetGravity(gravity.Get()))
 				{
-					ThrowScriptError("Physics.SetGravity: the gravity must be finite and at most 1000 long");
+					ThrowScriptError(
+						"Physics.SetGravity: every axis must be finite and at most {}", PhysicsSettings::MaxGravity);
 				}
 			};
 			table["GetGravity"] = [engine]() {

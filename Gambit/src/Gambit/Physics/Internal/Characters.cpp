@@ -62,7 +62,7 @@ namespace Gambit
 		}
 	}
 
-	void PhysicsWorld::Impl::MakeCharacter(UUID entity, CharacterRecord& record, const Pose& pose)
+	void PhysicsWorld::Impl::MakeCharacter(UUID entity, CharacterRecord& record, const glm::vec3& position)
 	{
 		const CharacterParams& params = record.Params;
 		const JPH::RefConst<JPH::Shape> shape = ShapeOf(params);
@@ -80,7 +80,7 @@ namespace Gambit
 		settings.mInnerBodyIDOverride = record.InnerBody;
 		settings.mInnerBodyLayer = MakeObjectLayer(params.Layer, true);
 		record.Character = new JPH::CharacterVirtual(
-			&settings, ToJolt(pose.Position), ToJolt(pose.Rotation), entity.GetValue(), System.get());
+			&settings, ToJolt(position), JPH::Quat::sIdentity(), entity.GetValue(), System.get());
 	}
 
 	void PhysicsWorld::Impl::RemoveCharacter(UUID entity)
@@ -117,10 +117,11 @@ namespace Gambit
 		{
 			const Entity target = world.TryGetEntity(entity);
 			const auto& component = target.GetComponent<CharacterControllerComponent>();
-			const Pose& pose = wanted.Frame.World;
-			if (!IsUsablePosition(pose.Position))
+			// The capsule stands upright however the entity is turned: its rotation is gameplay's (where it looks).
+			const glm::vec3& position = wanted.Frame.World.Position;
+			if (!IsUsablePosition(position))
 			{
-				Report(&world, entity, "its Transform is not finite or too large");
+				Report(world, entity, "its Transform is not finite or too large");
 				continue;
 			}
 			CharacterParams params = ParamsOf(component);
@@ -130,7 +131,7 @@ namespace Gambit
 			}
 			else
 			{
-				Report(&world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
+				Report(world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
 			}
 
 			auto found = Characters.find(entity);
@@ -143,26 +144,25 @@ namespace Gambit
 			{
 				CharacterRecord record;
 				record.Params = params;
-				record.Components = pose;
+				record.Position = position;
 				record.InnerBody = AllocateBodyId();
 				record.CharacterIndex = CharacterIds.Allocate();
 				if (record.InnerBody.GetIndex() >= Setup.Settings.MaxBodies)
 				{
-					Report(&world, entity, "no room for another body: raise Physics.MaxBodies");
+					Report(world, entity, "no room for another body: raise Physics.MaxBodies");
 					ReleaseBodyId(record.InnerBody);
 					CharacterIds.Release(record.CharacterIndex);
 					continue;
 				}
-				MakeCharacter(entity, record, pose);
+				MakeCharacter(entity, record, position);
 				Characters.emplace(entity, std::move(record));
 				continue;
 			}
 			CharacterRecord& record = found->second;
-			if (!(pose == record.Components))
+			if (position != record.Position)
 			{
-				record.Components = pose;
-				record.Character->SetRotation(ToJolt(pose.Rotation));
-				record.Character->SetPosition(ToJolt(pose.Position));
+				record.Position = position;
+				record.Character->SetPosition(ToJolt(position));
 			}
 		}
 	}
@@ -179,7 +179,7 @@ namespace Gambit
 			glm::vec3 current = component.Velocity;
 			if (!IsUsablePosition(desired) || !IsUsablePosition(current))
 			{
-				Report(&world, uuid, "its velocity is not finite or too large");
+				Report(world, uuid, "its velocity is not finite or too large");
 				desired = IsUsablePosition(desired) ? desired : glm::vec3(0.0f);
 				current = IsUsablePosition(current) ? current : glm::vec3(0.0f);
 			}
@@ -211,7 +211,7 @@ namespace Gambit
 			const JPH::ObjectLayer layer = MakeObjectLayer(record.Params.Layer, true);
 			character.ExtendedUpdate(
 				deltaTime, ToJolt(Gravity), settings, System->GetDefaultBroadPhaseLayerFilter(layer),
-				System->GetDefaultLayerFilter(layer), {}, {}, *Allocator);
+				System->GetDefaultLayerFilter(layer), NotJointedFilter(*Jointed, record.InnerBody), {}, *Allocator);
 			record.Stepped = true;
 
 			const bool onGround = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
@@ -250,7 +250,7 @@ namespace Gambit
 				if (IsUsablePosition(local))
 				{
 					transform->Translation = local;
-					record.Components = ComputeFrame(world, entity).World;
+					record.Position = ComputeFrame(world, entity).World.Position;
 				}
 			}
 		}

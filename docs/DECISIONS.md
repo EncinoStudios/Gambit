@@ -643,7 +643,8 @@ null; one of the two must be dynamic. `Anchor` and `Axis` are in the entity's sp
 entity's (the world's when null); the joint takes the poses the bodies have when it is made, and a `DistanceJoint` distance
 of -1 is the distance then. Two bodies that a joint connects do not collide with each other unless the joint sets
 `CollideConnected` (default false): a door hinged to its frame otherwise jams after a few centimetres. That ends when the
-joint breaks or goes away. A joint breaks when the force or torque its solver
+joint breaks or goes away; of several joints between two bodies every one must allow the collision, and sensors and
+characters pass, too. A joint breaks when the force or torque its solver
 applies in a step exceeds `BreakForce` or `BreakTorque` (0: never); `IsBroken` stays set until gameplay clears it, which
 makes the joint anew.
 
@@ -653,3 +654,14 @@ world without gravity it is the velocity. `Velocity` is what the character did (
 
 **D-110 World resources (extends D-022; confirmed).** State of a simulation that no component shows lives in an `IWorldResource` of
 the `World`, which `World::Copy` clones and `BeginSimulation` resets. Physics is the first one.
+
+**D-111 Forces have no limit, speeds have (T13 review, extends D-100).** `PhysicsCommands` and the Lua functions take any
+finite force, impulse or torque: large bodies need large ones. The commands of a tick are summed per body in double
+precision, so opposite ones cancel whatever their size, and the change of speed that comes of the sum is limited to
+1e6 m/s before Jolt clamps the speed itself to 500 m/s. Jolt's clamp alone is not enough: above 1.8e19 m/s its square
+overflows, and the body would stop, or get a speed that is no number. What pushes along a locked axis is left out.
+
+**D-112 Joints of child entities (T13 review, extends D-108).** An entity has at most one joint of each kind, but a chunk of
+a wall is glued to several others. A joint therefore belongs to the body of its entity or, when the entity has none, to
+that of the nearest entity above it (the rule that colliders follow, D-105), and `ConnectedEntity` is read the same way.
+Child entities thus carry any number of joints for one body, each with an anchor of its own; `JointBroken` names the child.

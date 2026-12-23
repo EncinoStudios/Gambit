@@ -125,13 +125,16 @@ namespace Gambit
 		UUID GroundEntity; // what it stands on
 	};
 
-	// Joints connect the entity's body to ConnectedEntity's body, or to the world when it is null. Anchors are points
-	// in the space of their entity (scaled with it). A joint whose force exceeds BreakForce (newtons) or whose torque
-	// exceeds BreakTorque (newton metres) breaks: IsBroken is set and JointBroken emitted. 0 never breaks.
+	// Joints connect the entity's body to ConnectedEntity's body, or to the world when it is null. An entity without a
+	// body of its own stands for the nearest one above it that has one, so child entities can carry any number of
+	// joints (D-112). Anchors are points in the space of their entity (scaled with it). Two jointed bodies pass through
+	// each other unless all their joints set CollideConnected. A joint whose force exceeds BreakForce (newtons) or
+	// whose torque exceeds BreakTorque (newton metres) breaks: IsBroken is set and JointBroken emitted. 0 never breaks.
 	struct FixedJointComponent
 	{
 		UUID ConnectedEntity;
 		glm::vec3 Anchor{ 0.0f };
+		bool CollideConnected = false;
 		float BreakForce = 0.0f;
 		float BreakTorque = 0.0f;
 		bool IsBroken = false; // runtime state; clearing it mends the joint
@@ -142,6 +145,7 @@ namespace Gambit
 		UUID ConnectedEntity;
 		glm::vec3 Anchor{ 0.0f };
 		glm::vec3 Axis{ 0.0f, 1.0f, 0.0f }; // in the space of the entity
+		bool CollideConnected = false;
 		bool LimitsEnabled = false;
 		float MinAngleDeg = -90.0f; // -180..0, from the pose in which the joint was made
 		float MaxAngleDeg = 90.0f;  // 0..180
@@ -158,7 +162,8 @@ namespace Gambit
 		UUID ConnectedEntity;
 		glm::vec3 Anchor{ 0.0f };
 		glm::vec3 ConnectedAnchor{ 0.0f }; // in the space of ConnectedEntity; a world point when it is null
-		float MinDistance = -1.0f;         // negative: the distance when the joint is made
+		bool CollideConnected = false;
+		float MinDistance = -1.0f; // negative: the distance when the joint is made
 		float MaxDistance = -1.0f;
 		float BreakForce = 0.0f;
 		bool IsBroken = false;

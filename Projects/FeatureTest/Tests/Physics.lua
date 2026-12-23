@@ -141,6 +141,41 @@ Test("Physics: a joint breaks with an event", { Tags = { "physics" }, Run = func
 	t:ExpectTrue(bob:Get("Transform").Translation.y < 4.5)
 end })
 
+Test("Physics: a door opens in its frame, unless the two collide", { Tags = { "physics" }, Run = function(t)
+	local function push(position, collide)
+		local post = t.World:Spawn("Post", {
+			Transform = { Translation = position },
+			BoxCollider = { HalfExtents = Vec3(0.1, 1, 0.1) },
+		})
+		local door = t.World:Spawn("Door", {
+			Transform = { Translation = position + Vec3(0.6, 0, 0) },
+			BoxCollider = { HalfExtents = Vec3(0.5, 0.9, 0.05) },
+			RigidBody = { GravityFactor = 0 },
+			HingeJoint = { ConnectedEntity = post, Anchor = Vec3(-0.5, 0, 0), CollideConnected = collide },
+		})
+		for _ = 1, 60 do
+			Physics.AddForce(door, Vec3(0, 0, 400))
+			t:Tick()
+		end
+		return door:Get("Transform").Translation.z - position.z
+	end
+	t:ExpectTrue(push(Vec3(0, 1, 0), false) > 0.4)
+	t:ExpectTrue(push(Vec3(10, 1, 0), true) < 0.1)
+end })
+
+Test("Physics: a large body takes a large impulse", { Tags = { "physics" }, Run = function(t)
+	Physics.SetGravity(Vec3(0, 0, 0))
+	local block = t.World:Spawn("Block", {
+		Transform = {},
+		BoxCollider = { HalfExtents = Vec3(2.5, 2.5, 2.5) }, -- 125 tonnes
+		RigidBody = { LinearDamping = 0 },
+	})
+	t:Tick()
+	Physics.AddImpulse(block, Vec3(1.25e6, 0, 0))
+	t:Tick()
+	t:ExpectNear(Physics.GetVelocity(block), Vec3(10, 0, 0), 0.001)
+end })
+
 Test("Physics: bad arguments are refused with a reason", { Tags = { "physics" }, Run = function(t)
 	local still = floor(t.World)
 	local plain = t.World:Spawn("Plain", { Transform = {} })

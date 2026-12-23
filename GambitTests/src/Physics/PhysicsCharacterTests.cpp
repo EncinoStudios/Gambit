@@ -196,6 +196,13 @@ TEST_CASE("Physics: characters can be teleported, ride platforms and do not pass
 		CHECK(Position(hero).x == doctest::Approx(7.0f));
 		CHECK(Position(hero).z == doctest::Approx(3.0f));
 	}
+	SUBCASE("its capsule stands upright however the entity is turned")
+	{
+		hero.GetComponent<TransformComponent>().Rotation = glm::angleAxis(1.2f, glm::normalize(glm::vec3(1, 1, 0)));
+		scene.Tick(30);
+		CHECK(Position(hero).y == doctest::Approx(0.9f).epsilon(0.03));
+		CHECK(character.IsGrounded);
+	}
 	SUBCASE("a moving platform carries it")
 	{
 		Entity platform = scene.Box("Platform", { 0.0f, 3.0f, 0.0f }, { 2.0f, 0.25f, 2.0f }, BodyType::Kinematic);

@@ -159,7 +159,9 @@ namespace
 	}
 }
 
-TEST_CASE("Physics: the same simulation gives the same state every tick, whatever the number of threads")
+TEST_CASE(
+	"Physics: the same simulation gives the same state every tick, whatever the number of threads"
+	* doctest::test_suite("slow"))
 {
 	constexpr int Ticks = 600;
 	const auto one = Playground(1);
@@ -180,7 +182,7 @@ TEST_CASE("Physics: the same simulation gives the same state every tick, whateve
 	}
 }
 
-TEST_CASE("Physics: a copied world goes on exactly like the original")
+TEST_CASE("Physics: a copied world goes on exactly like the original" * doctest::test_suite("slow"))
 {
 	// Before anything moved, in the middle of the collapse, and when much sleeps.
 	for (const int copyAt : { 0, 1, 40, 101, 420 })
@@ -220,6 +222,26 @@ TEST_CASE("Physics: a copied world goes on exactly like the original")
 				Run(*copy, copyAt + 240, copyAt + 300).Hashes, Run(*again, copyAt + 240, copyAt + 300).Hashes)
 			== -1);
 	}
+}
+
+TEST_CASE("Physics: a copy made before the first tick sees later edits like the original")
+{
+	World world(PhysicsTestTypes());
+	Entity lift = world.CreateEntity("Lift");
+	lift.AddComponent<TransformComponent>();
+	lift.AddComponent<BoxColliderComponent>();
+	lift.AddComponent<RigidBodyComponent>().Type = BodyType::Kinematic;
+	PhysicsScene::Attach(world);
+	// Moved after its body was made: a move with a velocity, in the copy as well.
+	lift.GetComponent<TransformComponent>().Translation.x = 1.0f;
+	const Scope<World> copy = World::Copy(world);
+	PhysicsScene::Attach(*copy);
+	for (World* ticked : { &world, copy.get() })
+	{
+		ticked->Tick(TimeStep(PhysicsDelta));
+	}
+	CHECK(lift.GetComponent<RigidBodyComponent>().LinearVelocity.x == doctest::Approx(60.0f));
+	CHECK(copy->ComputeStateHash() == world.ComputeStateHash());
 }
 
 TEST_CASE("Physics: a thousand boxes (scale)" * doctest::test_suite("slow"))

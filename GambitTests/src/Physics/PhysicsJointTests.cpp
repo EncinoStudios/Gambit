@@ -1,5 +1,8 @@
 #include "Physics/PhysicsTestSupport.h"
 
+#include "TestSupport.h"
+
+#include <array>
 #include <cmath>
 
 using namespace Gambit;
@@ -181,4 +184,298 @@ TEST_CASE("Physics: a distance joint is a rope or a rod")
 		scene.Tick(30);
 		CHECK(Position(bob).y < 7.0f);
 	}
+}
+
+namespace
+{
+	// A door of 1 x 1.8 x 0.1 m, hinged at its edge to the face of a static post that it touches.
+	struct Door
+	{
+		Entity Post;
+		Entity Leaf;
+
+		Door(PhysicsScene& scene, bool collideConnected)
+		{
+			Post = scene.Box("Post", { 0.0f, 1.0f, 0.0f }, { 0.1f, 1.0f, 0.1f }, BodyType::Static);
+			Leaf = scene.Box("Leaf", { 0.6f, 1.0f, 0.0f }, { 0.5f, 0.9f, 0.05f });
+			Leaf.GetComponent<RigidBodyComponent>().GravityFactor = 0.0f;
+			auto& hinge = Leaf.AddComponent<HingeJointComponent>();
+			hinge.ConnectedEntity = Post.GetUUID();
+			hinge.Anchor = { -0.5f, 0.0f, 0.0f };
+			hinge.CollideConnected = collideConnected;
+		}
+
+		// How far a push opens it, in degrees.
+		[[nodiscard]] float Push(PhysicsScene& scene)
+		{
+			for (int tick = 0; tick < 60; ++tick)
+			{
+				scene.Physics().GetCommands().AddForce(Leaf.GetUUID(), { 0.0f, 0.0f, 400.0f });
+				scene.Tick();
+			}
+			const glm::quat& turned = Leaf.GetComponent<TransformComponent>().Rotation;
+			return glm::degrees(2.0f * std::asin(std::min(std::abs(turned.y), 1.0f)));
+		}
+	};
+
+	// Two overlapping bodies without gravity that push each other apart as soon as they may collide.
+	struct OverlappingPair
+	{
+		PhysicsScene Scene;
+		Entity First;
+		Entity Second;
+
+		OverlappingPair()
+			: Scene(Weightless())
+		{
+			First = Bob(Scene, { 0.0f, 0.0f, 0.0f });
+			Second = Bob(Scene, { 0.3f, 0.0f, 0.0f });
+		}
+
+		[[nodiscard]] static PhysicsSetup Weightless()
+		{
+			PhysicsSetup setup;
+			setup.Settings.Gravity = glm::vec3(0.0f);
+			return setup;
+		}
+
+		// Whether the two touch in the next ticks.
+		[[nodiscard]] static bool Touch(World& world, int ticks = 3)
+		{
+			bool touched = false;
+			for (int tick = 0; tick < ticks; ++tick)
+			{
+				world.Tick(TimeStep(PhysicsDelta));
+				touched = touched || !world.Events<CollisionEnterEvent>().ViewCurrent().empty();
+			}
+			return touched;
+		}
+	};
+}
+
+TEST_CASE("Physics: a door hinged to its frame opens, unless the two are told to collide")
+{
+	PhysicsScene free;
+	CHECK(Door(free, false).Push(free) > 70.0f);
+	PhysicsScene jammed;
+	CHECK(Door(jammed, true).Push(jammed) < 15.0f);
+}
+
+TEST_CASE("Physics: jointed bodies collide again when the last joint between them lets go")
+{
+	OverlappingPair pair;
+	World& world = *pair.Scene.Scene;
+	pair.Second.AddComponent<FixedJointComponent>().ConnectedEntity = pair.First.GetUUID();
+	// A second joint of the same pair, the other way round.
+	auto& rope = pair.First.AddComponent<DistanceJointComponent>();
+	rope.ConnectedEntity = pair.Second.GetUUID();
+	rope.MaxDistance = 5.0f;
+	CHECK_FALSE(OverlappingPair::Touch(world));
+	CHECK(pair.Scene.Physics().GetJointCount() == 2);
+
+	// One of the two goes: the other still holds them.
+	SUBCASE("removed")
+	{
+		pair.Second.RemoveComponent<FixedJointComponent>();
+		CHECK_FALSE(OverlappingPair::Touch(world));
+		pair.First.RemoveComponent<DistanceJointComponent>();
+		CHECK(OverlappingPair::Touch(world));
+	}
+	SUBCASE("broken by gameplay")
+	{
+		pair.Second.GetComponent<FixedJointComponent>().IsBroken = true;
+		CHECK_FALSE(OverlappingPair::Touch(world));
+		rope.IsBroken = true;
+		CHECK(OverlappingPair::Touch(world));
+		// Mended, they let go of each other again, with an Exit.
+		rope.IsBroken = false;
+		pair.Scene.Tick();
+		CHECK(pair.Scene.Events<CollisionExitEvent>().size() == 1);
+	}
+	SUBCASE("broken by force")
+	{
+		pair.Second.RemoveComponent<FixedJointComponent>();
+		rope.MinDistance = 0.0f;
+		rope.MaxDistance = 0.3f;
+		rope.BreakForce = 5.0f;
+		pair.Scene.Tick();
+		pair.Scene.Physics().GetCommands().AddImpulse(pair.Second.GetUUID(), { 0.4f, 0.0f, 0.0f });
+		bool broken = false;
+		for (int tick = 0; tick < 10 && !broken; ++tick)
+		{
+			CHECK(pair.Scene.Events<CollisionEnterEvent>().empty());
+			pair.Scene.Tick();
+			broken = !pair.Scene.Events<JointBrokenEvent>().empty();
+		}
+		REQUIRE(broken);
+		CHECK(OverlappingPair::Touch(world));
+	}
+	SUBCASE("switched to colliding, one joint after the other")
+	{
+		pair.Second.GetComponent<FixedJointComponent>().CollideConnected = true;
+		CHECK_FALSE(OverlappingPair::Touch(world));
+		rope.CollideConnected = true;
+		CHECK(OverlappingPair::Touch(world));
+		CHECK(pair.Scene.Physics().GetJointCount() == 2);
+	}
+	SUBCASE("in a copied world, for itself alone")
+	{
+		const Scope<World> copy = World::Copy(world);
+		PhysicsScene::Attach(*copy);
+		CHECK_FALSE(OverlappingPair::Touch(*copy));
+		copy->TryGetEntity(pair.Second.GetUUID()).RemoveComponent<FixedJointComponent>();
+		CHECK_FALSE(OverlappingPair::Touch(*copy));
+		copy->TryGetEntity(pair.First.GetUUID()).RemoveComponent<DistanceJointComponent>();
+		CHECK(OverlappingPair::Touch(*copy));
+		CHECK_FALSE(OverlappingPair::Touch(world));
+	}
+	SUBCASE("one of the bodies is replaced: its index says nothing about the next one")
+	{
+		const ScopedLogCapture capture; // the fixed joint reports that its other end is gone
+		world.DestroyEntity(pair.First);
+		pair.Scene.Tick();
+		Entity next = Bob(pair.Scene, Position(pair.Second) + glm::vec3(0.2f, 0.0f, 0.0f));
+		CHECK(OverlappingPair::Touch(world));
+		CHECK(next.HasComponent<RigidBodyComponent>());
+	}
+}
+
+TEST_CASE("Physics: a body cast along its motion passes through what it is jointed to")
+{
+	// Continuous collision detection has a filter of its own in Jolt.
+	const auto passes = [](bool collideConnected) {
+		PhysicsSetup setup;
+		setup.Settings.Gravity = glm::vec3(0.0f);
+		PhysicsScene scene(setup);
+		Entity wall = scene.Box("Wall", { 5.0f, 0.0f, 0.0f }, { 0.05f, 2.0f, 2.0f }, BodyType::Static);
+		Entity bullet = scene.Sphere("Bullet", { 0.0f, 0.0f, 0.0f }, 0.1f);
+		auto& body = bullet.GetComponent<RigidBodyComponent>();
+		body.Quality = MotionQuality::LinearCast;
+		body.LinearVelocity = { 300.0f, 0.0f, 0.0f };
+		auto& rope = bullet.AddComponent<DistanceJointComponent>();
+		rope.ConnectedEntity = wall.GetUUID();
+		rope.MinDistance = 0.0f;
+		rope.MaxDistance = 1000.0f;
+		rope.CollideConnected = collideConnected;
+		scene.Tick(5);
+		return Position(bullet).x > 6.0f;
+	};
+	CHECK(passes(false));
+	CHECK_FALSE(passes(true));
+}
+
+TEST_CASE("Physics: a character walks through what it is jointed to")
+{
+	const auto reached = [](bool jointed) {
+		PhysicsScene scene;
+		scene.Floor();
+		Entity crate = scene.Box("Crate", { 1.5f, 0.5f, 0.0f }, { 0.5f, 0.5f, 0.5f });
+		crate.GetComponent<RigidBodyComponent>().Mass = 5000.0f;
+		Entity hero = scene.Add("Hero", { 0.0f, 0.95f, 0.0f });
+		hero.AddComponent<CharacterControllerComponent>().DesiredVelocity = { 2.0f, 0.0f, 0.0f };
+		if (jointed)
+		{
+			auto& rope = crate.AddComponent<DistanceJointComponent>();
+			rope.ConnectedEntity = hero.GetUUID();
+			rope.MinDistance = 0.0f;
+			rope.MaxDistance = 50.0f;
+		}
+		scene.Tick(120);
+		return Position(hero).x;
+	};
+	CHECK(reached(false) < 1.0f);
+	CHECK(reached(true) > 3.0f);
+}
+
+TEST_CASE("Physics: child entities carry further joints of the same body")
+{
+	PhysicsScene scene;
+	// One body glued to two others with two fixed joints: its own and a child's.
+	Entity middle = Bob(scene, { 0.0f, 5.0f, 0.0f });
+	Entity left = scene.Box("Left", { -1.0f, 5.0f, 0.0f }, { 0.25f, 0.25f, 0.25f }, BodyType::Static);
+	Entity right = Bob(scene, { 1.0f, 5.0f, 0.0f });
+	middle.AddComponent<FixedJointComponent>().ConnectedEntity = left.GetUUID();
+	Entity glue = scene.Add("Glue", { 0.25f, 0.0f, 0.0f });
+	REQUIRE(scene.Scene->SetParent(glue, middle));
+	auto& joint = glue.AddComponent<FixedJointComponent>();
+	joint.ConnectedEntity = right.GetUUID();
+	scene.Tick(60);
+	CHECK(scene.Physics().GetJointCount() == 2);
+	CHECK(scene.Physics().GetProblems().empty());
+	CHECK(Position(middle).y == doctest::Approx(5.0f).epsilon(0.01));
+	CHECK(Position(right).y == doctest::Approx(5.0f).epsilon(0.01));
+
+	SUBCASE("the event names the child")
+	{
+		joint.BreakForce = 1.0f;
+		scene.Tick();
+		const auto broken = scene.Events<JointBrokenEvent>();
+		REQUIRE(broken.size() == 1);
+		CHECK(broken[0].Entity == glue.GetUUID());
+		CHECK(broken[0].ConnectedEntity == right.GetUUID());
+		CHECK(scene.Physics().GetJointCount() == 1);
+	}
+	SUBCASE("a joint to a child of its own body is refused")
+	{
+		joint.ConnectedEntity = middle.GetUUID();
+		const ScopedLogCapture capture;
+		scene.Tick();
+		CHECK(scene.Physics().GetJointCount() == 1);
+		CHECK(capture.Contains(LogLevel::Error, "'Glue'"));
+	}
+	SUBCASE("destroying the body ends the child's joint")
+	{
+		scene.Scene->DestroyEntity(middle);
+		scene.Tick(30);
+		CHECK(scene.Physics().GetJointCount() == 0);
+		CHECK(Position(right).y < 4.5f);
+	}
+	SUBCASE("a child that moves to another body takes its joint along")
+	{
+		Entity other = Bob(scene, { 1.0f, 6.0f, 0.0f });
+		REQUIRE(scene.Scene->SetParent(glue, other));
+		scene.Tick(30);
+		CHECK(scene.Physics().GetJointCount() == 2);
+		CHECK(glm::distance(Position(other), Position(right)) == doctest::Approx(1.0f).epsilon(0.02));
+		CHECK(Position(right).y < 4.9f); // the two fall, held by nothing
+	}
+}
+
+TEST_CASE("Physics: hundreds of glued chunks are made and break in one tick")
+{
+	PhysicsScene scene;
+	scene.Floor();
+	constexpr int Side = 6;
+	std::vector<UUID> chunks;
+	for (int index = 0; index < Side * Side * Side; ++index)
+	{
+		const glm::vec3 cell(index % Side, index / Side % Side, index / Side / Side);
+		Entity chunk = scene.Box("Chunk", cell * 0.5f + glm::vec3(0.0f, 0.25f, 0.0f), glm::vec3(0.25f));
+		const std::array<int, 3> steps = { 1, Side, Side * Side };
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			if (cell[axis] > 0.0f)
+			{
+				Entity glue = scene.Add("Glue", glm::vec3(0.0f));
+				REQUIRE(scene.Scene->SetParent(glue, chunk));
+				auto& joint = glue.AddComponent<FixedJointComponent>();
+				joint.ConnectedEntity = chunks[static_cast<size_t>(index - steps[static_cast<size_t>(axis)])];
+				joint.BreakForce = 1.0e6f;
+			}
+		}
+		chunks.push_back(chunk.GetUUID());
+	}
+	scene.Tick();
+	CHECK(scene.Physics().GetJointCount() == 3 * Side * Side * (Side - 1));
+	CHECK(scene.Physics().GetProblems().empty());
+	CHECK(scene.Events<JointBrokenEvent>().empty());
+
+	for (const auto [handle, joint] : scene.Scene->View<FixedJointComponent>().each())
+	{
+		joint.BreakForce = 1.0e-3f;
+	}
+	scene.Tick();
+	CHECK(scene.Physics().GetJointCount() < 100);
+	const auto broken = scene.Events<JointBrokenEvent>();
+	CHECK(std::ranges::is_sorted(broken, {}, &JointBrokenEvent::Entity));
 }

@@ -77,7 +77,9 @@ namespace Gambit
 			return std::tuple(
 				r.A, r.B, r.SubShapeA, r.SubShapeB, std::bit_cast<uint32_t>(r.Depth),
 				std::bit_cast<uint32_t>(r.Point.x), std::bit_cast<uint32_t>(r.Point.y),
-				std::bit_cast<uint32_t>(r.Point.z), std::bit_cast<uint32_t>(r.Impulse));
+				std::bit_cast<uint32_t>(r.Point.z), std::bit_cast<uint32_t>(r.Impulse),
+				std::bit_cast<uint32_t>(r.Normal.x), std::bit_cast<uint32_t>(r.Normal.y),
+				std::bit_cast<uint32_t>(r.Normal.z));
 		};
 		std::ranges::sort(records, [&key](const ContactRecord& a, const ContactRecord& b) { return key(a) < key(b); });
 		return records;
@@ -130,7 +132,8 @@ namespace Gambit
 				continue;
 			}
 			// Both sleep or stand: they touch on, if they could be found touching at all.
-			const bool collides = PairFilter.ShouldCollide(a->GetObjectLayer(), b->GetObjectLayer());
+			const bool collides = PairFilter.ShouldCollide(a->GetObjectLayer(), b->GetObjectLayer())
+				&& !Jointed->Holds(first.GetIndex(), second.GetIndex());
 			const bool detected = a->IsDynamic() || b->IsDynamic() || (a->IsKinematic() && b->IsSensor())
 				|| (b->IsKinematic() && a->IsSensor());
 			const bool sameKind = (a->IsSensor() || b->IsSensor()) == state.Sensor.IsValid();

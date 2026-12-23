@@ -58,8 +58,7 @@ namespace Gambit
 
 	bool PhysicsCommands::Add(Kind kind, UUID entity, const glm::vec3& value, std::optional<glm::vec3> point)
 	{
-		if (m_Commands.size() >= MaxCommands || !IsUsablePosition(value)
-		    || (point.has_value() && !IsUsablePosition(*point)))
+		if (m_Commands.size() >= MaxCommands || !IsFinite(value) || (point.has_value() && !IsUsablePosition(*point)))
 		{
 			return false;
 		}
@@ -128,21 +127,17 @@ namespace Gambit
 		return true;
 	}
 
-	void PhysicsWorld::Impl::Report(Gambit::World* world, UUID entity, const std::string& problem)
+	void PhysicsWorld::Impl::Report(Gambit::World& world, UUID entity, const std::string& problem)
 	{
 		if (!Reported.emplace(entity, problem).second)
 		{
 			return;
 		}
-		std::string name = "?";
-		if (world != nullptr)
+		std::string message = std::format("Physics: {}", problem);
+		if (const Entity found = world.TryGetEntity(entity); found)
 		{
-			if (const Entity found = world->TryGetEntity(entity); found)
-			{
-				name = found.GetName();
-			}
+			message = std::format("Physics: '{}' ({}): {}", found.GetName(), entity.ToString(), problem);
 		}
-		std::string message = std::format("Physics: '{}' ({}): {}", name, entity.ToString(), problem);
 		GB_CORE_ERROR("{}", message);
 		if (Problems.size() >= MaxProblems)
 		{
@@ -190,6 +185,7 @@ namespace Gambit
 		Reported.clear();
 		Problems.clear();
 		Commands.Clear();
+		Synced = false;
 		Stepped = false;
 		Gravity = Setup.Settings.Gravity;
 	}
@@ -198,6 +194,7 @@ namespace Gambit
 	void PhysicsWorld::Impl::CopyFrom(const Impl& source)
 	{
 		Gravity = source.Gravity;
+		Synced = source.Synced;
 		Stepped = source.Stepped;
 		Touching = source.Touching;
 		BodyIds = source.BodyIds;
@@ -230,20 +227,17 @@ namespace Gambit
 		for (const auto& [entity, record] : source.Characters)
 		{
 			const auto [added, inserted] = Characters.emplace(entity, record);
-			const Pose pose{ ToGlm(record.Character->GetPosition()), ToGlm(record.Character->GetRotation()) };
-			MakeCharacter(entity, added->second, pose);
+			MakeCharacter(entity, added->second, ToGlm(record.Character->GetPosition()));
 		}
 		for (const JointRecord& record : source.Joints)
 		{
-			JointRecord copy = record;
-			const JPH::BodyID first = copy.Frame.Connected.IsValid() ? FindBody(copy.Frame.Connected) : JPH::BodyID();
-			const JPH::BodyID second = FindBody(copy.Entity);
+			const JPH::BodyID first = FindBody(record.Frame.ConnectedBody);
+			const JPH::BodyID second = FindBody(record.Frame.Body);
 			const JPH::BodyLockInterface& locks = System->GetBodyLockInterfaceNoLock();
 			JPH::Body* firstBody = first.IsInvalid() ? &JPH::Body::sFixedToWorld : locks.TryGetBody(first);
 			JPH::Body* secondBody = locks.TryGetBody(second);
 			GB_CORE_VERIFY(firstBody != nullptr && secondBody != nullptr, "a joint without its bodies");
-			AddJoint(copy, *firstBody, *secondBody);
-			Joints.push_back(std::move(copy));
+			AddJoint(record, *firstBody, *secondBody);
 		}
 
 		// Jolt's state: velocities, sleep timers, active bodies, joint impulses and (after a step) the contact cache.
@@ -294,6 +288,7 @@ namespace Gambit
 	void PhysicsWorld::Sync(World& world)
 	{
 		Gathered gathered = m_Impl->Gather(world);
+		m_Impl->Synced = true;
 		if (gathered.Bodies.empty() && gathered.Characters.empty() && m_Impl->System == nullptr)
 		{
 			return;
@@ -312,6 +307,7 @@ namespace Gambit
 			return;
 		}
 		Gathered gathered = impl.Gather(world);
+		impl.Synced = true;
 		if (gathered.Bodies.empty() && gathered.Characters.empty() && impl.System == nullptr)
 		{
 			impl.Commands.Clear();
@@ -321,7 +317,7 @@ namespace Gambit
 		impl.SyncCharacters(world, gathered);
 		impl.SyncBodies(world, gathered, deltaTime);
 		impl.SyncJoints(world);
-		impl.ApplyCommands();
+		impl.ApplyCommands(deltaTime);
 		impl.UpdateCharacters(world, deltaTime);
 
 		const auto steps = static_cast<int>(impl.Setup.Settings.CollisionSteps);
@@ -331,13 +327,13 @@ namespace Gambit
 		// What Jolt drops on these depends on thread timing (D-101).
 		if ((errors & JPH::EPhysicsUpdateError::BodyPairCacheFull) != JPH::EPhysicsUpdateError::None)
 		{
-			impl.Report(&world, UUID(), "too many body pairs: raise Physics.MaxBodyPairs in the project settings");
+			impl.Report(world, UUID(), "too many body pairs: raise Physics.MaxBodyPairs in the project settings");
 		}
 		if ((errors & (JPH::EPhysicsUpdateError::ManifoldCacheFull | JPH::EPhysicsUpdateError::ContactConstraintsFull))
 		    != JPH::EPhysicsUpdateError::None)
 		{
 			impl.Report(
-				&world, UUID(), "too many contacts: raise Physics.MaxContactConstraints in the project settings");
+				world, UUID(), "too many contacts: raise Physics.MaxContactConstraints in the project settings");
 		}
 
 		impl.WriteBackBodies(world);
@@ -345,9 +341,9 @@ namespace Gambit
 		impl.BreakJoints(world, deltaTime / static_cast<float>(steps));
 	}
 
-	bool PhysicsWorld::HasStepped() const noexcept
+	bool PhysicsWorld::IsSynced() const noexcept
 	{
-		return m_Impl->Stepped;
+		return m_Impl->Synced;
 	}
 
 	PhysicsCommands& PhysicsWorld::GetCommands() noexcept

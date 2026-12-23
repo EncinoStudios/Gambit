@@ -13,16 +13,16 @@ namespace Gambit
 		constexpr uint32_t MaxCollisionSteps = 16;
 		constexpr uint32_t MaxBodyCapacity = 1u << 20;
 		constexpr uint32_t MaxPairCapacity = 1u << 22;
-		constexpr float MaxGravity = 10000.0f;
 	}
 
 	Result<void> ValidatePhysicsSettings(const PhysicsSettings& settings)
 	{
 		for (int axis = 0; axis < 3; ++axis)
 		{
-			if (!std::isfinite(settings.Gravity[axis]) || std::abs(settings.Gravity[axis]) > MaxGravity)
+			if (!std::isfinite(settings.Gravity[axis])
+			    || std::abs(settings.Gravity[axis]) > PhysicsSettings::MaxGravity)
 			{
-				return Error::Format("Physics.Gravity must be finite and at most {}", MaxGravity);
+				return Error::Format("Physics.Gravity must be finite and at most {}", PhysicsSettings::MaxGravity);
 			}
 		}
 		if (settings.CollisionSteps < 1 || settings.CollisionSteps > MaxCollisionSteps)

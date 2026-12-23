@@ -20,8 +20,7 @@ namespace Gambit
 	{
 		struct WantedJoint
 		{
-			UUID Entity;
-			JointKind Kind = JointKind::Fixed;
+			JointKey Key;
 			JointFrame Frame;
 			JointParams Params;
 		};
@@ -36,29 +35,32 @@ namespace Gambit
 			return Sanitize(value, 0.0f, 1.0e12f, 0.0f);
 		}
 
+		// Every joint that should hold, by entity and kind.
 		[[nodiscard]] std::vector<WantedJoint> GatherJoints(World& world)
 		{
 			std::vector<WantedJoint> wanted;
+			const auto add = [&wanted](UUID entity, JointKind kind, const auto& joint) -> WantedJoint& {
+				WantedJoint& added = wanted.emplace_back();
+				added.Key = { entity, kind };
+				added.Frame.Connected = joint.ConnectedEntity;
+				added.Frame.Anchor = joint.Anchor;
+				added.Params.CollideConnected = joint.CollideConnected;
+				added.Params.BreakForce = BreakLimit(joint.BreakForce);
+				return added;
+			};
 			for (const auto [handle, joint, id] : world.View<FixedJointComponent, IDComponent>().each())
 			{
 				if (!joint.IsBroken)
 				{
-					WantedJoint& added = wanted.emplace_back();
-					added.Entity = id.ID;
-					added.Kind = JointKind::Fixed;
-					added.Frame = { joint.ConnectedEntity, joint.Anchor, {}, {} };
-					added.Params.BreakForce = BreakLimit(joint.BreakForce);
-					added.Params.BreakTorque = BreakLimit(joint.BreakTorque);
+					add(id.ID, JointKind::Fixed, joint).Params.BreakTorque = BreakLimit(joint.BreakTorque);
 				}
 			}
 			for (const auto [handle, joint, id] : world.View<HingeJointComponent, IDComponent>().each())
 			{
 				if (!joint.IsBroken)
 				{
-					WantedJoint& added = wanted.emplace_back();
-					added.Entity = id.ID;
-					added.Kind = JointKind::Hinge;
-					added.Frame = { joint.ConnectedEntity, joint.Anchor, {}, joint.Axis };
+					WantedJoint& added = add(id.ID, JointKind::Hinge, joint);
+					added.Frame.Axis = joint.Axis;
 					JointParams& params = added.Params;
 					params.Limited = joint.LimitsEnabled;
 					params.Min = JPH::DegreesToRadians(Sanitize(joint.MinAngleDeg, -180.0f, 0.0f, 0.0f));
@@ -66,7 +68,6 @@ namespace Gambit
 					params.Motor = joint.MotorEnabled;
 					params.MotorSpeed = JPH::DegreesToRadians(Sanitize(joint.MotorSpeedDeg, -36000.0f, 36000.0f, 0.0f));
 					params.MaxMotorTorque = Sanitize(joint.MaxMotorTorque, 0.0f, 1.0e12f, 0.0f);
-					params.BreakForce = BreakLimit(joint.BreakForce);
 					params.BreakTorque = BreakLimit(joint.BreakTorque);
 				}
 			}
@@ -74,18 +75,13 @@ namespace Gambit
 			{
 				if (!joint.IsBroken)
 				{
-					WantedJoint& added = wanted.emplace_back();
-					added.Entity = id.ID;
-					added.Kind = JointKind::Distance;
-					added.Frame = { joint.ConnectedEntity, joint.Anchor, joint.ConnectedAnchor, {} };
+					WantedJoint& added = add(id.ID, JointKind::Distance, joint);
+					added.Frame.ConnectedAnchor = joint.ConnectedAnchor;
 					added.Params.Min = Sanitize(joint.MinDistance, -1.0f, 1.0e6f, -1.0f);
 					added.Params.Max = Sanitize(joint.MaxDistance, -1.0f, 1.0e6f, -1.0f);
-					added.Params.BreakForce = BreakLimit(joint.BreakForce);
 				}
 			}
-			std::ranges::sort(wanted, [](const WantedJoint& a, const WantedJoint& b) {
-				return a.Entity != b.Entity ? a.Entity < b.Entity : a.Kind < b.Kind;
-			});
+			std::ranges::sort(wanted, {}, &WantedJoint::Key);
 			return wanted;
 		}
 
@@ -97,35 +93,9 @@ namespace Gambit
 			return { std::min(minimum, maximum), std::max(minimum, maximum) };
 		}
 
-		// What a joint takes on without being made anew.
-		void ApplyJointParams(const JointRecord& record)
-		{
-			const JointParams& params = record.Params;
-			if (record.Kind == JointKind::Hinge)
-			{
-				auto& hinge = static_cast<JPH::HingeConstraint&>(*record.Constraint);
-				if (params.Limited)
-				{
-					hinge.SetLimits(params.Min, params.Max);
-				}
-				else
-				{
-					hinge.SetLimits(-JPH::JPH_PI, JPH::JPH_PI);
-				}
-				hinge.GetMotorSettings().SetTorqueLimit(params.MaxMotorTorque);
-				hinge.SetTargetAngularVelocity(params.MotorSpeed);
-				hinge.SetMotorState(params.Motor ? JPH::EMotorState::Velocity : JPH::EMotorState::Off);
-			}
-			else if (record.Kind == JointKind::Distance)
-			{
-				const auto [minimum, maximum] = Distances(params, record.InitialDistance);
-				static_cast<JPH::DistanceConstraint&>(*record.Constraint).SetDistance(minimum, maximum);
-			}
-		}
-
 		// Settings in the local space of the two bodies, so that the same joint can be made again for a copy.
 		[[nodiscard]] JPH::Ref<JPH::TwoBodyConstraintSettings> MakeSettings(
-			const WantedJoint& wanted, const JPH::Body& first, const JPH::Body& second, const glm::vec3& anchor,
+			JointKind kind, const JPH::Body& first, const JPH::Body& second, const glm::vec3& anchor,
 			const glm::vec3& connectedAnchor, const glm::vec3& axis)
 		{
 			const JPH::RMat44 firstInverse = first.GetCenterOfMassTransform().InversedRotationTranslation();
@@ -133,7 +103,7 @@ namespace Gambit
 			const JPH::Quat firstRotation = first.GetRotation().Conjugated();
 			const JPH::Quat secondRotation = second.GetRotation().Conjugated();
 			const JPH::Vec3 point = ToJolt(anchor);
-			switch (wanted.Kind)
+			switch (kind)
 			{
 				case JointKind::Fixed:
 				{
@@ -174,20 +144,74 @@ namespace Gambit
 		}
 	}
 
-	void PhysicsWorld::Impl::AddJoint(JointRecord& record, JPH::Body& first, JPH::Body& second)
+	void PhysicsWorld::Impl::AddJoint(JointRecord record, JPH::Body& first, JPH::Body& second)
 	{
 		record.Constraint = static_cast<JPH::TwoBodyConstraint*>(record.Settings->Create(first, second));
 		record.Constraint->SetConstraintPriority(record.Index);
+		record.HoldsPair = false;
 		ApplyJointParams(record);
 		System->AddConstraint(record.Constraint);
+		JointIndices.emplace(record.Key, Joints.size());
+		Joints.push_back(std::move(record));
+	}
+
+	// What a joint takes on without being made anew.
+	void PhysicsWorld::Impl::ApplyJointParams(JointRecord& record)
+	{
+		const JointParams& params = record.Params;
+		HoldPair(record, !params.CollideConnected);
+		if (record.Key.Kind == JointKind::Hinge)
+		{
+			auto& hinge = static_cast<JPH::HingeConstraint&>(*record.Constraint);
+			if (params.Limited)
+			{
+				hinge.SetLimits(params.Min, params.Max);
+			}
+			else
+			{
+				hinge.SetLimits(-JPH::JPH_PI, JPH::JPH_PI);
+			}
+			hinge.GetMotorSettings().SetTorqueLimit(params.MaxMotorTorque);
+			hinge.SetTargetAngularVelocity(params.MotorSpeed);
+			hinge.SetMotorState(params.Motor ? JPH::EMotorState::Velocity : JPH::EMotorState::Off);
+		}
+		else if (record.Key.Kind == JointKind::Distance)
+		{
+			const auto [minimum, maximum] = Distances(params, record.InitialDistance);
+			static_cast<JPH::DistanceConstraint&>(*record.Constraint).SetDistance(minimum, maximum);
+		}
+	}
+
+	void PhysicsWorld::Impl::HoldPair(JointRecord& record, bool hold)
+	{
+		JPH::Body& first = *record.Constraint->GetBody1();
+		JPH::Body& second = *record.Constraint->GetBody2();
+		if (first.GetID().IsInvalid() || hold == record.HoldsPair)
+		{
+			return; // the world collides with nothing
+		}
+		const uint32_t a = first.GetID().GetIndex();
+		const uint32_t b = second.GetID().GetIndex();
+		if (hold)
+		{
+			Jointed->Hold(a, b);
+			first.SetCollisionGroup(Jointed->GroupOf(a));
+			second.SetCollisionGroup(Jointed->GroupOf(b));
+		}
+		else
+		{
+			Jointed->LetGo(a, b);
+		}
+		record.HoldsPair = hold;
 	}
 
 	// Jolt fills the gap with its last constraint; the list does the same, so that a copy adds them in Jolt's order.
 	void PhysicsWorld::Impl::RemoveJoint(size_t index)
 	{
 		JointRecord& record = Joints[index];
-		const JPH::BodyID first = record.Frame.Connected.IsValid() ? FindBody(record.Frame.Connected) : JPH::BodyID();
-		const JPH::BodyID second = FindBody(record.Entity);
+		const JPH::BodyID first = record.Constraint->GetBody1()->GetID();
+		const JPH::BodyID second = record.Constraint->GetBody2()->GetID();
+		HoldPair(record, false);
 		System->RemoveConstraint(record.Constraint);
 		for (const JPH::BodyID& body : { first, second })
 		{
@@ -197,9 +221,11 @@ namespace Gambit
 			}
 		}
 		ConstraintIds.Release(record.Index);
+		JointIndices.erase(record.Key);
 		if (index + 1 != Joints.size())
 		{
 			Joints[index] = std::move(Joints.back());
+			JointIndices[Joints[index].Key] = index;
 		}
 		Joints.pop_back();
 	}
@@ -208,26 +234,42 @@ namespace Gambit
 	{
 		for (size_t index = Joints.size(); index-- > 0;)
 		{
-			if (Joints[index].Entity == entity || Joints[index].Frame.Connected == entity)
+			if (Joints[index].Frame.Body == entity || Joints[index].Frame.ConnectedBody == entity)
 			{
 				RemoveJoint(index);
 			}
 		}
 	}
 
+	UUID PhysicsWorld::Impl::FindBodyEntity(World& world, UUID entity) const
+	{
+		for (Entity current = world.TryGetEntity(entity); current; current = world.GetParent(current))
+		{
+			const UUID id = current.GetUUID();
+			if (!FindBody(id).IsInvalid())
+			{
+				return id;
+			}
+			if (current.HasComponent<RigidBodyComponent>() || current.HasComponent<CharacterControllerComponent>())
+			{
+				break; // it should have a body, but its content makes none: not the business of one further up
+			}
+		}
+		return {};
+	}
+
 	void PhysicsWorld::Impl::SyncJoints(World& world)
 	{
-		const std::vector<WantedJoint> wanted = GatherJoints(world);
-		const auto find = [&wanted](const JointRecord& record) -> const WantedJoint* {
-			const auto found = std::ranges::find_if(wanted, [&record](const WantedJoint& joint) {
-				return joint.Entity == record.Entity && joint.Kind == record.Kind;
-			});
-			return found == wanted.end() ? nullptr : &*found;
-		};
+		std::vector<WantedJoint> wanted = GatherJoints(world);
+		for (WantedJoint& joint : wanted)
+		{
+			joint.Frame.Body = FindBodyEntity(world, joint.Key.Entity);
+			joint.Frame.ConnectedBody = FindBodyEntity(world, joint.Frame.Connected);
+		}
 		for (size_t index = Joints.size(); index-- > 0;)
 		{
-			const WantedJoint* joint = find(Joints[index]);
-			if (joint == nullptr || !(joint->Frame == Joints[index].Frame))
+			const auto joint = std::ranges::lower_bound(wanted, Joints[index].Key, {}, &WantedJoint::Key);
+			if (joint == wanted.end() || joint->Key != Joints[index].Key || !(joint->Frame == Joints[index].Frame))
 			{
 				RemoveJoint(index);
 			}
@@ -235,97 +277,93 @@ namespace Gambit
 
 		for (const WantedJoint& joint : wanted)
 		{
-			const auto existing = std::ranges::find_if(Joints, [&joint](const JointRecord& record) {
-				return record.Entity == joint.Entity && record.Kind == joint.Kind;
-			});
-			if (existing != Joints.end())
+			if (const auto existing = JointIndices.find(joint.Key); existing != JointIndices.end())
 			{
-				if (!(existing->Params == joint.Params))
+				JointRecord& record = Joints[existing->second];
+				if (!(record.Params == joint.Params))
 				{
-					existing->Params = joint.Params;
-					ApplyJointParams(*existing);
-					System->GetBodyInterface().ActivateConstraint(existing->Constraint);
+					record.Params = joint.Params;
+					ApplyJointParams(record);
+					System->GetBodyInterface().ActivateConstraint(record.Constraint);
 				}
 				continue;
 			}
-
-			const UUID connected = joint.Frame.Connected;
-			if (connected == joint.Entity)
-			{
-				Report(&world, joint.Entity, "a joint cannot connect a body to itself");
-				continue;
-			}
-			const JPH::BodyID own = FindBody(joint.Entity);
-			const JPH::BodyID other = connected.IsValid() ? FindBody(connected) : JPH::BodyID();
-			if (own.IsInvalid() || (connected.IsValid() && other.IsInvalid()))
-			{
-				Report(
-					&world, joint.Entity,
-					own.IsInvalid() ? "a joint needs a body on its entity"
-									: "a joint's ConnectedEntity is missing or has no body");
-				continue;
-			}
-			const JPH::BodyLockInterface& locks = System->GetBodyLockInterfaceNoLock();
-			JPH::Body* first = connected.IsValid() ? locks.TryGetBody(other) : &JPH::Body::sFixedToWorld;
-			JPH::Body* second = locks.TryGetBody(own);
-			if (first == nullptr || second == nullptr)
-			{
-				continue;
-			}
-			if (!first->IsDynamic() && !second->IsDynamic())
-			{
-				Report(&world, joint.Entity, "a joint between two bodies that forces cannot move does nothing");
-				continue;
-			}
-
-			const Entity entity = world.TryGetEntity(joint.Entity);
-			const glm::mat4 ownTransform = world.ComputeWorldTransform(entity);
-			const glm::vec3 anchor = glm::vec3(ownTransform * glm::vec4(joint.Frame.Anchor, 1.0f));
-			glm::vec3 connectedAnchor = joint.Frame.ConnectedAnchor;
-			if (connected.IsValid())
-			{
-				connectedAnchor = glm::vec3(
-					world.ComputeWorldTransform(world.TryGetEntity(connected))
-					* glm::vec4(joint.Frame.ConnectedAnchor, 1.0f));
-			}
-			glm::vec3 axis = glm::mat3(ownTransform) * joint.Frame.Axis;
-			if (!IsUsablePosition(anchor) || !IsUsablePosition(connectedAnchor))
-			{
-				Report(&world, joint.Entity, "a joint's anchor is not finite or too large");
-				continue;
-			}
-			if (joint.Kind == JointKind::Hinge)
-			{
-				const float length = glm::length(axis);
-				if (!(length > 1.0e-6f) || !std::isfinite(length))
-				{
-					Report(&world, joint.Entity, "a hinge needs an axis");
-					continue;
-				}
-				axis /= length;
-			}
-
-			JointRecord record;
-			record.Entity = joint.Entity;
-			record.Kind = joint.Kind;
-			record.Frame = joint.Frame;
-			record.Params = joint.Params;
-			record.InitialDistance = glm::distance(anchor, connectedAnchor);
-			record.Settings = MakeSettings(joint, *first, *second, anchor, connectedAnchor, axis);
-			record.Index = ConstraintIds.Allocate();
-			AddJoint(record, *first, *second);
-			System->GetBodyInterface().ActivateConstraint(record.Constraint);
-			Joints.push_back(std::move(record));
+			MakeJoint(world, joint.Key, joint.Frame, joint.Params);
 		}
+	}
+
+	void
+	PhysicsWorld::Impl::MakeJoint(World& world, const JointKey& key, const JointFrame& frame, const JointParams& params)
+	{
+		if (!frame.Body.IsValid())
+		{
+			Report(world, key.Entity, "a joint needs a body on its entity or above it");
+			return;
+		}
+		if (frame.Connected.IsValid() && !frame.ConnectedBody.IsValid())
+		{
+			Report(world, key.Entity, "a joint's ConnectedEntity is missing or has no body");
+			return;
+		}
+		if (frame.ConnectedBody == frame.Body)
+		{
+			Report(world, key.Entity, "a joint cannot connect a body to itself");
+			return;
+		}
+		const JPH::BodyLockInterface& locks = System->GetBodyLockInterfaceNoLock();
+		JPH::Body* first =
+			frame.Connected.IsValid() ? locks.TryGetBody(FindBody(frame.ConnectedBody)) : &JPH::Body::sFixedToWorld;
+		JPH::Body* second = locks.TryGetBody(FindBody(frame.Body));
+		GB_CORE_VERIFY(first != nullptr && second != nullptr, "a recorded body is missing");
+		if (!first->IsDynamic() && !second->IsDynamic())
+		{
+			Report(world, key.Entity, "a joint between two bodies that forces cannot move does nothing");
+			return;
+		}
+
+		const glm::mat4 ownTransform = world.ComputeWorldTransform(world.TryGetEntity(key.Entity));
+		const glm::vec3 anchor = glm::vec3(ownTransform * glm::vec4(frame.Anchor, 1.0f));
+		glm::vec3 connectedAnchor = frame.ConnectedAnchor;
+		if (frame.Connected.IsValid())
+		{
+			connectedAnchor = glm::vec3(
+				world.ComputeWorldTransform(world.TryGetEntity(frame.Connected))
+				* glm::vec4(frame.ConnectedAnchor, 1.0f));
+		}
+		if (!IsUsablePosition(anchor) || !IsUsablePosition(connectedAnchor))
+		{
+			Report(world, key.Entity, "a joint's anchor is not finite or too large");
+			return;
+		}
+		glm::vec3 axis = glm::mat3(ownTransform) * frame.Axis;
+		if (key.Kind == JointKind::Hinge)
+		{
+			const float length = glm::length(axis);
+			if (!(length > 1.0e-6f) || !std::isfinite(length))
+			{
+				Report(world, key.Entity, "a hinge needs an axis");
+				return;
+			}
+			axis /= length;
+		}
+
+		JointRecord record;
+		record.Key = key;
+		record.Frame = frame;
+		record.Params = params;
+		record.InitialDistance = glm::distance(anchor, connectedAnchor);
+		record.Settings = MakeSettings(key.Kind, *first, *second, anchor, connectedAnchor, axis);
+		record.Index = ConstraintIds.Allocate();
+		AddJoint(std::move(record), *first, *second);
+		System->GetBodyInterface().ActivateConstraint(Joints.back().Constraint);
 	}
 
 	void PhysicsWorld::Impl::BreakJoints(World& world, float subStep)
 	{
 		struct Broken
 		{
-			UUID Entity;
+			JointKey Key;
 			UUID Connected;
-			JointKind Kind;
 			float Force;
 			float Torque;
 		};
@@ -345,7 +383,7 @@ namespace Gambit
 			}
 			float force = 0.0f;
 			float torque = 0.0f;
-			switch (record.Kind)
+			switch (record.Key.Kind)
 			{
 				case JointKind::Fixed:
 				{
@@ -373,24 +411,19 @@ namespace Gambit
 			if ((params.BreakForce > 0.0f && force > params.BreakForce)
 			    || (params.BreakTorque > 0.0f && torque > params.BreakTorque))
 			{
-				broken.push_back({ record.Entity, record.Frame.Connected, record.Kind, force, torque });
+				broken.push_back({ record.Key, record.Frame.Connected, force, torque });
 			}
 		}
-		std::ranges::sort(broken, [](const Broken& a, const Broken& b) {
-			return a.Entity != b.Entity ? a.Entity < b.Entity : a.Kind < b.Kind;
-		});
+		std::ranges::sort(broken, {}, &Broken::Key);
 		for (const Broken& joint : broken)
 		{
-			const auto found = std::ranges::find_if(Joints, [&joint](const JointRecord& record) {
-				return record.Entity == joint.Entity && record.Kind == joint.Kind;
-			});
-			RemoveJoint(static_cast<size_t>(found - Joints.begin()));
-			Entity entity = world.TryGetEntity(joint.Entity);
-			if (joint.Kind == JointKind::Fixed)
+			RemoveJoint(JointIndices.at(joint.Key));
+			Entity entity = world.TryGetEntity(joint.Key.Entity);
+			if (joint.Key.Kind == JointKind::Fixed)
 			{
 				entity.GetComponent<FixedJointComponent>().IsBroken = true;
 			}
-			else if (joint.Kind == JointKind::Hinge)
+			else if (joint.Key.Kind == JointKind::Hinge)
 			{
 				entity.GetComponent<HingeJointComponent>().IsBroken = true;
 			}
@@ -398,7 +431,7 @@ namespace Gambit
 			{
 				entity.GetComponent<DistanceJointComponent>().IsBroken = true;
 			}
-			world.Events<JointBrokenEvent>().Emplace(joint.Entity, joint.Connected, joint.Force, joint.Torque);
+			world.Events<JointBrokenEvent>().Emplace(joint.Key.Entity, joint.Connected, joint.Force, joint.Torque);
 		}
 	}
 }

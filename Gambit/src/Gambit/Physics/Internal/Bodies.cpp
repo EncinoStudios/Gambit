@@ -21,6 +21,10 @@ namespace Gambit
 		// A kinematic body that would need to be faster than this to get somewhere in one tick is placed there instead.
 		constexpr float MaxDrivenSpeed = 500.0f;
 
+		// The most a tick's forces and impulses change a speed by (m/s or rad/s). Far beyond the speeds that Jolt
+		// allows a body, which it clamps the result to, and far below where the squares in that clamp overflow (D-111).
+		constexpr double MaxSpeedChange = 1.0e6;
+
 		// Jolt asserts on a new body that is faster than its limits (it clamps everywhere else). A little below them,
 		// so that rounding cannot put the result above.
 		[[nodiscard]] glm::vec3 LimitTo(const glm::vec3& velocity, float limit)
@@ -207,8 +211,7 @@ namespace Gambit
 		for (const auto& [entity, record] : Records)
 		{
 			const auto wanted = gathered.Bodies.find(entity);
-			if (wanted == gathered.Bodies.end() || wanted->second.Colliders.empty()
-			    || wanted->second.Settings.Type != record.Params.Type)
+			if (wanted == gathered.Bodies.end() || wanted->second.Colliders.empty())
 			{
 				gone.push_back(entity);
 			}
@@ -233,11 +236,11 @@ namespace Gambit
 			}
 			else
 			{
-				Report(&world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
+				Report(world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
 			}
 			if (params.Type == BodyType::Dynamic && params.AllowedDofs == 0)
 			{
-				Report(&world, entity, "every axis of a dynamic body is locked: it does not move");
+				Report(world, entity, "every axis of a dynamic body is locked: it does not move");
 				params.AllowedDofs = static_cast<uint8_t>(JPH::EAllowedDOFs::All);
 				params.Type = BodyType::Kinematic;
 			}
@@ -245,7 +248,7 @@ namespace Gambit
 				wanted.Colliders, [](const ColliderInput& c) { return c.Kind == ColliderKind::Mesh; });
 			if (params.Type == BodyType::Dynamic && hasMesh)
 			{
-				Report(&world, entity, "a mesh collider cannot be dynamic: the body is kinematic");
+				Report(world, entity, "a mesh collider cannot be dynamic: the body is kinematic");
 				params.Type = BodyType::Kinematic;
 			}
 
@@ -267,7 +270,7 @@ namespace Gambit
 				Result<JPH::ShapeRefC> built = BuildShape(wanted.Colliders, Setup.Assets);
 				if (!built)
 				{
-					Report(&world, entity, built.GetError().Message);
+					Report(world, entity, built.GetError().Message);
 					Failed[entity] = shapeHash;
 					RemoveBody(entity);
 					continue;
@@ -283,7 +286,7 @@ namespace Gambit
 			const bool velocityUsable = IsUsablePosition(linear) && IsUsablePosition(angular);
 			if (!velocityUsable)
 			{
-				Report(&world, entity, "its velocity is not finite or too large");
+				Report(world, entity, "its velocity is not finite or too large");
 			}
 
 			if (found == Records.end())
@@ -298,7 +301,7 @@ namespace Gambit
 				record.AngularVelocity = velocityUsable ? angular : glm::vec3(0.0f);
 				if (!MakeBody(entity, record, wanted.Frame.World, record.LinearVelocity, record.AngularVelocity))
 				{
-					Report(&world, entity, "no room for another body: raise Physics.MaxBodies");
+					Report(world, entity, "no room for another body: raise Physics.MaxBodies");
 					ReleaseBodyId(record.Id);
 					continue;
 				}
@@ -332,7 +335,7 @@ namespace Gambit
 			}
 
 			// A kinematic body that was driven here by its Transform stops again.
-			bool velocityChanged =
+			const bool velocityChanged =
 				velocityUsable && (linear != record.LinearVelocity || angular != record.AngularVelocity);
 			if (record.Driven && !velocityChanged && settings != nullptr)
 			{
@@ -358,8 +361,8 @@ namespace Gambit
 				if (record.Params.Type == BodyType::Kinematic && deltaTime > 0.0f
 				    && distance <= MaxDrivenSpeed * deltaTime)
 				{
-					record.AuthoredLinearVelocity = record.LinearVelocity;
-					record.AuthoredAngularVelocity = record.AngularVelocity;
+					record.AuthoredLinearVelocity = velocityChanged ? linear : record.LinearVelocity;
+					record.AuthoredAngularVelocity = velocityChanged ? angular : record.AngularVelocity;
 					record.Driven = true;
 					Bodies_().MoveKinematic(record.Id, ToJolt(pose.Position), ToJolt(pose.Rotation), deltaTime);
 					record.Body = pose;
@@ -422,8 +425,17 @@ namespace Gambit
 		}
 	}
 
-	void PhysicsWorld::Impl::ApplyCommands()
+	void PhysicsWorld::Impl::ApplyCommands(float deltaTime)
 	{
+		// Summed per body first, in double precision, so that opposite forces of any size cancel out.
+		struct Sum
+		{
+			glm::dvec3 Force{ 0.0 };
+			glm::dvec3 Torque{ 0.0 };
+			glm::dvec3 Impulse{ 0.0 };
+			glm::dvec3 AngularImpulse{ 0.0 };
+		};
+		std::map<UUID, Sum> sums;
 		for (const PhysicsCommands::Command& command : Commands.GetPending())
 		{
 			const auto found = Records.find(command.Entity);
@@ -431,39 +443,72 @@ namespace Gambit
 			{
 				continue; // only dynamic bodies are moved by forces
 			}
-			const JPH::BodyID id = found->second.Id;
-			const JPH::Vec3 value = ToJolt(command.Value);
+			Sum& sum = sums[command.Entity];
+			const glm::dvec3 value(command.Value);
+			glm::dvec3 arm(0.0);
+			if (command.Point)
+			{
+				arm =
+					glm::dvec3(*command.Point) - glm::dvec3(ToGlm(Bodies_().GetCenterOfMassPosition(found->second.Id)));
+			}
 			switch (command.Type)
 			{
 				case PhysicsCommands::Kind::Force:
-					if (command.Point)
-					{
-						Bodies_().AddForce(id, value, ToJolt(*command.Point));
-					}
-					else
-					{
-						Bodies_().AddForce(id, value);
-					}
+					sum.Force += value;
+					sum.Torque += glm::cross(arm, value);
 					break;
 				case PhysicsCommands::Kind::Impulse:
-					if (command.Point)
-					{
-						Bodies_().AddImpulse(id, value, ToJolt(*command.Point));
-					}
-					else
-					{
-						Bodies_().AddImpulse(id, value);
-					}
+					sum.Impulse += value;
+					sum.AngularImpulse += glm::cross(arm, value);
 					break;
 				case PhysicsCommands::Kind::Torque:
-					Bodies_().AddTorque(id, value);
+					sum.Torque += value;
 					break;
 				case PhysicsCommands::Kind::AngularImpulse:
-					Bodies_().AddAngularImpulse(id, value);
+					sum.AngularImpulse += value;
 					break;
 			}
 		}
 		Commands.Clear();
+
+		const JPH::BodyLockInterface& locks = System->GetBodyLockInterfaceNoLock();
+		for (const auto& [entity, sum] : sums)
+		{
+			const BodyRecord& record = Records.at(entity);
+			JPH::Body& body = *locks.TryGetBody(record.Id);
+			// What pushes along a locked axis has no effect, and no say in the limit below either.
+			const auto unlocked = [&record](const glm::dvec3& value, uint32_t firstAxis) {
+				glm::dvec3 result(0.0);
+				for (uint32_t axis = 0; axis < 3; ++axis)
+				{
+					if (((record.Params.AllowedDofs >> (firstAxis + axis)) & 1u) != 0)
+					{
+						result[static_cast<glm::length_t>(axis)] = value[static_cast<glm::length_t>(axis)];
+					}
+				}
+				return result;
+			};
+			const auto limited = [](const glm::dvec3& value, const glm::dvec3& change) {
+				const double speed = glm::length(change);
+				return ToJolt(glm::vec3(speed > MaxSpeedChange ? value * (MaxSpeedChange / speed) : value));
+			};
+			const double inverseMass = body.GetMotionProperties()->GetInverseMass();
+			const JPH::Mat44 inverseInertia = body.GetInverseInertia();
+			const auto turn = [&inverseInertia](const glm::dvec3& moment) {
+				return glm::dvec3(ToGlm(inverseInertia.GetColumn3(0))) * moment.x
+					+ glm::dvec3(ToGlm(inverseInertia.GetColumn3(1))) * moment.y
+					+ glm::dvec3(ToGlm(inverseInertia.GetColumn3(2))) * moment.z;
+			};
+			const glm::dvec3 speed = unlocked(sum.Impulse, 0) * inverseMass;
+			const glm::dvec3 spin = turn(unlocked(sum.AngularImpulse, 3));
+			const glm::dvec3 force = unlocked(sum.Force, 0);
+			const glm::dvec3 torque = unlocked(sum.Torque, 3);
+			body.SetLinearVelocityClamped(body.GetLinearVelocity() + limited(speed, speed));
+			body.SetAngularVelocityClamped(body.GetAngularVelocity() + limited(spin, spin));
+			body.AddForce(limited(force, force * (inverseMass * deltaTime)));
+			body.AddTorque(limited(torque, turn(torque) * static_cast<double>(deltaTime)));
+			Bodies_().ActivateBody(record.Id);
+		}
 	}
 
 	void PhysicsWorld::Impl::WriteBackBodies(World& world)
@@ -526,14 +571,14 @@ namespace Gambit
 			}
 			if (!IsUsablePosition(body.Position))
 			{
-				Report(&world, entry.Entity, "the simulation threw the body out of the world");
+				Report(world, entry.Entity, "the simulation threw the body out of the world");
 				continue;
 			}
 			const glm::mat4 toParent = glm::inverse(frame.ParentMatrix);
 			const glm::vec3 local = glm::vec3(toParent * glm::vec4(body.Position, 1.0f));
 			if (!IsFinite(local))
 			{
-				Report(&world, entry.Entity, "its parent's Transform cannot be inverted: it is not moved");
+				Report(world, entry.Entity, "its parent's Transform cannot be inverted: it is not moved");
 				continue;
 			}
 			transform->Translation = local;

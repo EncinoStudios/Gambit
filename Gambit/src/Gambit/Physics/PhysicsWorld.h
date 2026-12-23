@@ -29,8 +29,9 @@ namespace Gambit
 		int32_t WorkerThreads = -1;
 	};
 
-	// Forces and impulses that systems ask for. The PhysicsSystem applies them, in the order given, to the dynamic
-	// bodies of its next step; a force acts for that one step. Values that are not finite are refused.
+	// Forces and impulses that systems ask for. The PhysicsSystem applies their sum to the dynamic bodies of its next
+	// step; a force acts for that one step. Values that are not finite are refused; any other is fine, because what is
+	// limited is the speed that comes of it (D-111).
 	class PhysicsCommands
 	{
 	public:
@@ -52,7 +53,7 @@ namespace Gambit
 			std::optional<glm::vec3> Point; // world space; the centre of mass without one
 		};
 
-		// False when the queue is full or a value is not finite.
+		// False when the queue is full, a value is not finite or a point is out of the world.
 		bool AddForce(UUID entity, const glm::vec3& force, std::optional<glm::vec3> point = std::nullopt);
 		bool AddImpulse(UUID entity, const glm::vec3& impulse, std::optional<glm::vec3> point = std::nullopt);
 		bool AddTorque(UUID entity, const glm::vec3& torque);
@@ -122,8 +123,8 @@ namespace Gambit
 
 		// Creates, changes and removes bodies, characters and joints to match the components.
 		void Sync(World& world);
-		// Whether a step has run: a physics world copied from a running one is up to date as it is.
-		[[nodiscard]] bool HasStepped() const noexcept;
+		// Whether Sync or Step has made the bodies of the components. Those of a copied world stand as they are.
+		[[nodiscard]] bool IsSynced() const noexcept;
 		// One tick of `deltaTime` seconds: Sync, the queued commands, the characters, one step of Jolt, then the
 		// results are written to the components and the events emitted.
 		void Step(World& world, float deltaTime);

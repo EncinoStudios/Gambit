@@ -24,7 +24,8 @@ namespace Gambit
 	// capacities of a physics world. Exceeding a capacity is an error that names the setting (D-101).
 	struct PhysicsSettings
 	{
-		static constexpr size_t MaxLayers = 32; // a query's layer mask has 32 bits
+		static constexpr size_t MaxLayers = 32;       // a query's layer mask has 32 bits
+		static constexpr float MaxGravity = 10000.0f; // per axis
 
 		glm::vec3 Gravity{ 0.0f, -9.81f, 0.0f }; // metres per second squared
 		uint32_t CollisionSteps = 1;             // collision and integration steps per simulation tick

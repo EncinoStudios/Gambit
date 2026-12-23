@@ -17,3 +17,13 @@ All six checkpoints done and tested; status `review`.
 - Not verified: LuaLS over the new stubs (no lua-language-server in the container).
 - World hashes are compared between runs and thread counts on one machine, not between platforms.
 - GambitRuntime does not run simulations yet; a host calls `AttachPhysics` (EditorContext does).
+
+# Review (running log)
+Done:
+1. `CollideConnected` (a `GroupFilter` over the jointed pairs, `Internal/JointedPairs.h`), joints of child entities (D-112),
+   forces without a limit (D-111). Bugs fixed with regression tests: a dynamic body forced to be kinematic (mesh collider, all
+   axes locked) was replaced every tick; a velocity given to a kinematic body in the tick of a `Transform` edit was lost; a
+   copy made before the first tick treated edits differently; a tilted entity tilted its character's capsule.
+
+To do: visibility of problems (`sim.run`, `gambit test`), cost of gathering (10 000 statics: 13 ms per tick, 140 times slower
+rays before the first step), sanitizers, copy stress, hostile fields, characters, LuaLS, thin cards.

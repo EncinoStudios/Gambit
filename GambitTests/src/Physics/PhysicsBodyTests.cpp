@@ -424,6 +424,107 @@ TEST_CASE("Physics: locked axes, mass, forces and impulses")
 	CHECK(commands.GetPending().empty());
 }
 
+TEST_CASE("Physics: forces have no limit of their own, only the speed they give")
+{
+	const ScopedLogCapture capture;
+	PhysicsSetup setup;
+	setup.Settings.Gravity = glm::vec3(0.0f);
+	PhysicsScene scene(setup);
+	PhysicsCommands& commands = scene.Physics().GetCommands();
+
+	// A cube of 5 m weighs 125 tonnes at the default density: 10 m/s take 1.25e6 N s.
+	Entity giant = scene.Box("Giant", { 0.0f, 0.0f, 0.0f }, { 2.5f, 2.5f, 2.5f });
+	giant.GetComponent<RigidBodyComponent>().LinearDamping = 0.0f;
+	scene.Tick();
+	CHECK(commands.AddImpulse(giant.GetUUID(), { 1.25e6f, 0.0f, 0.0f }));
+	scene.Tick();
+	CHECK(giant.GetComponent<RigidBodyComponent>().LinearVelocity.x == doctest::Approx(10.0f));
+	CHECK(commands.AddForce(giant.GetUUID(), { 0.0f, 7.5e7f, 0.0f }));
+	scene.Tick();
+	CHECK(giant.GetComponent<RigidBodyComponent>().LinearVelocity.y == doctest::Approx(10.0f));
+
+	// Whatever is finite keeps its direction and ends at Jolt's speed limit.
+	constexpr float Largest = std::numeric_limits<float>::max();
+	for (const float size : { 1.0e9f, 1.0e20f, Largest })
+	{
+		CAPTURE(size);
+		Entity box = scene.Box("Box", { 0.0f, 100.0f, 0.0f }, { 0.5f, 0.5f, 0.5f });
+		auto& body = box.GetComponent<RigidBodyComponent>();
+		scene.Tick();
+		SUBCASE("impulses")
+		{
+			CHECK(commands.AddImpulse(box.GetUUID(), { size, size, 0.0f }));
+			CHECK(commands.AddImpulse(box.GetUUID(), { size, size, 0.0f }));
+			CHECK(commands.AddAngularImpulse(box.GetUUID(), { 0.0f, 0.0f, size }));
+		}
+		SUBCASE("forces")
+		{
+			CHECK(commands.AddForce(box.GetUUID(), { size, size, 0.0f }));
+			CHECK(commands.AddForce(box.GetUUID(), { size, size, 0.0f }));
+			CHECK(commands.AddTorque(box.GetUUID(), { 0.0f, 0.0f, size }));
+		}
+		SUBCASE("at a point")
+		{
+			CHECK(commands.AddForce(box.GetUUID(), { size, size, 0.0f }, glm::vec3(0.0f, -1.0e6f, 0.0f)));
+			CHECK(commands.AddImpulse(box.GetUUID(), { size, size, 0.0f }, glm::vec3(0.0f, -1.0e6f, 0.0f)));
+		}
+		scene.Tick();
+		CHECK(glm::length(body.LinearVelocity) == doctest::Approx(500.0f).epsilon(0.01));
+		CHECK(body.LinearVelocity.x == doctest::Approx(body.LinearVelocity.y));
+		CHECK(body.AngularVelocity.z > 10.0f);
+		scene.Scene->DestroyEntity(box);
+	}
+
+	// Opposite ones cancel out, and what pushes along a locked axis does not weaken the rest.
+	Entity still = scene.Box("Still", { 50.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f });
+	still.GetComponent<RigidBodyComponent>().LockTranslation.X = true;
+	still.GetComponent<RigidBodyComponent>().LockRotation = { true, true, true };
+	scene.Tick();
+	CHECK(commands.AddImpulse(still.GetUUID(), { Largest, 1.0e12f, 0.0f }));
+	CHECK(commands.AddImpulse(still.GetUUID(), { Largest, -1.0e12f, 1000.0f }));
+	CHECK(commands.AddTorque(still.GetUUID(), { Largest, Largest, Largest }));
+	scene.Tick();
+	CHECK(still.GetComponent<RigidBodyComponent>().LinearVelocity.x == 0.0f);
+	CHECK(still.GetComponent<RigidBodyComponent>().LinearVelocity.y == 0.0f);
+	CHECK(still.GetComponent<RigidBodyComponent>().LinearVelocity.z == doctest::Approx(1.0f).epsilon(0.01));
+	CHECK(still.GetComponent<RigidBodyComponent>().AngularVelocity == glm::vec3(0.0f));
+	for (const LogEntry& entry : capture.GetEntries())
+	{
+		CHECK_MESSAGE(entry.Message.find("Jolt") == std::string::npos, entry.Message);
+	}
+}
+
+TEST_CASE("Physics: a dynamic body that can only be kinematic is made once, not every tick")
+{
+	const ScopedLogCapture capture;
+	PhysicsScene scene;
+	Entity base = scene.Box("Base", { 0.0f, 0.0f, 0.0f }, { 2.0f, 0.5f, 2.0f });
+	base.GetComponent<RigidBodyComponent>().LockTranslation = { true, true, true };
+	base.GetComponent<RigidBodyComponent>().LockRotation = { true, true, true };
+	Entity box = scene.Box("Box", { 0.0f, 1.0f, 0.0f }, { 0.5f, 0.5f, 0.5f });
+	scene.Tick(120);
+	// Replacing the base would wake what rests on it.
+	CHECK_FALSE(scene.Physics().IsAwake(box.GetUUID()));
+	CHECK_FALSE(scene.Physics().IsAwake(base.GetUUID()));
+	CHECK(scene.Events<CollisionStayEvent>().empty());
+}
+
+TEST_CASE("Physics: a transform and a velocity given to a kinematic body in one tick both count")
+{
+	PhysicsScene scene;
+	Entity lift = scene.Box("Lift", { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, BodyType::Kinematic);
+	auto& body = lift.GetComponent<RigidBodyComponent>();
+	scene.Tick(3);
+	lift.GetComponent<TransformComponent>().Translation = { 1.0f, 0.0f, 0.0f };
+	body.LinearVelocity = { 0.0f, 3.0f, 0.0f };
+	scene.Tick();
+	CHECK(Position(lift) == glm::vec3(1.0f, 0.0f, 0.0f));
+	scene.Tick(60);
+	CHECK(body.LinearVelocity == glm::vec3(0.0f, 3.0f, 0.0f));
+	CHECK(Position(lift).x == doctest::Approx(1.0f));
+	CHECK(Position(lift).y == doctest::Approx(3.0f).epsilon(0.001));
+}
+
 TEST_CASE("Physics: sensors report entering and leaving and push nothing")
 {
 	PhysicsScene scene;

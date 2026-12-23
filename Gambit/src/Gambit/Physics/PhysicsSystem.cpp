@@ -8,10 +8,10 @@ namespace Gambit
 {
 	void PhysicsSystem::OnCreate(World& world)
 	{
-		// Makes the bodies of the level that is there. A copy of a running world already has them, and must not be
-		// touched between the ticks: it goes on exactly like its original (D-101).
+		// Makes the bodies of the level that is there. A copy already has those of its original and must not be touched
+		// between the ticks: what gameplay changed since is applied by the next step in both alike (D-101).
 		PhysicsWorld* physics = PhysicsWorld::Find(world);
-		if (physics != nullptr && !physics->HasStepped())
+		if (physics != nullptr && !physics->IsSynced())
 		{
 			physics->Sync(world);
 		}

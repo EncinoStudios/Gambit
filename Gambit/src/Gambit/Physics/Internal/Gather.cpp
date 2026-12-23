@@ -171,7 +171,7 @@ namespace Gambit
 			gathered.Characters[id.ID].Frame = ComputeFrame(world, entity);
 			if (entity.HasComponent<RigidBodyComponent>())
 			{
-				Report(&world, id.ID, "has a CharacterController and a RigidBody: the RigidBody is ignored");
+				Report(world, id.ID, "has a CharacterController and a RigidBody: the RigidBody is ignored");
 			}
 		}
 
@@ -196,7 +196,7 @@ namespace Gambit
 					   { std::abs(body.Frame.Scale.x), std::abs(body.Frame.Scale.y), std::abs(body.Frame.Scale.z) })
 			        > MaxScale)
 			{
-				Report(&world, uuid, "its Transform is not finite or too large");
+				Report(world, uuid, "its Transform is not finite or too large");
 				body.Colliders.clear();
 			}
 		}
@@ -205,7 +205,7 @@ namespace Gambit
 			const Entity entity(handle, &world);
 			if (!gathered.Bodies.contains(id.ID) && !entity.HasComponent<CharacterControllerComponent>())
 			{
-				Report(&world, id.ID, "has a RigidBody but no collider");
+				Report(world, id.ID, "has a RigidBody but no collider");
 			}
 		}
 		return gathered;

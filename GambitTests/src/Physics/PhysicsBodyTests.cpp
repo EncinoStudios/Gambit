@@ -690,3 +690,67 @@ TEST_CASE("Physics: the capacity of bodies is reported by the setting's name")
 	CHECK(scene.Physics().GetBodyCount() == 2);
 	CHECK(capture.Contains(LogLevel::Error, "Physics.MaxBodies"));
 }
+
+TEST_CASE("Physics: extreme but finite speeds, forces and sizes never trip Jolt's assertions")
+{
+	const ScopedLogCapture capture;
+	PhysicsScene scene;
+	scene.Floor();
+	Entity fast = scene.Sphere("Fast", { 0.0f, 5.0f, 0.0f }, 0.5f);
+	fast.GetComponent<RigidBodyComponent>().LinearVelocity = { 9.0e5f, 0.0f, 0.0f };
+	fast.GetComponent<RigidBodyComponent>().AngularVelocity = { 0.0f, 9.0e5f, 0.0f };
+	Entity speck = scene.Box("Speck", { 5.0f, 5.0f, 0.0f }, { 0.001f, 0.001f, 0.001f });
+	speck.GetComponent<RigidBodyComponent>().Quality = MotionQuality::LinearCast;
+	Entity giant = scene.Box("Giant", { 0.0f, 20000.0f, 0.0f }, { 10000.0f, 10000.0f, 10000.0f });
+	Entity mover = scene.Box("Mover", { 20.0f, 5.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, BodyType::Kinematic);
+	scene.Tick();
+	PhysicsCommands& commands = scene.Physics().GetCommands();
+	commands.AddImpulse(speck.GetUUID(), { 9.0e5f, 9.0e5f, 0.0f });
+	commands.AddAngularImpulse(speck.GetUUID(), { 9.0e5f, 0.0f, 0.0f });
+	commands.AddForce(fast.GetUUID(), { 9.0e5f, 0.0f, 0.0f }, glm::vec3(9.0e5f));
+	commands.AddTorque(fast.GetUUID(), { 9.0e5f, 0.0f, 0.0f });
+	fast.GetComponent<RigidBodyComponent>().LinearVelocity = { -9.0e5f, 9.0e5f, 0.0f };
+	// Just within, and then beyond, what a kinematic body is driven in one tick: and a half turn.
+	mover.GetComponent<TransformComponent>().Translation.x += 8.0f;
+	mover.GetComponent<TransformComponent>().Rotation = glm::quat(0.0f, 0.0f, 1.0f, 0.0f);
+	scene.Tick(2);
+	mover.GetComponent<TransformComponent>().Translation.x += 9.0e5f;
+	scene.Tick(30);
+	for (const Entity& entity : { fast, speck, giant, mover })
+	{
+		CHECK(std::isfinite(Position(entity).x));
+		CHECK(std::isfinite(Position(entity).y));
+	}
+	for (const LogEntry& entry : capture.GetEntries())
+	{
+		CHECK_MESSAGE(entry.Message.find("Jolt") == std::string::npos, entry.Message);
+	}
+}
+
+TEST_CASE("Physics: locks and motion quality change at runtime")
+{
+	PhysicsSetup setup;
+	setup.Settings.Gravity = glm::vec3(0.0f);
+	PhysicsScene scene(setup);
+	Entity wall = scene.Box("Wall", { 10.0f, 0.0f, 0.0f }, { 0.05f, 5.0f, 5.0f }, BodyType::Static);
+	Entity bullet = scene.Sphere("Bullet", { 0.0f, 0.0f, 0.0f }, 0.1f);
+	auto& body = bullet.GetComponent<RigidBodyComponent>();
+	body.LinearDamping = 0.0f;
+	body.LinearVelocity = { 3.0f, 2.0f, 0.0f };
+	scene.Tick(2);
+
+	body.LockTranslation.Y = true;
+	scene.Tick();
+	const float height = Position(bullet).y;
+	scene.Tick(10);
+	CHECK(Position(bullet).y == height);
+	CHECK(body.LinearVelocity.y == 0.0f);
+	CHECK(body.LinearVelocity.x == doctest::Approx(3.0f));
+
+	// 400 m/s passes the 10 cm wall between two steps unless the motion is cast.
+	body.Quality = MotionQuality::LinearCast;
+	body.LinearVelocity = { 400.0f, 0.0f, 0.0f };
+	scene.Tick(5);
+	CHECK(Position(bullet).x < 10.0f);
+	CHECK(Position(wall).x == 10.0f);
+}

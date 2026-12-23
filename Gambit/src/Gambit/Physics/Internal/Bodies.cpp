@@ -21,6 +21,14 @@ namespace Gambit
 		// A kinematic body that would need to be faster than this to get somewhere in one tick is placed there instead.
 		constexpr float MaxDrivenSpeed = 500.0f;
 
+		// Jolt asserts on a new body that is faster than its limits (it clamps everywhere else). A little below them,
+		// so that rounding cannot put the result above.
+		[[nodiscard]] glm::vec3 LimitTo(const glm::vec3& velocity, float limit)
+		{
+			const float speed = glm::length(velocity);
+			return speed > limit * 0.999f ? velocity * (limit * 0.999f / speed) : velocity;
+		}
+
 		[[nodiscard]] float Sanitize(float value, float minimum, float maximum, float fallback)
 		{
 			return std::isfinite(value) ? std::clamp(value, minimum, maximum) : fallback;
@@ -160,8 +168,8 @@ namespace Gambit
 			settings.mAllowedDOFs = static_cast<JPH::EAllowedDOFs>(params.AllowedDofs);
 			settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
 			settings.mMassPropertiesOverride = MassOf(params, *record.Shape);
-			settings.mLinearVelocity = ToJolt(linearVelocity);
-			settings.mAngularVelocity = ToJolt(angularVelocity);
+			settings.mLinearVelocity = ToJolt(LimitTo(linearVelocity, settings.mMaxLinearVelocity));
+			settings.mAngularVelocity = ToJolt(LimitTo(angularVelocity, settings.mMaxAngularVelocity));
 		}
 		if (record.Id.IsInvalid())
 		{
@@ -389,6 +397,10 @@ namespace Gambit
 		Bodies_().SetObjectLayer(record.Id, MakeObjectLayer(params.Layer, moving));
 		Bodies_().SetFriction(record.Id, params.Friction);
 		Bodies_().SetRestitution(record.Id, params.Restitution);
+		if (moving)
+		{
+			Bodies_().SetMotionQuality(record.Id, ToQuality(params.Quality));
+		}
 		const JPH::BodyLockWrite lock(System->GetBodyLockInterfaceNoLock(), record.Id);
 		if (!lock.Succeeded())
 		{
@@ -404,6 +416,9 @@ namespace Gambit
 			motion.SetAngularDamping(params.AngularDamping);
 			motion.SetMassProperties(static_cast<JPH::EAllowedDOFs>(params.AllowedDofs), MassOf(params, *record.Shape));
 			body.SetAllowSleeping(params.AllowSleeping);
+			// An axis locked now must not keep the velocity it had.
+			body.SetLinearVelocityClamped(body.GetLinearVelocity());
+			body.SetAngularVelocityClamped(body.GetAngularVelocity());
 		}
 	}
 

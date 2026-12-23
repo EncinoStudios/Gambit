@@ -125,6 +125,17 @@ namespace Gambit::MeshUtils
 		mesh.Sphere = BoundingSphere::FromPoints(mesh.Positions);
 	}
 
+	AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints)
+	{
+		GB_CORE_ASSERT(joints.size() == skin.JointBounds.size(), "a skin needs one matrix per joint");
+		AABB bounds;
+		for (size_t joint = 0; joint < joints.size(); ++joint)
+		{
+			bounds.Expand(skin.JointBounds[joint].Transformed(joints[joint]));
+		}
+		return bounds;
+	}
+
 	void GenerateFlatNormals(MeshData& mesh)
 	{
 		MeshData result = CopyStructure(mesh);

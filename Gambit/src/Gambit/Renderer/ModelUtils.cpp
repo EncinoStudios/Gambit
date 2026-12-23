@@ -3,7 +3,9 @@
 #include "Gambit/Renderer/ModelUtils.h"
 
 #include "Gambit/Animation/Components/AnimationComponents.h"
+#include "Gambit/Animation/Skeleton.h"
 #include "Gambit/ECS/World.h"
+#include "Gambit/Renderer/MeshUtils.h"
 
 namespace Gambit::ModelUtils
 {
@@ -124,5 +126,37 @@ namespace Gambit::ModelUtils
 			}
 		}
 		return root;
+	}
+
+	AABB ComputeBounds(AssetManager& assets, const Model& model)
+	{
+		AABB bounds;
+		for (const ModelNode& node : model.GetNodes())
+		{
+			const Ref<MeshSource> mesh = node.Mesh.IsValid() ? assets.GetAsset<MeshSource>(node.Mesh) : nullptr;
+			if (mesh == nullptr)
+			{
+				continue;
+			}
+			const std::optional<MeshSkin>& skin = mesh->GetData().Skin;
+			const Ref<Skeleton> skeleton = node.Skin >= 0 && skin ? assets.GetAsset<Skeleton>(skin->Skeleton) : nullptr;
+			if (skeleton == nullptr || skeleton->GetJointCount() != skin->InverseBind.size())
+			{
+				bounds.Expand(mesh->GetBounds().Transformed(node.ModelTransform));
+				continue;
+			}
+			std::vector<glm::mat4> joints(skeleton->GetJointCount());
+			ComputeModelMatrices(*skeleton, skeleton->GetRestPose(), joints);
+			for (size_t joint = 0; joint < joints.size(); ++joint)
+			{
+				joints[joint] = joints[joint] * skin->InverseBind[joint];
+			}
+			// Skinned vertices are in the space of the animator, not of the node (D-116).
+			const int32_t anchor = model.GetAnimators()[static_cast<size_t>(node.Skin)].Node;
+			const AABB posed = MeshUtils::ComputePosedBounds(*skin, joints);
+			bounds.Expand(
+				anchor >= 0 ? posed.Transformed(model.GetNodes()[static_cast<size_t>(anchor)].ModelTransform) : posed);
+		}
+		return bounds;
 	}
 }

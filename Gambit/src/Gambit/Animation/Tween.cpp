@@ -356,7 +356,7 @@ namespace Gambit
 				return Error::Format("the values of the tween of '{}' must be finite", track.Field);
 			}
 			if (!std::isfinite(track.Duration) || track.Duration < 0.0f || !std::isfinite(track.Delay)
-			    || track.Delay < 0.0f || !std::isfinite(track.Elapsed) || track.Elapsed < 0.0f)
+			    || track.Delay < 0.0f || !std::isfinite(track.Elapsed) || track.Elapsed < 0.0)
 			{
 				return Error::Format("the times of the tween of '{}' must be finite and not negative", track.Field);
 			}
@@ -385,9 +385,8 @@ namespace Gambit
 				problems.push_back(valid.GetError().Message);
 				return true;
 			}
-			const double elapsed = static_cast<double>(track.Elapsed) + deltaTime;
-			track.Elapsed = static_cast<float>(elapsed);
-			const double running = elapsed - static_cast<double>(track.Delay);
+			track.Elapsed += deltaTime;
+			const double running = track.Elapsed - static_cast<double>(track.Delay);
 			if (running <= TimeTolerance && track.Delay > 0.0f)
 			{
 				return false;
@@ -416,7 +415,7 @@ namespace Gambit
 				// The time of a tween that repeats stays within a period.
 				if (running >= period)
 				{
-					track.Elapsed = track.Delay + static_cast<float>(phase);
+					track.Elapsed = static_cast<double>(track.Delay) + phase;
 				}
 			}
 

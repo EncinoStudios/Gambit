@@ -11,6 +11,11 @@ namespace Gambit
 		// The bounds of every submesh, of the whole mesh and its bounding sphere.
 		void ComputeBounds(MeshData& mesh);
 
+		// The box around a skinned mesh whose joints have the matrices `joints` (mesh space to the space of the
+		// animator, inverse bind matrices included), one per joint of the skin: a skinned vertex is a weighted mean of
+		// its joints' placements of it, each inside the box of that joint.
+		[[nodiscard]] AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints);
+
 		// Gives every triangle corner a vertex of its own with the triangle's face normal (glTF's rule for meshes
 		// without normals: flat shading). Degenerate triangles get +Y.
 		void GenerateFlatNormals(MeshData& mesh);

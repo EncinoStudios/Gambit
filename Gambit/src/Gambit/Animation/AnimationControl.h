@@ -21,12 +21,14 @@ namespace Gambit
 		std::optional<float> Speed; // default 1
 	};
 
-	// Starts `clip` (an AnimationClip) on a layer of the entity's Animator: from its beginning, at once or over a
-	// crossfade. With a crossfade, a clip that the layer already plays (or is fading to) goes on as it is. Returns the
-	// layer's index.
+	// Starts `clip` (an AnimationClip) on a layer of the entity's Animator: from its beginning (from its end when it
+	// plays backwards), at once or over a crossfade. With a crossfade, a clip that the layer already plays (or is
+	// fading to) goes on as it is. Returns the layer's index.
 	[[nodiscard]] Result<size_t> PlayClip(World& world, Entity entity, UUID clip, const PlayOptions& options);
-	// Stops a layer, at once or fading out over `fade` seconds. Fails for a layer the animator does not have.
-	[[nodiscard]] Result<void> StopLayer(World& world, Entity entity, std::string_view layer, float fade);
+	// Stops the layer of that index (FindLayer), at once or fading out over `fade` seconds. What only this layer
+	// animated goes back to the rest pose; entities that its clip moved go back to where they were. Fails for a layer
+	// the animator does not have.
+	[[nodiscard]] Result<void> StopLayer(World& world, Entity entity, size_t layer, float fade);
 	// The index of the layer of that name (the first layer for an empty name).
 	[[nodiscard]] std::optional<size_t> FindLayer(const AnimatorComponent& animator, std::string_view name);
 	// The clip of that name among Animator.Clips.

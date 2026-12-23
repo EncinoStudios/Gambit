@@ -197,7 +197,8 @@ namespace Gambit
 		struct PosedMesh
 		{
 			uint32_t JointOffset = 0;
-			AABB Bounds; // in the animator's space
+			AABB Bounds;           // in the animator's space
+			bool Mirrored = false; // the joints turn the triangles inside out
 		};
 		void AddMesh(
 			AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,

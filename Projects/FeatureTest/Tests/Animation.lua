@@ -163,7 +163,7 @@ Test("Animation: names and values that do not exist are errors where they are us
 		local hero = t.World:Find("Armature")
 		t:ExpectError(function() Animation.Play(hero, "run") end, "no clip 'run'")
 		t:ExpectError(function() Animation.Play(t.World:Find("Rig"), "walk") end, "no Animator")
-		t:ExpectError(function() Animation.Play(hero, "walk", { Fde = 1 }) end, "unknown key")
+		t:ExpectError(function() Animation.Play(hero, "walk", { Fde = 1 }) end, "unknown key 'Fde'")
 		t:ExpectError(function() Animation.GetJointLocal(hero, "Tail") end, "no joint 'Tail'")
 		t:ExpectError(function() Animation.SetLayerWeight(hero, "Legs", 1) end, "no such layer")
 		t:ExpectError(function() Animation.SetLayerWeight(hero, 1, 2) end, "weight must be a number")
@@ -171,4 +171,25 @@ Test("Animation: names and values that do not exist are errors where they are us
 		t:ExpectError(function() Animation.Tween(hero, "Transform.Translation", 1, 1) end, "3 numbers")
 		t:ExpectError(function() Animation.Tween(hero, "Transform.Translation", Vec3(), 1, "Quad") end,
 			"unknown easing")
+		-- The options are one argument: a sixth would be dropped, a loop without a duration cannot be.
+		t:ExpectError(function()
+			Animation.Tween(hero, "Transform.Translation.x", 1, 0, "Linear", { Mode = "Loop" })
+		end, "takes at most 5 arguments, got 6")
+		t:ExpectError(function() Animation.Tween(hero, "Transform.Translation.x", 1, 0, { Mode = "Loop" }) end,
+			"needs a duration")
+	end })
+
+Test("Animation: a layer is stopped by its number, also when another has its name", { Scene = Scene,
+	Tags = { "animation" },
+	Run = function(t)
+		local hero = t.World:Find("Armature")
+		Animation.Play(hero, "walk")
+		Animation.Play(hero, "wave", { Layer = "Arms" })
+		local layers = hero:Get("Animator").Layers
+		layers[2].Name = layers[1].Name
+		Animation.Stop(hero, 2)
+		t:Tick(1)
+		t:Expect(layers[1].Clip ~= layers[2].Clip, "only one layer has stopped")
+		t:ExpectNear(Animation.GetTime(hero, 1), 1 / 60, 0.001)
+		t:ExpectEq(Animation.GetTime(hero, 2), 0)
 	end })

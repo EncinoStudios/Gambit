@@ -132,16 +132,22 @@ namespace Gambit
 		}
 	}
 
+	float CrossfadeShare(float fromCoverage, float toCoverage, float fraction)
+	{
+		const float f = Clamp01(fraction);
+		const float from = fromCoverage * (1.0f - f);
+		const float to = toCoverage * f;
+		return from + to > 0.0f ? to / (from + to) : (fromCoverage > 0.0f ? 0.0f : 1.0f);
+	}
+
 	void Crossfade(PoseSample& sample, const PoseSample& target, float fraction)
 	{
 		GB_CORE_ASSERT(sample.Values.size() == target.Values.size(), "one entry per joint");
 		const float f = Clamp01(fraction);
 		// The coverage of the result, and how far the value goes from `sample`'s to `target`'s.
 		const auto combine = [f](float from, float to, float& share) {
-			const float a = from * (1.0f - f);
-			const float b = to * f;
-			share = a + b > 0.0f ? b / (a + b) : (from > 0.0f ? 0.0f : 1.0f);
-			return a + b;
+			share = CrossfadeShare(from, to, f);
+			return from * (1.0f - f) + to * f;
 		};
 		for (size_t joint = 0; joint < sample.Values.size(); ++joint)
 		{

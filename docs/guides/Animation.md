@@ -1,7 +1,7 @@
 # Animation
 
 Skeletal and node animation from glTF, layered on a fixed tick, skinned on the GPU, and tweens of any reflected value.
-Decisions: D-116 to D-127.
+Decisions: D-116 to D-130.
 
 ## Importing
 
@@ -36,6 +36,11 @@ frame) and a bone mask (`Include` / `Exclude` / `Weights` of joint names, inheri
 moves what it has curves for. Every field may be changed at any time, by code, the inspector or commands, and counts at
 the next tick.
 
+That holds for entities that clips move, too: while a clip turns a door, scripts may still move it. When no layer moves a
+channel any more (the layer is stopped or faded out, its weight is 0), the joint goes back to its rest pose and the
+entity to the value it had when the clip took it. A clip that does not loop holds its last frame, so an opened door stays
+open until its layer is stopped (D-128).
+
 ```lua
 Animation.Play(hero, "walk")
 Animation.CrossFade(hero, "run", 0.2)
@@ -48,7 +53,7 @@ end
 ```
 
 An event fires when the time passes over it, once per pass; `SetTime` jumps and fires nothing; a layer of weight 0 fires
-nothing. A crossfade begun during a crossfade starts from the pose that is visible.
+nothing. A clip started with a negative `Speed` starts at its end. A crossfade begun during a crossfade starts from the pose that is visible.
 
 ## Root motion
 

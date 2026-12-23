@@ -54,8 +54,14 @@ namespace Gambit
 		DebugDrawList m_DebugDraw;
 		// The world matrix each extracted entity had at the latest extraction (lookups only, never iterated).
 		std::unordered_map<UUID, glm::mat4> m_PreviousTransforms;
-		// The joint locals each drawn animator had at the latest extraction (lookups only, never iterated).
-		std::unordered_map<UUID, std::vector<JointPose>> m_PreviousPoses;
+		// The joint locals each drawn animator had at the latest extraction, and the skeleton whose joints they place
+		// (lookups only, never iterated).
+		struct SkeletonPose
+		{
+			AssetHandle Skeleton;
+			std::vector<JointPose> Joints;
+		};
+		std::unordered_map<UUID, SkeletonPose> m_PreviousPoses;
 		std::optional<double> m_PreviousTime; // the world's time at the latest extraction
 		std::vector<UUID> m_Snaps;            // Snap requests for the next extraction
 		// The history epoch of the cameras that were snapped (lookups only, never iterated).

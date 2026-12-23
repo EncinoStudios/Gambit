@@ -29,16 +29,23 @@ namespace Gambit::Internal
 		}
 	}
 
-	void Blend(RootStep& step, const RootStep& other, float amount)
+	void Blend(RootStep& step, const RootStep& other, float shift, float turn)
 	{
-		if (amount >= 1.0f)
+		if (shift >= 1.0f)
 		{
-			step = other;
+			step.Translation = other.Translation;
 		}
-		else if (amount > 0.0f)
+		else if (shift > 0.0f)
 		{
-			step.Translation += (other.Translation - step.Translation) * amount;
-			step.Rotation = DMath::Slerp(step.Rotation, other.Rotation, amount);
+			step.Translation += (other.Translation - step.Translation) * shift;
+		}
+		if (turn >= 1.0f)
+		{
+			step.Rotation = other.Rotation;
+		}
+		else if (turn > 0.0f)
+		{
+			step.Rotation = DMath::Slerp(step.Rotation, other.Rotation, turn);
 		}
 	}
 
@@ -127,7 +134,16 @@ namespace Gambit::Internal
 		return { shift, yaw };
 	}
 
-	RootStep RootMotion::Measure(
+	RootStep Crossfade(const RootMovement& from, const RootMovement& to, float fraction)
+	{
+		RootStep step = from.Step;
+		Blend(
+			step, to.Step, CrossfadeShare(from.Translation, to.Translation, fraction),
+			CrossfadeShare(from.Rotation, to.Rotation, fraction));
+		return step;
+	}
+
+	RootMovement RootMotion::Measure(
 		const AnimationClip& clip, std::span<const JointBinding> bindings, const ClipAdvance& advanced) const
 	{
 		const auto binding = std::ranges::find(bindings, m_Joint, &JointBinding::Joint);
@@ -136,10 +152,12 @@ namespace Gambit::Internal
 			return {};
 		}
 		const AnimationTrack& track = clip.GetTracks()[binding->Track];
+		const float shift = track.Translation ? 1.0f : 0.0f;
+		const float turn = track.Rotation ? 1.0f : 0.0f;
 		const auto span = [&](double from, double to) { return Between(At(track, from), At(track, to)); };
 		if (advanced.Passes == 0)
 		{
-			return span(advanced.From, advanced.Time);
+			return { span(advanced.From, advanced.Time), shift, turn };
 		}
 		const double duration = clip.GetDuration();
 		const bool forward = advanced.Passes > 0;
@@ -155,6 +173,6 @@ namespace Gambit::Internal
 				step = Then(step, pass);
 			}
 		}
-		return Then(step, span(enter, advanced.Time));
+		return { Then(step, span(enter, advanced.Time)), shift, turn };
 	}
 }

@@ -41,14 +41,27 @@ namespace Gambit
 		bool ModelSpace = false; // relative to the animator's entity instead of the parent joint
 	};
 
+	// An entity that clips move (a glTF node that is no joint). The channels a clip has curves for are held by it; the
+	// others belong to gameplay.
+	struct AnimatedNode
+	{
+		UUID Entity;
+		JointPose Base; // what a held channel was before a clip took it, and goes back to
+		bool HoldsTranslation = false;
+		bool HoldsRotation = false;
+		bool HoldsScale = false;
+
+		[[nodiscard]] bool IsHeld() const noexcept { return HoldsTranslation || HoldsRotation || HoldsScale; }
+	};
+
 	struct AnimatorState
 	{
-		AssetHandle Skeleton;            // the one the records are about
+		AssetHandle Skeleton;            // the one the frozen poses are about
+		size_t JointCount = 0;           // its joints in the last tick (an asset may be reloaded with others)
 		std::vector<LayerRecord> Layers; // by layer index
 		std::vector<JointOverride> Overrides;
-		// The entities that clips move, each with its transform from before the first clip did, in the order in which
-		// they were first moved: their place in a pose, after the joints.
-		std::vector<std::pair<UUID, JointPose>> Nodes;
+		// In the order in which clips took them: their place in a pose, after the joints.
+		std::vector<AnimatedNode> Nodes;
 	};
 
 	// The state of the animation module that no component shows (D-117): copied with the world.
@@ -76,9 +89,13 @@ namespace Gambit
 		[[nodiscard]] AnimatorState& GetState(UUID animator) { return m_Animators[animator]; }
 		// Forgets animators that are gone.
 		void Keep(std::span<const UUID> animators);
+		// Drops the overrides no animator took up in their tick: those of disabled ones.
+		void DropOverrides();
 
 		// The tick whose Animation phase has run; overrides made later in that tick change the pose at once.
 		uint64_t AnimatedTick = 0;
+		// Whether the last Animation phase was one of edit mode: poses show, the authored scene stays as it is.
+		bool Previewing = false;
 		// Whether poses have been made for the animators of the world since the simulation began.
 		bool Initialized = false;
 

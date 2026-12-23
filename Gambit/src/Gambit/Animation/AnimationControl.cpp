@@ -44,6 +44,21 @@ namespace Gambit
 		}
 	}
 
+	namespace
+	{
+		// Where a clip starts: a clip played backwards at its end.
+		double GetStartTime(const World& world, UUID clip, float speed)
+		{
+			const Result<AssetManager*> assets = FindAssets(world);
+			if (!(speed < 0.0f) || !clip.IsValid() || !assets)
+			{
+				return 0.0;
+			}
+			const Ref<AnimationClip> loaded = (*assets)->GetAsset<AnimationClip>(clip);
+			return loaded != nullptr ? loaded->GetDuration() : 0.0;
+		}
+	}
+
 	std::optional<size_t> FindLayer(const AnimatorComponent& animator, std::string_view name)
 	{
 		for (size_t index = 0; index < animator.Layers.size(); ++index)
@@ -90,6 +105,7 @@ namespace Gambit
 				layer.Fade = AnimationFade();
 				layer.Fade.TargetClip = clip;
 				layer.Fade.Speed = options.Speed.value_or(1.0f);
+				layer.Fade.Time = GetStartTime(world, clip, layer.Fade.Speed);
 				layer.Fade.Loop = options.Loop.value_or(true);
 				layer.Fade.Duration = options.Fade;
 			}
@@ -97,8 +113,8 @@ namespace Gambit
 			return *index;
 		}
 		layer.Clip = clip;
-		layer.Time = 0.0;
 		layer.Speed = options.Speed.value_or(1.0f);
+		layer.Time = GetStartTime(world, clip, layer.Speed);
 		layer.Loop = options.Loop.value_or(true);
 		layer.Playing = true;
 		layer.Fade = AnimationFade();
@@ -106,25 +122,29 @@ namespace Gambit
 		return *index;
 	}
 
-	Result<void> StopLayer(World& world, Entity entity, std::string_view name, float fade)
+	Result<void> StopLayer(World& world, Entity entity, size_t index, float fade)
 	{
 		const Result<AnimatorComponent*> found = FindAnimator(entity);
 		if (!found)
 		{
 			return found.GetError();
 		}
-		const std::optional<size_t> index = FindLayer(**found, name);
-		if (!index)
+		if (index >= (*found)->Layers.size())
 		{
-			return Error::Format("the animator has no layer '{}'", name);
+			return Error::Format("the animator has no layer {}", index);
 		}
 		if (!std::isfinite(fade) || fade < 0.0f)
 		{
 			return Error("the fade must be finite and not negative");
 		}
-		AnimationLayer& layer = (*found)->Layers[*index];
+		AnimationLayer& layer = (*found)->Layers[index];
+		const bool fading = layer.Fade.Duration > 0.0f;
+		if (fade > 0.0f && fading && !layer.Fade.TargetClip.IsValid())
+		{
+			return {}; // already on its way out: asking for it every tick must not hold it back
+		}
 		layer.Fade = AnimationFade();
-		if (fade > 0.0f && layer.Clip.IsValid())
+		if (fade > 0.0f && (layer.Clip.IsValid() || fading))
 		{
 			layer.Fade.Duration = fade;
 			layer.Playing = true;
@@ -133,7 +153,7 @@ namespace Gambit
 		{
 			layer.Clip = UUID();
 			layer.Time = 0.0;
-			Restart(world, entity, *index);
+			Restart(world, entity, index);
 		}
 		return {};
 	}

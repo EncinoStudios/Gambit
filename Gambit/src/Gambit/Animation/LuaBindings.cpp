@@ -79,10 +79,10 @@ namespace Gambit
 			return value.get_type() == sol::type::string;
 		}
 
-		// A layer by its name or its number from 1; nil is the first.
-		AnimationLayer& RequireLayer(const Target& target, const sol::object& value, std::string_view function)
+		// The index of a layer by its name or its number from 1; nil is the first.
+		size_t RequireLayerIndex(const Target& target, const sol::object& value, std::string_view function)
 		{
-			AnimatorComponent& animator = RequireAnimator(target, function);
+			const AnimatorComponent& animator = RequireAnimator(target, function);
 			std::optional<size_t> index;
 			if (!value.valid())
 			{
@@ -109,7 +109,13 @@ namespace Gambit
 					"{}: the animator of '{}' has no such layer (it has {})", function, target.Self.GetName(),
 					known.empty() ? "none" : known);
 			}
-			return animator.Layers[*index];
+			return *index;
+		}
+
+		AnimationLayer& RequireLayer(const Target& target, const sol::object& value, std::string_view function)
+		{
+			const size_t index = RequireLayerIndex(target, value, function);
+			return RequireAnimator(target, function).Layers[index];
 		}
 
 		// A clip by its name among Animator.Clips, or by the handle ("0x...") of any clip.
@@ -144,17 +150,17 @@ namespace Gambit
 			const sol::table table = value.as<sol::table>();
 			for (const auto& [key, member] : table)
 			{
-				if (key.get_type() == sol::type::string
-				    && std::ranges::find(known, key.template as<std::string_view>()) != known.end())
+				const std::string name = key.get_type() == sol::type::string ? key.template as<std::string>() : "?";
+				if (std::ranges::find(known, name) != known.end())
 				{
 					continue;
 				}
 				std::string list;
-				for (const std::string_view name : known)
+				for (const std::string_view expected : known)
 				{
-					list += std::format("{}{}", list.empty() ? "" : ", ", name);
+					list += std::format("{}{}", list.empty() ? "" : ", ", expected);
 				}
-				ThrowScriptError("{}: unknown key (known keys: {})", what, list);
+				ThrowScriptError("{}: unknown key '{}' (known keys: {})", what, name, list);
 			}
 			return table;
 		}
@@ -217,8 +223,8 @@ namespace Gambit
 				const float seconds = CheckNumber(
 					GetOptionalArgument<double>(fade, std::format("{}: fade", Function), "a number").value_or(0.0),
 					Function, "fade", 0.0, MaxSeconds);
-				const std::string name = RequireLayer(target, layer, Function).Name;
-				Unwrap(StopLayer(*target.Scene, target.Self, name, seconds), Function);
+				const size_t index = RequireLayerIndex(target, layer, Function);
+				Unwrap(StopLayer(*target.Scene, target.Self, index, seconds), Function);
 			};
 			table["SetLayerWeight"] = [engine](const ScriptEntity& entity, sol::object layer, double weight) {
 				constexpr std::string_view Function = "Animation.SetLayerWeight";
@@ -363,7 +369,7 @@ namespace Gambit
 			};
 		}
 
-		// The numbers of a tween's value: a number, a vector, a color, a rotation or an array of numbers.
+		// The numbers of a tween's value: a number, a vector, a color or a rotation.
 		std::vector<double> ReadNumbers(const sol::object& value, uint32_t width, std::string_view what)
 		{
 			const auto components = [](const auto& vector, int count) {
@@ -511,9 +517,10 @@ namespace Gambit
 				"Animation.Play",
 				"Animation.Play(entity: Entity, clip: string, options?: { Layer?: string, Fade?: number, Loop?: "
 				"boolean, Speed?: number }) -> integer",
-				"Starts a clip (its name in Animator.Clips, or its handle) from the beginning on a layer of the "
-				"Animator, over a crossfade of Fade seconds. A layer name that no layer has makes a new layer. Returns "
-				"the layer's number.",
+				"Starts a clip (its name in Animator.Clips, or its handle) from the beginning, with a negative Speed "
+				"from the end, on a layer of the Animator, over a crossfade of Fade seconds. A layer name that no "
+				"layer "
+				"has makes a new layer. Returns the layer's number.",
 				"Animation.Play(hero, \"wave\", { Layer = \"Arms\", Loop = false })");
 			function(
 				"Animation.CrossFade",
@@ -524,7 +531,10 @@ namespace Gambit
 				"Animation.CrossFade(hero, \"walk\", 0.2)");
 			function(
 				"Animation.Stop", "Animation.Stop(entity: Entity, layer?: string|integer, fade?: number)",
-				"Stops a layer, at once or fading out over `fade` seconds.", "Animation.Stop(hero, \"Arms\", 0.3)");
+				"Stops a layer, at once or fading out over `fade` seconds. What only this layer moved goes back: "
+				"joints "
+				"to the rest pose, entities to where they were.",
+				"Animation.Stop(hero, \"Arms\", 0.3)");
 			function(
 				"Animation.SetLayerWeight",
 				"Animation.SetLayerWeight(entity: Entity, layer: string|integer, weight: number)",

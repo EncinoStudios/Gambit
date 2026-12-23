@@ -2,6 +2,7 @@
 
 #include "Gambit/Asset/Prefab.h"
 #include "Gambit/Automation/BuiltinCommands.h"
+#include "Gambit/Automation/Commands/AssetContent.h"
 #include "Gambit/Automation/Commands/CommandSupport.h"
 #include "Gambit/Automation/UndoOperations.h"
 #include "Gambit/Core/FileSystem.h"
@@ -14,11 +15,11 @@ namespace Gambit::Commands
 	{
 		using namespace CommandSupport;
 
-		constexpr std::array<AssetType, 14> AllAssetTypes = {
+		constexpr std::array<AssetType, 15> AllAssetTypes = {
 			AssetType::Scene,    AssetType::Prefab,        AssetType::Texture,   AssetType::Mesh,
 			AssetType::Material, AssetType::Environment,   AssetType::Script,    AssetType::Audio,
 			AssetType::Font,     AssetType::VectorGraphic, AssetType::DataTable, AssetType::AnimationClip,
-			AssetType::Skeleton, AssetType::InputActions,
+			AssetType::Skeleton, AssetType::InputActions,  AssetType::Model,
 		};
 
 		std::vector<std::string> AssetTypeNames()
@@ -103,21 +104,31 @@ namespace Gambit::Commands
 
 		CommandResult AssetInfo(EditorContext& context, const Json& arguments)
 		{
-			Result<const AssetRecord*> record = FindAsset(context, GetString(arguments, "asset"));
-			if (!record)
+			Result<const AssetRecord*> found = FindAsset(context, GetString(arguments, "asset"));
+			if (!found)
 			{
-				return Fail(record.GetError());
+				return Fail(found.GetError());
 			}
+			// Loading the asset can change the registry (the sub-assets of a file that has changed).
+			const AssetRecord record = **found;
 			AssetManager& assets = context.GetProject()->GetAssets();
-			Json data = DescribeRecord(**record);
-			const Result<AssetMetadata> metadata = assets.ReadMetadata((*record)->Handle);
+			Json data = DescribeRecord(record);
+			if (record.IsSubAsset())
+			{
+				data["key"] = record.SubAssetKey;
+				data["parent"] = record.Parent.ToString();
+			}
+			const Result<AssetMetadata> metadata = assets.ReadMetadata(record.Handle);
 			data["importSettings"] = metadata ? metadata->ImportSettings : Json::object();
 
 			Json dependencies = Json::array();
-			Result<std::vector<AssetHandle>> found = assets.GetDependencies((*record)->Handle);
-			if (found)
+			if (Result<Ref<Asset>> asset = assets.LoadAsset(record.Handle))
 			{
-				for (const AssetHandle handle : *found)
+				if (Json content = DescribeAssetContent(assets, **asset); !content.is_null())
+				{
+					data["content"] = std::move(content);
+				}
+				for (const AssetHandle handle : (*asset)->GetDependencies())
 				{
 					Json entry = Json::object();
 					entry["handle"] = handle.ToString();
@@ -127,11 +138,12 @@ namespace Gambit::Commands
 			}
 			else
 			{
-				data["dependenciesError"] = found.GetError().Message;
+				data["loadError"] = asset.GetError().Message;
 			}
 			data["dependencies"] = std::move(dependencies);
 			return CommandResult::Success(
-				std::move(data), std::format("{} ({})", (*record)->Path, ToString((*record)->Type)));
+				std::move(data),
+				std::format("{} ({})", record.IsSubAsset() ? record.SubAssetKey : record.Path, ToString(record.Type)));
 		}
 
 		CommandResult AssetImport(EditorContext& context, const Json& arguments)
@@ -385,7 +397,15 @@ namespace Gambit::Commands
 				.Name = "asset.info",
 				.Summary = "Show an asset: its handle, type, import settings and the assets it refers to",
 				.Arguments = { StringArg("asset", "The asset's project path or its handle (0x...)").Require() },
-				.ResultDescription = "{ handle, path, type, importSettings, dependencies: [{ handle, path }] }",
+				.ResultDescription =
+					"{ handle, path, type, importSettings, dependencies: [{ handle, path }], loadError? (why the file "
+					"cannot be loaded), content? }. content of a model: { nodes, bounds: { min, max }, meshes: [{ "
+					"handle, "
+					"key, vertices, triangles, submeshes, bounds, skeleton }], skeletons: [{ handle, key, joints: [{ "
+					"name, parent }], rootMotionJoint }], clips: [{ handle, key, name, duration, tracks, events: [{ "
+					"name, time }], problems }], animators: [{ node, skeleton, clips }] }; of a mesh, skeleton or "
+					"clip: "
+					"the same as in the model's lists; other types have none",
 				.Flags = CommandFlags::RequiresProject,
 			},
 			AssetInfo);

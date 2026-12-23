@@ -1,8 +1,10 @@
 #pragma once
 
+#include "Gambit/Asset/AssetManager.h"
 #include "Gambit/Core/Result.h"
 #include "Gambit/ECS/Components/CoreComponents.h"
 #include "Gambit/ECS/Entity.h"
+#include "Gambit/Math/Bounds.h"
 #include "Gambit/Renderer/Model.h"
 #include "Gambit/Serialization/EntityData.h"
 
@@ -28,5 +30,9 @@ namespace Gambit
 			World& world, const Model& model, Entity parent = {},
 			const std::optional<TransformComponent>& transform = std::nullopt, std::string_view name = {},
 			const InstantiateOptions& options = {});
+
+		// The box around the meshes of the model in its rest pose, in the space of the root entity Instantiate makes;
+		// empty for a model without meshes.
+		[[nodiscard]] AABB ComputeBounds(AssetManager& assets, const Model& model);
 	}
 }

@@ -6,6 +6,7 @@
 #include "Gambit/Animation/AnimationEvents.h"
 #include "Gambit/Animation/AnimationTime.h"
 #include "Gambit/Animation/AnimationWorld.h"
+#include "Gambit/Animation/Internal/BoneAttachmentSystem.h"
 #include "Gambit/Animation/Internal/RootMotion.h"
 #include "Gambit/Animation/Tween.h"
 #include "Gambit/Asset/AssetManager.h"
@@ -32,11 +33,11 @@ namespace Gambit
 		{
 			Entity Owner;
 			Ref<Skeleton> Skin;
-			std::vector<UUID> Nodes;
+			std::vector<AnimatedNode> Nodes;
 			std::map<std::vector<std::string>, std::optional<uint32_t>> NodePaths; // -> index into Nodes
 			std::vector<JointPose> Rest;                                           // joints, then nodes
 			std::vector<JointPose> Pose;
-			std::vector<bool> NodeMoved;
+			std::vector<JointCoverage> NodeCoverage; // what the layers of this tick say about each node
 
 			[[nodiscard]] size_t GetJointCount() const { return Skin != nullptr ? Skin->GetJointCount() : 0; }
 			// The animator in problem reports.
@@ -92,6 +93,7 @@ namespace Gambit
 				AnimationWorld& animation = *AnimationWorld::Find(world);
 				// In edit mode the tick stands still: poses are previewed, nothing advances (D-024).
 				const bool advance = world.GetTick() != animation.AnimatedTick;
+				animation.Previewing = !advance;
 				Update(world, static_cast<double>(timeStep.GetSeconds()), advance);
 				animation.AnimatedTick = world.GetTick();
 			}
@@ -130,6 +132,10 @@ namespace Gambit
 				}
 				std::ranges::sort(ids);
 				animation.Keep(ids);
+				if (advance)
+				{
+					animation.DropOverrides();
+				}
 				CheckSkins(world, animation);
 			}
 
@@ -150,20 +156,25 @@ namespace Gambit
 					}
 				}
 				rig.Rest = rig.Skin != nullptr ? rig.Skin->GetRestPose() : std::vector<JointPose>();
-				if (state.Skeleton != component.Skeleton)
+				rig.Nodes = state.Nodes;
+				for (AnimatedNode& node : rig.Nodes)
 				{
-					state.Skeleton = component.Skeleton;
-					state.Layers.clear();
-					state.Nodes.clear();
-				}
-				for (const auto& [node, base] : state.Nodes)
-				{
-					rig.Nodes.push_back(node);
-					rig.Rest.push_back(base);
+					TakeFreeChannels(node, FindTransform(world, node.Entity));
+					rig.Rest.push_back(node.Base);
 				}
 				if (advance)
 				{
 					state.Layers.resize(component.Layers.size());
+					if (state.Skeleton != component.Skeleton || state.JointCount != rig.GetJointCount())
+					{
+						// A frozen pose of other joints says nothing about these.
+						state.Skeleton = component.Skeleton;
+						state.JointCount = rig.GetJointCount();
+						for (LayerRecord& record : state.Layers)
+						{
+							record.Frozen.reset();
+						}
+					}
 				}
 
 				// The clips of every layer first: what they move besides joints decides the size of the pose.
@@ -180,7 +191,7 @@ namespace Gambit
 						}
 						else
 						{
-							Bind(world, animation, state, rig, bound);
+							Bind(world, animation, rig, bound);
 						}
 					}
 					return bound;
@@ -197,7 +208,7 @@ namespace Gambit
 					}
 				}
 				rig.Pose = rig.Rest;
-				rig.NodeMoved.assign(rig.Nodes.size(), false);
+				rig.NodeCoverage.assign(rig.Nodes.size(), JointCoverage());
 
 				const std::optional<Internal::RootMotion> rootMotion = MakeRootMotion(animation, component, rig);
 				Internal::RootStep step;
@@ -218,7 +229,6 @@ namespace Gambit
 						{
 							ApplyOverride(*rig.Skin, joints, change);
 						}
-						state.Overrides.clear();
 					}
 					PoseComponent& pose = world.GetRegistry().get_or_emplace<PoseComponent>(entity.GetHandle());
 					WritePose(pose, component.Skeleton, joints);
@@ -235,14 +245,15 @@ namespace Gambit
 				{
 					return;
 				}
-				for (size_t node = 0; node < rig.Nodes.size(); ++node)
+				MoveNodes(world, rig);
+				state.Nodes = std::move(rig.Nodes);
+				// A frozen pose knows the entities by their place, so the list only shrinks without one.
+				if (std::ranges::none_of(
+						state.Layers, [](const LayerRecord& record) { return record.Frozen.has_value(); }))
 				{
-					if (const Entity target = world.TryGetEntity(rig.Nodes[node]); target && rig.NodeMoved[node])
-					{
-						const JointPose& value = rig.Pose[rig.GetJointCount() + node];
-						world.GetRegistry().emplace_or_replace<TransformComponent>(
-							target.GetHandle(), value.Translation, value.Rotation, value.Scale);
-					}
+					std::erase_if(state.Nodes, [&world](const AnimatedNode& node) {
+						return !node.IsHeld() || !world.TryGetEntity(node.Entity);
+					});
 				}
 				if (component.RootMotion == RootMotionMode::ApplyToTransform && rootMotion)
 				{
@@ -254,9 +265,63 @@ namespace Gambit
 				}
 			}
 
+			static TransformComponent* FindTransform(World& world, UUID id)
+			{
+				const Entity entity = world.TryGetEntity(id);
+				return entity ? world.GetRegistry().try_get<TransformComponent>(entity.GetHandle()) : nullptr;
+			}
+
+			// What no clip holds is where gameplay has put it.
+			static void TakeFreeChannels(AnimatedNode& node, const TransformComponent* transform)
+			{
+				if (transform == nullptr)
+				{
+					return;
+				}
+				if (!node.HoldsTranslation)
+				{
+					node.Base.Translation = transform->Translation;
+				}
+				if (!node.HoldsRotation)
+				{
+					node.Base.Rotation = transform->Rotation;
+				}
+				if (!node.HoldsScale)
+				{
+					node.Base.Scale = transform->Scale;
+				}
+			}
+
+			// Writes the channels that clips cover, and gives back those they covered until the last tick.
+			static void MoveNodes(World& world, Rig& rig)
+			{
+				for (size_t index = 0; index < rig.Nodes.size(); ++index)
+				{
+					AnimatedNode& node = rig.Nodes[index];
+					const JointPose& pose = rig.Pose[rig.GetJointCount() + index];
+					const JointCoverage& coverage = rig.NodeCoverage[index];
+					TransformComponent* transform = FindTransform(world, node.Entity);
+					const auto move = [&](float covered, bool& holds, const auto& value, const auto& base,
+					                      auto TransformComponent::*channel) {
+						if (transform != nullptr && (covered > 0.0f || holds))
+						{
+							transform->*channel = covered > 0.0f ? value : base;
+						}
+						holds = covered > 0.0f;
+					};
+					move(
+						coverage.Translation, node.HoldsTranslation, pose.Translation, node.Base.Translation,
+						&TransformComponent::Translation);
+					move(
+						coverage.Rotation, node.HoldsRotation, pose.Rotation, node.Base.Rotation,
+						&TransformComponent::Rotation);
+					move(coverage.Scale, node.HoldsScale, pose.Scale, node.Base.Scale, &TransformComponent::Scale);
+				}
+			}
+
 			// Binds the joint tracks of the clip and the node tracks below the animator's entity, adding the entities
 			// found to the rig.
-			void Bind(World& world, AnimationWorld& animation, AnimatorState& state, Rig& rig, BoundClip& bound)
+			static void Bind(World& world, AnimationWorld& animation, Rig& rig, BoundClip& bound)
 			{
 				const AnimationClip& clip = *bound.Clip;
 				for (const std::string& problem : clip.GetProblems())
@@ -295,18 +360,17 @@ namespace Gambit
 								break;
 							}
 						}
-						const TransformComponent* transform =
-							target ? target.TryGetComponent<TransformComponent>() : nullptr;
-						if (transform != nullptr)
+						if (const TransformComponent* transform =
+						        target ? target.TryGetComponent<TransformComponent>() : nullptr)
 						{
-							const auto known = std::ranges::find(rig.Nodes, target.GetUUID());
+							const auto known = std::ranges::find(rig.Nodes, target.GetUUID(), &AnimatedNode::Entity);
 							found->second = static_cast<uint32_t>(known - rig.Nodes.begin());
 							if (known == rig.Nodes.end())
 							{
-								const JointPose base{ transform->Translation, transform->Rotation, transform->Scale };
-								state.Nodes.emplace_back(target.GetUUID(), base);
-								rig.Nodes.push_back(target.GetUUID());
-								rig.Rest.push_back(base);
+								AnimatedNode& node = rig.Nodes.emplace_back();
+								node.Entity = target.GetUUID();
+								TakeFreeChannels(node, transform);
+								rig.Rest.push_back(node.Base);
 							}
 						}
 					}
@@ -419,16 +483,17 @@ namespace Gambit
 				for (size_t node = 0; node < rig.Nodes.size(); ++node)
 				{
 					const JointCoverage& coverage = visible.Coverage[rig.GetJointCount() + node];
-					if (weight > 0.0f && coverage.Translation + coverage.Rotation + coverage.Scale > 0.0f)
-					{
-						rig.NodeMoved[node] = true;
-					}
+					JointCoverage& covered = rig.NodeCoverage[node];
+					covered.Translation = std::max(covered.Translation, weight * coverage.Translation);
+					covered.Rotation = std::max(covered.Rotation, weight * coverage.Rotation);
+					covered.Scale = std::max(covered.Scale, weight * coverage.Scale);
 				}
 				if (rootMotion != nullptr && !additive)
 				{
 					const uint32_t joint = rootMotion->GetJoint();
 					const float amount = weight * (mask.empty() ? 1.0f : mask[joint]);
-					Internal::Blend(step, layerStep, amount * visible.Coverage[joint].Translation);
+					const JointCoverage& coverage = visible.Coverage[joint];
+					Internal::Blend(step, layerStep, amount * coverage.Translation, amount * coverage.Rotation);
 				}
 			}
 
@@ -470,26 +535,29 @@ namespace Gambit
 				{
 					const float fraction =
 						fading ? std::clamp(layer.Fade.Elapsed / layer.Fade.Duration, 0.0f, 1.0f) : 0.0f;
-					Internal::RootStep sourceStep;
-					Internal::RootStep targetStep;
+					Internal::RootMovement source;
+					Internal::RootMovement target;
 					// The clip of a crossfade that started from a frozen pose is not seen any more.
 					const bool hidden = record.Frozen.has_value();
 					MoveClip(
 						world, animation, layer, rig, clips.Source, layer.Clip, layer.Time, deltaTime * layer.Speed,
-						layer.Loop, !record.Started, hidden ? 0.0f : weight * (1.0f - fraction), rootMotion,
-						sourceStep);
+						layer.Loop, !record.Started, hidden ? 0.0f : weight * (1.0f - fraction), rootMotion, source);
 					record.Started = true;
 					if (fading)
 					{
 						MoveClip(
 							world, animation, layer, rig, clips.Target, layer.Fade.TargetClip, layer.Fade.Time,
 							deltaTime * layer.Fade.Speed, layer.Fade.Loop, !record.FadeStarted, weight * fraction,
-							rootMotion, targetStep);
+							rootMotion, target);
 						record.FadeStarted = true;
 						layer.Fade.Elapsed += static_cast<float>(deltaTime);
-						step = hidden ? Internal::RootStep() : sourceStep;
-						Internal::Blend(
-							step, targetStep, std::clamp(layer.Fade.Elapsed / layer.Fade.Duration, 0.0f, 1.0f));
+						if (hidden && rootMotion != nullptr)
+						{
+							// A frozen pose stands still.
+							const JointCoverage& frozen = record.Frozen->Coverage[rootMotion->GetJoint()];
+							source = { Internal::RootStep(), frozen.Translation, frozen.Rotation };
+						}
+						step = Internal::Crossfade(source, target, layer.Fade.Elapsed / layer.Fade.Duration);
 						if (layer.Fade.Elapsed >= layer.Fade.Duration - FadeTolerance)
 						{
 							layer.Clip = layer.Fade.TargetClip;
@@ -505,7 +573,7 @@ namespace Gambit
 					}
 					else
 					{
-						step = sourceStep;
+						step = source.Step;
 					}
 				}
 				record.Time = layer.Time;
@@ -518,7 +586,7 @@ namespace Gambit
 			static void MoveClip(
 				World& world, AnimationWorld& animation, const AnimationLayer& layer, const Rig& rig,
 				const BoundClip& bound, UUID clip, double& time, double delta, bool loop, bool includeStart,
-				float weight, const Internal::RootMotion* rootMotion, Internal::RootStep& step)
+				float weight, const Internal::RootMotion* rootMotion, Internal::RootMovement& movement)
 			{
 				if (bound.Clip == nullptr)
 				{
@@ -544,7 +612,7 @@ namespace Gambit
 				}
 				if (rootMotion != nullptr)
 				{
-					step = rootMotion->Measure(*bound.Clip, bound.Bindings, advanced);
+					movement = rootMotion->Measure(*bound.Clip, bound.Bindings, advanced);
 				}
 			}
 
@@ -586,89 +654,6 @@ namespace Gambit
 				}
 			}
 		};
-
-		// Puts entities at their joints, right before the transforms are computed (D-117).
-		class BoneAttachmentSystem final : public ISystem
-		{
-		public:
-			[[nodiscard]] std::string_view GetName() const override { return "BoneAttachmentSystem"; }
-			[[nodiscard]] SystemPhase GetPhase() const override { return SystemPhase::Transform; }
-			[[nodiscard]] int32_t GetOrder() const override { return -1000; }
-			[[nodiscard]] bool RunsInEditMode() const override { return true; }
-
-			void OnUpdate(World& world, TimeStep timeStep) override
-			{
-				static_cast<void>(timeStep);
-				AnimationWorld& animation = *AnimationWorld::Find(world);
-				entt::registry& registry = world.GetRegistry();
-				// Parents before children, so that an attachment below another one sees where that is now.
-				std::vector<std::tuple<size_t, UUID, entt::entity>> attached;
-				for (const entt::entity handle : world.View<BoneAttachmentComponent>())
-				{
-					size_t depth = 0;
-					for (Entity parent = world.GetParent(Entity(handle, &world)); parent;
-					     parent = world.GetParent(parent))
-					{
-						++depth;
-					}
-					attached.emplace_back(depth, registry.get<IDComponent>(handle).ID, handle);
-				}
-				std::ranges::sort(attached);
-
-				std::map<UUID, std::vector<glm::mat4>> poses; // model matrices per animator
-				for (const auto& [depth, id, handle] : attached)
-				{
-					const Entity entity(handle, &world);
-					const BoneAttachmentComponent& attachment = registry.get<BoneAttachmentComponent>(handle);
-					if (attachment.Joint.empty() && !attachment.Animator.IsValid())
-					{
-						continue; // not filled in yet
-					}
-					const std::string label = std::format("entity '{}' ({})", entity.GetName(), id.ToString());
-					const Entity animator = world.TryGetEntity(attachment.Animator);
-					const Result<Ref<Skeleton>> skeleton = FindSkeleton(world, animator);
-					const std::optional<uint32_t> joint =
-						skeleton ? (*skeleton)->FindJoint(attachment.Joint) : std::nullopt;
-					if (!joint)
-					{
-						animation.Report(std::format(
-							"{}: its BoneAttachment finds no joint '{}' of an animator", label, attachment.Joint));
-						continue;
-					}
-					auto found = poses.find(attachment.Animator);
-					if (found == poses.end())
-					{
-						const PoseComponent* component = animator.TryGetComponent<PoseComponent>();
-						std::vector<JointPose> pose = component != nullptr
-							? ReadPose(*component, (*skeleton)->GetJointCount())
-							: std::vector<JointPose>();
-						if (pose.empty())
-						{
-							pose = (*skeleton)->GetRestPose();
-						}
-						std::vector<glm::mat4> model(pose.size());
-						ComputeModelMatrices(**skeleton, pose, model);
-						found = poses.emplace(attachment.Animator, std::move(model)).first;
-					}
-					glm::mat4 local = found->second[*joint]
-						* ComposeTransform(attachment.Translation, attachment.Rotation, attachment.Scale);
-					if (const Entity parent = world.GetParent(entity); parent != animator)
-					{
-						local = world.ComputeWorldTransform(animator) * local;
-						if (parent)
-						{
-							local = glm::inverse(world.ComputeWorldTransform(parent)) * local;
-						}
-					}
-					TransformComponent transform;
-					// Shear is lost; a joint or parent without extent leaves the entity where it is.
-					if (DecomposeTransform(local, transform.Translation, transform.Rotation, transform.Scale))
-					{
-						registry.emplace_or_replace<TransformComponent>(handle, transform);
-					}
-				}
-			}
-		};
 	}
 
 	Result<void> AttachAnimation(World& world, const AnimationSetup& setup)
@@ -685,6 +670,10 @@ namespace Gambit
 		{
 			return added;
 		}
-		return world.GetScheduler().AddSystem(CreateScope<BoneAttachmentSystem>());
+		if (Result<void> added = world.GetScheduler().AddSystem(CreateScope<Internal::BoneAttachmentSystem>()); !added)
+		{
+			return added;
+		}
+		return world.GetScheduler().AddSystem(CreateScope<Internal::BoneAttachmentPreviewSystem>());
 	}
 }

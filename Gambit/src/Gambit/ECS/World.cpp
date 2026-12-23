@@ -426,6 +426,19 @@ namespace Gambit
 		m_DeltaTime = 0.0f;
 		ClearEvents();
 		m_CommandBuffer.Clear(); // a scene file stores no pending commands either
+		// Nor does it store what systems made of the scene while it was edited, such as the pose of a previewed
+		// animation.
+		for (const ComponentInfo* info : m_Types.GetComponents())
+		{
+			if (info->HasFlag(ComponentFlags::Serializable) || info->HasFlag(ComponentFlags::Internal))
+			{
+				continue;
+			}
+			if (entt::sparse_set* storage = info->FindStorage(*this))
+			{
+				storage->clear();
+			}
+		}
 		for (auto& [type, resource] : m_Resources)
 		{
 			resource->Reset();

@@ -56,6 +56,9 @@ namespace Gambit
 	// is taken from the rest pose.
 	void MakeAdditive(PoseSample& sample, const PoseSample& reference, std::span<const JointPose> rest);
 
+	// How far the value of a crossfade is from the first side's to the second's, `fraction` (0..1) of the way through,
+	// when the sides cover that much of it (JointCoverage).
+	[[nodiscard]] float CrossfadeShare(float fromCoverage, float toCoverage, float fraction);
 	// Crossfade: `sample` becomes `fraction` (0..1) of the way to `target`. Coverage is interpolated; values are
 	// weighted by coverage, so a joint that only one side animates keeps that side's value.
 	void Crossfade(PoseSample& sample, const PoseSample& target, float fraction);

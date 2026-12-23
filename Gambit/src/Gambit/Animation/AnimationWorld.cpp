@@ -22,6 +22,7 @@ namespace Gambit
 		m_Problems.clear();
 		m_Reported.clear();
 		AnimatedTick = 0;
+		Previewing = false;
 		Initialized = false;
 	}
 
@@ -39,5 +40,13 @@ namespace Gambit
 		std::erase_if(m_Animators, [animators](const auto& entry) {
 			return !std::ranges::binary_search(animators, entry.first);
 		});
+	}
+
+	void AnimationWorld::DropOverrides()
+	{
+		for (auto& [animator, state] : m_Animators)
+		{
+			state.Overrides.clear();
+		}
 	}
 }

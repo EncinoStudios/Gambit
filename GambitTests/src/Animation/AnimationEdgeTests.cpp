@@ -1,0 +1,287 @@
+#include <doctest/doctest.h>
+
+#include "Animation/AnimationTestSupport.h"
+#include "TestSupport.h"
+
+#include "Gambit/Animation/AnimationWorld.h"
+#include "Gambit/Serialization/SceneSerializer.h"
+
+#include <cmath>
+
+// What animators do at the edges of their time and of what they own.
+
+using namespace Gambit;
+using namespace Gambit::Tests;
+
+namespace
+{
+	const glm::vec3 AxisY{ 0.0f, 1.0f, 0.0f };
+	const PlayOptions OneSecondFade{ .Layer = {}, .Fade = 1.0f, .Loop = {}, .Speed = {} };
+
+	// ConstantClips with a clip "spin" that turns A by 90 degrees about +Y in a second and says nothing else.
+	GltfBuilder WithSpin()
+	{
+		GltfBuilder gltf = ConstantClips();
+		const int time = gltf.Accessor<float>({ 0.0f, 1.0f }, GltfBuilder::Float, "SCALAR");
+		const float half = std::sqrt(0.5f);
+		const int rotation = gltf.Accessor<float>({ 0, 0, 0, 1, 0, half, 0, half }, GltfBuilder::Float, "VEC4");
+		Json animation{ { "name", "spin" } };
+		animation["samplers"] = Json::array({ Json{ { "input", time }, { "output", rotation } } });
+		animation["channels"] =
+			Json::array({ Json{ { "sampler", 0 }, { "target", { { "node", 1 }, { "path", "rotation" } } } } });
+		gltf.Document["animations"].push_back(std::move(animation));
+		return gltf;
+	}
+
+	std::string Text(World& scene)
+	{
+		const Result<std::string> text = SceneSerializer::Serialize(scene, {});
+		REQUIRE(text.HasValue());
+		return *text;
+	}
+}
+
+TEST_CASE("Animation: a layer that is fading in fades out from where it is")
+{
+	AnimationScene scene(ConstantClips());
+	scene.Play("two", OneSecondFade);
+	scene.Step(2); // halfway from the rest pose to 3
+	CHECK(scene.Local("A").Translation.x == doctest::Approx(1.5f));
+	REQUIRE(StopLayer(*scene.Scene, scene.Animator, 0, 1.0f).HasValue());
+	for (const float expected : { 1.125f, 0.75f, 0.375f, 0.0f })
+	{
+		scene.Step(1);
+		CAPTURE(expected);
+		CHECK(scene.Local("A").Translation.x == doctest::Approx(expected));
+	}
+	CHECK_FALSE(scene.Layer().Clip.IsValid());
+}
+
+TEST_CASE("Animation: a layer that is told to fade out every tick does so in time")
+{
+	AnimationScene scene(ConstantClips());
+	scene.Play("two");
+	scene.Step(1);
+	for (int tick = 0; tick < 4; ++tick)
+	{
+		REQUIRE(StopLayer(*scene.Scene, scene.Animator, 0, 1.0f).HasValue());
+		scene.Step(1);
+	}
+	CHECK(scene.Local("A").Translation.x == 0.0f);
+	CHECK_FALSE(scene.Layer().Clip.IsValid());
+	CHECK(StopLayer(*scene.Scene, scene.Animator, 0, 1.0f).HasValue());
+	CHECK_FALSE(StopLayer(*scene.Scene, scene.Animator, 1, 1.0f).HasValue());
+}
+
+TEST_CASE("Animation: a clip played backwards starts at its end")
+{
+	AnimationScene scene;
+	const auto backwards = [](bool loop, float fade) {
+		return PlayOptions{ .Layer = {}, .Fade = fade, .Loop = loop, .Speed = -1.0f };
+	};
+	scene.Play("walk", backwards(false, 0.0f));
+	CHECK(scene.Layer().Time == 1.0);
+	scene.Step(1);
+	CHECK(scene.Layer().Time == 0.75);
+	scene.Step(4);
+	CHECK(scene.Layer().Time == 0.0);
+
+	scene.Play("walk", backwards(true, 0.0f));
+	scene.Step(5);
+	CHECK(scene.Layer().Time == 0.75);
+
+	scene.Play("wave", backwards(false, 1.0f));
+	const double duration = scene.Layer().Fade.Time;
+	CHECK(duration > 0.0);
+	scene.Step(1);
+	CHECK(scene.Layer().Fade.Time == duration - 0.25);
+}
+
+TEST_CASE("Animation: time does not drift in a hundred thousand ticks")
+{
+	AnimationScene scene;
+	scene.Play("walk");
+	constexpr float Delta = 1.0f / 60.0f;
+	constexpr int Ticks = 100'000;
+	size_t events = 0;
+	for (int tick = 0; tick < Ticks; ++tick)
+	{
+		scene.Step(1, Delta);
+		events += scene.TickEvents().size();
+	}
+	const double total = Ticks * static_cast<double>(Delta);
+	CHECK(std::abs(scene.Layer().Time - (total - std::floor(total))) < 1e-6);
+	CHECK(events == 2 * 1666 + 1); // two steps in each of 1666 loops, and one in the loop begun
+}
+
+TEST_CASE("Animation: root motion takes the turn of a clip that only turns")
+{
+	AnimationScene scene(WithSpin());
+	scene.Component().RootMotion = RootMotionMode::ApplyToTransform;
+	scene.Play("spin", { .Layer = {}, .Fade = 0.0f, .Loop = false, .Speed = {} });
+	scene.Step(4);
+	CHECK(SameRotation(scene.Animator.GetComponent<TransformComponent>().Rotation, Turned(AxisY, 90.0f)));
+	CHECK(SameRotation(scene.Local("A").Rotation, Turned(AxisY, 0.0f)));
+
+	// Over a layer that moves: the turn of one and the movement of the other.
+	AnimationScene layered;
+	layered.Component().RootMotion = RootMotionMode::Extract;
+	layered.Play("walk");
+	layered.Step(1);
+	const glm::vec3 step = layered.Animator.GetComponent<PoseComponent>().RootMotionTranslation;
+	CHECK(step.z == doctest::Approx(0.3f));
+}
+
+TEST_CASE("Animation: root motion fades like the pose when the other clip says nothing about it")
+{
+	AnimationScene scene;
+	scene.Component().RootMotion = RootMotionMode::Extract;
+	scene.Play("walk"); // 0.3 forwards in a quarter second
+	scene.Step(1);
+	const auto moved = [&] { return scene.Animator.GetComponent<PoseComponent>().RootMotionTranslation.z; };
+	CHECK(moved() == doctest::Approx(0.3f));
+	scene.Play("wave", OneSecondFade); // moves an arm only
+	for (const float share : { 0.75f, 0.5f, 0.25f, 0.0f })
+	{
+		scene.Step(1);
+		CAPTURE(share);
+		CHECK(moved() == doctest::Approx(0.3f * share));
+	}
+}
+
+TEST_CASE("Animation: overrides of a disabled animator do not pile up")
+{
+	AnimationScene scene(ConstantClips());
+	scene.Play("two");
+	scene.Step(1);
+	scene.Scene->SetEnabled(scene.Animator, false);
+	JointOverride change;
+	change.Joint = scene.Joint("A");
+	change.Translation = glm::vec3(9.0f, 0.0f, 0.0f);
+	for (int tick = 0; tick < 10; ++tick)
+	{
+		REQUIRE(OverrideJoint(*scene.Scene, scene.Animator, change).HasValue());
+		scene.Step(1);
+	}
+	CHECK(AnimationWorld::Find(*scene.Scene)->GetState(scene.Animator.GetUUID()).Overrides.empty());
+	scene.Scene->SetEnabled(scene.Animator, true);
+	scene.Step(1);
+	CHECK(scene.Local("A").Translation.x == 3.0f);
+}
+
+TEST_CASE("Animation: a clip holds only what it has curves for of an entity, and gives it back")
+{
+	AnimationScene scene;
+	const Entity spinner = scene.Scene->FindEntityByName("Spinner");
+	auto& transform = scene.Scene->GetRegistry().get<TransformComponent>(spinner.GetHandle());
+	const glm::vec3 scale = transform.Scale;
+	scene.Play("idle"); // turns it
+	scene.Step(1);
+	transform.Translation = glm::vec3(5.0f, 6.0f, 7.0f);
+	scene.Step(1);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 90.0f)));
+	CHECK(transform.Translation == glm::vec3(5.0f, 6.0f, 7.0f));
+	CHECK(transform.Scale == scale);
+
+	// Faded out it is where it was; stopped it is there at once.
+	REQUIRE(StopLayer(*scene.Scene, scene.Animator, 0, 1.0f).HasValue());
+	scene.Step(4);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 0.0f)));
+	scene.Play("idle");
+	scene.Step(2);
+	REQUIRE(StopLayer(*scene.Scene, scene.Animator, 0, 0.0f).HasValue());
+	scene.Step(1);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 0.0f)));
+	CHECK(transform.Translation == glm::vec3(5.0f, 6.0f, 7.0f));
+
+	// Then it is gameplay's again, and the next clip starts from what gameplay made of it.
+	transform.Rotation = Turned(AxisY, 40.0f);
+	scene.Step(1);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 40.0f)));
+	scene.Play("idle");
+	scene.Layer().Weight = 0.5f;
+	scene.Step(2);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 65.0f))); // halfway from 40 to 90
+	scene.Layer().Weight = 0.0f;
+	scene.Step(1);
+	CHECK(SameRotation(transform.Rotation, Turned(AxisY, 40.0f)));
+	CHECK(AnimationWorld::Find(*scene.Scene)->GetState(scene.Animator.GetUUID()).Nodes.empty());
+
+	// An entity that is gone is forgotten.
+	scene.Layer().Weight = 1.0f;
+	scene.Step(1);
+	CHECK(AnimationWorld::Find(*scene.Scene)->GetState(scene.Animator.GetUUID()).Nodes.size() == 1);
+	scene.Scene->DestroyEntity(spinner);
+	scene.Step(1);
+	CHECK(AnimationWorld::Find(*scene.Scene)->GetState(scene.Animator.GetUUID()).Nodes.empty());
+}
+
+TEST_CASE("Animation: a preview leaves the scene file and the simulation that starts from it as they were")
+{
+	AnimationScene scene;
+	scene.Layer().Clip = scene.Clip("idle");
+	scene.Layer().Time = 0.5;
+	Entity spinner = scene.Scene->FindEntityByName("Spinner");
+	const Entity torch = scene.Scene->FindEntityByName("Torch");
+	const auto torchAt = [&] { return glm::vec3(torch.GetComponent<WorldTransformComponent>().Matrix[3]); };
+	const std::string text = Text(*scene.Scene);
+	const Scope<World> untouched = World::Copy(*scene.Scene);
+
+	scene.Step(3, 0.25f, SimulationMode::Edit);
+	const glm::vec3 previewed = torchAt();
+	scene.Layer().Clip = scene.Clip("wave");
+	scene.Step(3, 0.25f, SimulationMode::Edit);
+	// The pose shows, props included...
+	const glm::mat4 joint = *GetJointModel(*scene.Scene, scene.Animator, scene.Joint("Hand.R"));
+	const Entity hand = scene.Scene->FindEntityByName("Hand.R");
+	CHECK(NearlyEqual(hand.GetComponent<WorldTransformComponent>().Matrix, joint, 1e-5f));
+	CHECK_FALSE(NearlyEqual(torchAt(), previewed, 1e-3f));
+	// ...and nothing of it is in the scene.
+	scene.Layer().Clip = scene.Clip("idle");
+	scene.Step(1, 0.25f, SimulationMode::Edit);
+	CHECK(Text(*scene.Scene) == text);
+
+	// A copy that starts to play, as the editor makes it, is the one of the scene that was never previewed; also when
+	// an animator that has shown a pose is disabled.
+	const Scope<World> played = World::Copy(*scene.Scene);
+	for (World* world : { played.get(), untouched.get() })
+	{
+		world->SetEnabled(world->FindEntityByName(scene.Animator.GetName()), false);
+		world->BeginSimulation(1);
+		scene.Start(*world);
+		world->Tick(TimeStep(0.25f));
+	}
+	CHECK(played->ComputeStateHash() == untouched->ComputeStateHash());
+
+	// What is moved while editing is where it starts from.
+	spinner.GetComponent<TransformComponent>().Rotation = Turned(AxisY, 30.0f);
+	scene.Layer().Weight = 0.5f;
+	scene.Step(1, 0.25f, SimulationMode::Edit);
+	scene.Layer().Time = 0.0;
+	scene.Step(2);
+	CHECK(SameRotation(spinner.GetComponent<TransformComponent>().Rotation, Turned(AxisY, 60.0f)));
+}
+
+TEST_CASE("Animation: a skeleton reloaded with other joints during an interrupted crossfade")
+{
+	// First with a third joint below B.
+	GltfBuilder larger = ConstantClips();
+	larger.Document["nodes"].push_back(Json{ { "name", "C" }, { "translation", { 0, 1, 0 } } });
+	larger.Document["nodes"][2]["children"] = Json::array({ 4 });
+	larger.Document["skins"][0]["joints"] = Json::array({ 1, 2, 4 });
+	AnimationScene scene(larger);
+	scene.Play("one");
+	scene.Step(1);
+	scene.Play("two", OneSecondFade);
+	scene.Step(1);
+	scene.Play("ten", OneSecondFade);
+	scene.Step(1);
+	REQUIRE(scene.Animator.GetComponent<PoseComponent>().Translations.size() == 3);
+
+	scene.Project.Directory.WriteFile("Assets/T.gltf", ConstantClips().Text());
+	REQUIRE(scene.Project.Assets.ReloadAsset(scene.Project.Assets.GetHandle(scene.Path)).HasValue());
+	scene.Step(1);
+	CHECK(scene.Animator.GetComponent<PoseComponent>().Translations.size() == 2);
+	scene.Step(2);
+	CHECK(scene.Local("A").Translation.x == 10.0f);
+}

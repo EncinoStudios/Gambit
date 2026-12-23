@@ -155,7 +155,7 @@ namespace Gambit
 		std::vector<double> To;   // rotations: x, y, z, w
 		float Duration = 1.0f;    // seconds
 		float Delay = 0.0f;       // seconds before it starts
-		float Elapsed = 0.0f;     // seconds since it was made
+		double Elapsed = 0.0;     // seconds since it was made
 		TweenEasing Easing = TweenEasing::Linear;
 		TweenMode Mode = TweenMode::Once;
 	};

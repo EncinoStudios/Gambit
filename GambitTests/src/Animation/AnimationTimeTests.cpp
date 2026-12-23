@@ -79,6 +79,17 @@ TEST_CASE("Animation: time running backwards passes events in reverse order")
 	CHECK(player.Time == doctest::Approx(0.75));
 	CHECK(player.Last.Passes == -1);
 	CHECK(player.Step(-1.0) == "middle start end");
+
+	// A loop that starts backwards starts at its end, which it has at time 0 too.
+	for (const double start : { 0.0, 1.0 })
+	{
+		Player fresh;
+		fresh.Time = start;
+		CHECK(fresh.Step(-0.25) == "end");
+		CHECK(fresh.Time == doctest::Approx(0.75));
+		CHECK(fresh.Last.Passes == 0);
+		CHECK(fresh.Step(-0.75) == "middle start end");
+	}
 }
 
 TEST_CASE("Animation: a clip that does not loop stops at its ends and passes their events once")

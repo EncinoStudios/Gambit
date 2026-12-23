@@ -8,6 +8,7 @@
 #include "Gambit/RHI/PipelineUtils.h"
 #include "Gambit/Renderer/EnvironmentMap.h"
 #include "Gambit/Renderer/Internal/Bounded.h"
+#include "Gambit/Renderer/MeshUtils.h"
 #include "Gambit/Renderer/Passes/AutoExposurePass.h"
 #include "Gambit/Renderer/Passes/BackgroundPass.h"
 #include "Gambit/Renderer/Passes/DebugLinePass.h"
@@ -713,15 +714,22 @@ namespace Gambit
 
 		PosedMesh posed;
 		posed.JointOffset = static_cast<uint32_t>(m_Palette.size());
+		size_t used = 0;
+		size_t mirrored = 0;
 		for (size_t joint = 0; joint < model.size(); ++joint)
 		{
-			const glm::mat4& matrix = m_Palette.emplace_back(model[joint] * skin.InverseBind[joint]);
-			// A skinned vertex is a weighted mean of its joints' placements of it, each inside that joint's box.
+			model[joint] = model[joint] * skin.InverseBind[joint];
 			if (!skin.JointBounds[joint].IsEmpty())
 			{
-				posed.Bounds.Expand(skin.JointBounds[joint].Transformed(matrix));
+				++used;
+				mirrored += glm::determinant(glm::mat3(model[joint])) < 0.0f ? 1 : 0;
 			}
 		}
+		m_Palette.insert(m_Palette.end(), model.begin(), model.end());
+		posed.Bounds = MeshUtils::ComputePosedBounds(skin, model);
+		// A draw has one front side: a clip that flips a character flips all of it, and in a rig with mirrored limbs
+		// the bind matrices undo the mirroring.
+		posed.Mirrored = mirrored * 2 > used;
 		return posed;
 	}
 
@@ -821,7 +829,7 @@ namespace Gambit
 				draw.Constants.JointOffset = posed->JointOffset;
 			}
 			draw.Constants.NormalMatrix[2].w = material.Alpha != AlphaMode::Blend ? 1.0f : 0.0f;
-			draw.Mirrored = determinant < 0.0f;
+			draw.Mirrored = (determinant < 0.0f) != (posed != nullptr && posed->Mirrored);
 			// The view-space depth of the bounds' center: the sort distance of perspective and orthographic views.
 			draw.Distance = -(view.View * glm::vec4(draw.Bounds.GetCenter(), 1.0f)).z;
 			draw.Order = m_NextOrder++;
@@ -902,30 +910,23 @@ namespace Gambit
 				}
 				continue;
 			}
-			if (item.Pose >= 0)
+			const RenderPose* pose = item.Pose >= 0 ? &scene.Poses[static_cast<size_t>(item.Pose)] : nullptr;
+			const PosedMesh* posed = nullptr;
+			if (const GpuMesh* mesh = m_Resources->GetMesh(item.Mesh); mesh != nullptr && mesh->Skin)
 			{
-				const GpuMesh* mesh = m_Resources->GetMesh(item.Mesh);
-				if (mesh != nullptr && mesh->Skin)
+				const auto [entry, added] = posedMeshes.try_emplace({ item.Pose, item.Mesh });
+				if (added)
 				{
-					const RenderPose& pose = scene.Poses[static_cast<size_t>(item.Pose)];
-					const auto [posed, added] = posedMeshes.try_emplace({ item.Pose, item.Mesh });
-					if (added)
-					{
-						posed->second = PoseMesh(&pose, *mesh, alpha);
-					}
-					if (posed->second)
-					{
-						AddMesh(
-							item.Mesh, pose.Transform.Interpolate(alpha), item.SubmeshIndex, item.MaterialOverrides,
-							item.CastShadows, item.ReceiveShadows, view, frustum, collectBounds, stats,
-							&*posed->second);
-						continue;
-					}
+					entry->second = PoseMesh(pose, *mesh, alpha);
 				}
+				posed = entry->second ? &*entry->second : nullptr;
 			}
+			// Skinned vertices are in the space of the animator's entity; a mesh that has lost its animator stands in
+			// the rest pose where its own entity is.
 			AddMesh(
-				item.Mesh, world, item.SubmeshIndex, item.MaterialOverrides, item.CastShadows, item.ReceiveShadows,
-				view, frustum, collectBounds, stats);
+				item.Mesh, posed != nullptr && pose != nullptr ? pose->Transform.Interpolate(alpha) : world,
+				item.SubmeshIndex, item.MaterialOverrides, item.CastShadows, item.ReceiveShadows, view, frustum,
+				collectBounds, stats, posed);
 		}
 		std::ranges::sort(m_Draws.Opaque, OpaqueBefore);
 		std::ranges::sort(m_Draws.Transparent, TransparentBefore);

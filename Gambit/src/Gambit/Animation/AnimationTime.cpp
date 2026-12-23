@@ -50,9 +50,13 @@ namespace Gambit
 		{
 			from = 0.0;
 		}
+		const bool forward = delta >= 0.0;
+		if (loop && !forward && includeStart && from <= Tolerance)
+		{
+			from = duration; // a loop that starts backwards does so at its end, not at the start of the next pass
+		}
 		double to = from + delta;
 		to = loop ? std::clamp(to, -MaxPasses * duration, MaxPasses * duration) : std::clamp(to, 0.0, duration);
-		const bool forward = delta >= 0.0;
 
 		// Positions are pass * duration + event time, on an unrolled time line.
 		const auto visit = [&](int64_t pass, const AnimationMarker& event) {

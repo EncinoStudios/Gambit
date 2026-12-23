@@ -166,7 +166,7 @@ namespace Gambit
 		m_CameraEpochs = std::move(cameraEpochs);
 		// The poses that skinned meshes need, one per animator.
 		std::unordered_map<UUID, int32_t> poses; // lookups only
-		std::unordered_map<UUID, std::vector<JointPose>> currentPoses;
+		std::unordered_map<UUID, SkeletonPose> currentPoses;
 		const auto extractPose = [&](UUID animatorId) -> int32_t {
 			if (const auto found = poses.find(animatorId); found != poses.end())
 			{
@@ -190,10 +190,11 @@ namespace Gambit
 				pose.Current = ReadPose(*state, state->Translations.size());
 			}
 			const auto previous = m_PreviousPoses.find(animatorId);
-			pose.Previous = previous != m_PreviousPoses.end() && previous->second.size() == pose.Current.size()
-				? previous->second
-				: pose.Current;
-			currentPoses.emplace(animatorId, pose.Current);
+			// The joints of another skeleton are not where these were a tick ago.
+			const bool continues = previous != m_PreviousPoses.end() && previous->second.Skeleton == pose.Skeleton
+				&& previous->second.Joints.size() == pose.Current.size();
+			pose.Previous = continues ? previous->second.Joints : pose.Current;
+			currentPoses.emplace(animatorId, SkeletonPose{ pose.Skeleton, pose.Current });
 			const auto index = static_cast<int32_t>(m_Scene.Poses.size());
 			m_Scene.Poses.push_back(std::move(pose));
 			poses.emplace(animatorId, index);

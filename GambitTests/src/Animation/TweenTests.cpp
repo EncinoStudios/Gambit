@@ -182,6 +182,27 @@ TEST_CASE("Animation: tweens wait, loop and go back and forth")
 	CHECK(scene.Tracks() == 2);
 }
 
+TEST_CASE("Animation: a tween that runs for a day keeps its pace")
+{
+	TweenScene scene;
+	TweenTrack track = Track("Transform.Translation.x", { 100'000.0 }, 100'000.0f);
+	track.From = { 0.0 };
+	track.Elapsed = 50'000.0; // a float would hold such a time only to 1/256 of a second
+	scene.Tween(track);
+	scene.Step(6000, 1.0f / 60.0f);
+	CHECK(scene.Translation().x == doctest::Approx(50'100.0f).epsilon(1e-6));
+
+	// One that waits longer than that does not lose the ticks in between.
+	TweenTrack waiting = Track("Transform.Translation.y", { 1.0 }, 1.0f);
+	waiting.Delay = 1'000'000.0f;
+	waiting.Elapsed = 999'999.0;
+	scene.Tween(waiting);
+	scene.Step(59, 1.0f / 60.0f);
+	CHECK(scene.Translation().y == 0.0f);
+	scene.Step(61, 1.0f / 60.0f);
+	CHECK(scene.Translation().y == 1.0f);
+}
+
 TEST_CASE("Animation: rotations tween along the shorter arc, also past their end")
 {
 	TweenScene scene;

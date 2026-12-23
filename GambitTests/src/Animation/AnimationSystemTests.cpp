@@ -144,7 +144,7 @@ TEST_CASE("Animation: a crossfade during a crossfade starts from the visible pos
 	scene.Play("two", fade);
 	scene.Step(2); // halfway from 5.5 to 3
 	CHECK(scene.Local("A").Translation.x == doctest::Approx(4.25f));
-	REQUIRE(StopLayer(*scene.Scene, scene.Animator, "", 1.0f).HasValue());
+	REQUIRE(StopLayer(*scene.Scene, scene.Animator, 0, 1.0f).HasValue());
 	scene.Step(2);
 	CHECK(scene.Local("A").Translation.x == doctest::Approx(2.125f));
 	scene.Step(2);

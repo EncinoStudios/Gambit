@@ -253,6 +253,77 @@ TEST_CASE("Automation: asset.list and asset.info describe the assets")
 	fixture.Reject("asset.info", J(R"({"asset": "0xZZ"})"), CommandErrorCode::InvalidArguments);
 }
 
+TEST_CASE("Automation: asset.info says what is in a model")
+{
+	AutomationFixture fixture;
+	fixture.CreateProject();
+	const auto models = std::filesystem::path(GB_TEST_ASSETS_DIR) / "Models";
+	Import(fixture, models / "Rig.glb", "Assets/Rig.glb");
+	std::filesystem::copy_file(models / "Rig.ganim", fixture.GetProjectDirectory() / "Assets/Rig.ganim");
+
+	const Json info = fixture.Succeed("asset.info", J(R"({"asset": "Assets/Rig.glb"})"));
+	CHECK(info.at("type") == "Model");
+	CHECK_FALSE(info.contains("loadError"));
+	const Json& content = info.at("content");
+
+	const auto find = [](const Json& list, std::string_view member, std::string_view value) -> const Json& {
+		const auto found = std::ranges::find_if(list, [&](const Json& entry) { return entry.at(member) == value; });
+		REQUIRE(found != list.end());
+		return *found;
+	};
+	const Json& walk = find(content.at("clips"), "name", "walk");
+	CHECK(walk.at("key") == "AnimationClip/walk");
+	CHECK(walk.at("duration") == 1.0);
+	CHECK(walk.at("tracks").get<size_t>() > 0);
+	CHECK(walk.at("problems").empty());
+	REQUIRE(walk.at("events").size() == 2);
+	CHECK(walk.at("events")[0].at("name") == "FootstepL");
+
+	REQUIRE(content.at("skeletons").size() == 1);
+	const Json& skeleton = content.at("skeletons")[0];
+	CHECK(skeleton.at("joints").size() == 21);
+	CHECK(skeleton.at("joints")[0].at("parent").is_null());
+	CHECK(find(skeleton.at("joints"), "name", "Head").at("parent") == "Neck");
+	CHECK(skeleton.at("rootMotionJoint") == "Hips");
+
+	const Json& body = find(content.at("meshes"), "key", "Mesh/Body");
+	CHECK(body.at("skeleton") == skeleton.at("handle"));
+	CHECK(body.at("vertices").get<size_t>() > 0);
+	CHECK(body.at("triangles").get<size_t>() > 0);
+	// About as tall as a person, standing on the ground.
+	CHECK(body.at("bounds").at("min")[1].get<double>() == doctest::Approx(0.0).epsilon(0.1));
+	CHECK(content.at("bounds").at("max")[1].get<double>() > 1.5);
+	CHECK(content.at("bounds").at("max")[1].get<double>() < 2.5);
+
+	REQUIRE(content.at("animators").size() == 1);
+	CHECK(content.at("animators")[0].at("node") == "Armature");
+	CHECK(content.at("animators")[0].at("skeleton") == skeleton.at("handle"));
+	CHECK(content.at("animators")[0].at("clips").size() == content.at("clips").size());
+
+	// The parts by their own handles: the same, and whose they are.
+	const auto part = [&](const Json& entry) {
+		Json arguments = Json::object();
+		arguments["asset"] = entry.at("handle");
+		return fixture.Succeed("asset.info", arguments);
+	};
+	const Json clip = part(walk);
+	CHECK(clip.at("parent") == info.at("handle"));
+	CHECK(clip.at("key") == "AnimationClip/walk");
+	CHECK(clip.at("content").at("duration") == 1.0);
+	CHECK(part(body).at("content").at("bounds") == body.at("bounds"));
+	CHECK(part(skeleton).at("content").at("joints") == skeleton.at("joints"));
+
+	CHECK(fixture.Succeed("asset.list", J(R"({"type": "Model"})")).at("total") == 1);
+	CHECK(fixture.Succeed("asset.list", J(R"({"type": "AnimationClip"})")).at("total") == content.at("clips").size());
+
+	// A file that does not load says why.
+	Import(fixture, WriteNative(fixture, "a/Broken.glb", "glTF?"), "Assets/Broken.glb");
+	const Json broken = fixture.Succeed("asset.info", J(R"({"asset": "Assets/Broken.glb"})"));
+	CHECK_FALSE(broken.contains("content"));
+	CHECK_FALSE(broken.at("loadError").get<std::string>().empty());
+	CHECK(broken.at("dependencies").empty());
+}
+
 TEST_CASE("Automation: prefab.create saves a subtree and prefab.instantiate adds copies")
 {
 	AutomationFixture fixture;

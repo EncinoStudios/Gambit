@@ -6,7 +6,9 @@
 #include "TestUtils/GpuTest.h"
 
 #include "Gambit/Animation/PoseMath.h"
+#include "Gambit/Math/Random.h"
 #include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/MeshUtils.h"
 #include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
@@ -107,8 +109,9 @@ namespace
 		}
 
 		// The reference: the same mesh with every vertex skinned here, drawn as an ordinary mesh. Normals by the
-		// inverse transpose, where the shader uses the cofactor matrix.
-		void DrawSkinnedOnCpu(const std::vector<JointPose>& locals, const glm::mat4& transform)
+		// inverse transpose, where the shader uses the cofactor matrix. `mirrored`: the pose turns the triangles inside
+		// out, so their corners go the other way round.
+		void DrawSkinnedOnCpu(const std::vector<JointPose>& locals, const glm::mat4& transform, bool mirrored = false)
 		{
 			std::vector<glm::mat4> model(locals.size());
 			ComputeModelMatrices(*Rig, locals, model);
@@ -129,6 +132,10 @@ namespace
 					const glm::vec3 tangent = glm::mat3(skin) * glm::vec3(data.Tangents[vertex]);
 					data.Tangents[vertex] = glm::vec4(glm::normalize(tangent), data.Tangents[vertex].w);
 				}
+			}
+			for (size_t corner = 0; mirrored && corner < data.Indices.size(); corner += 3)
+			{
+				std::swap(data.Indices[corner], data.Indices[corner + 1]);
 			}
 			data.Skin.reset();
 			data.Joints.clear();
@@ -198,6 +205,100 @@ TEST_CASE("Animation: GPU skinning draws what skinning on the CPU draws, shadows
 	const Image interpolated = picture.Render(0.5f);
 	picture.DrawSkinnedOnCpu(halfway, transform);
 	CHECK(CountDifferences(interpolated, picture.Render()) <= 20);
+}
+
+TEST_CASE("Animation: a pose that mirrors the character shows its outside" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	std::vector<JointPose> pose = picture.Sample("walk", 0.25);
+	pose[0].Scale.x = -1.0f;
+	const glm::mat4 transform = Place(glm::vec3(0.2f, 0.0f, -0.6f), 1.0f, Turned(glm::vec3(0, 1, 0), 30.0f));
+	picture.DrawSkinned(pose, pose, transform);
+	const Image gpu = picture.Render();
+	picture.DrawSkinnedOnCpu(pose, transform, true);
+	CHECK(CountDifferences(gpu, picture.Render()) <= 20);
+
+	// Mirrored twice it is as it was.
+	const glm::mat4 back = transform * glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 1.0f, 1.0f));
+	picture.DrawSkinned(pose, pose, back);
+	const Image twice = picture.Render();
+	picture.DrawSkinnedOnCpu(pose, back, true);
+	CHECK(CountDifferences(twice, picture.Render()) <= 20);
+}
+
+TEST_CASE("Animation: a skinned mesh without an animator stands in the rest pose" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	// Bound lying on its back, as many exporters do: only the joints put it upright.
+	MeshData data = picture.Body->GetData();
+	const glm::mat4 fall = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	for (size_t vertex = 0; vertex < data.Positions.size(); ++vertex)
+	{
+		data.Positions[vertex] = glm::vec3(fall * glm::vec4(data.Positions[vertex], 1.0f));
+		data.Normals[vertex] = glm::mat3(fall) * data.Normals[vertex];
+	}
+	for (glm::mat4& matrix : data.Skin->InverseBind)
+	{
+		matrix = matrix * glm::inverse(fall);
+	}
+	data.Tangents.clear();
+	const AssetHandle lying(picture.Fixture.NextHandle++);
+	picture.Fixture.Project.Assets.RegisterBuiltinAsset(
+		lying, AssetType::Mesh, "Test/Lying", [data] { return Ref<Asset>(CreateRef<MeshSource>(data)); });
+
+	const glm::mat4 transform = Place(glm::vec3(0.0f, 0.0f, -0.3f));
+	picture.Scene.DrawItems.resize(1);
+	picture.Scene.DrawItems.push_back(MakeDraw(lying, transform, { picture.Paint, picture.Paint }));
+	const Image alone = picture.Render();
+	picture.DrawSkinnedOnCpu(picture.Rig->GetRestPose(), transform);
+	CHECK(CountDifferences(alone, picture.Render()) <= 20);
+}
+
+TEST_CASE("Animation: the bounds of a posed mesh hold every vertex in every pose")
+{
+	AnimationScene scene;
+	const Ref<Skeleton> rig = scene.Project.Assets.GetAsset<Skeleton>(scene.Component().Skeleton);
+	const Ref<MeshSource> body = scene.Project.Assets.GetAsset<MeshSource>(scene.Handle("Mesh/Body"));
+	REQUIRE((rig != nullptr && body != nullptr));
+	const MeshData& data = body->GetData();
+	Random random(7);
+	const auto vector = [&](float low, float high) {
+		return glm::vec3(random.RangeFloat(low, high), random.RangeFloat(low, high), random.RangeFloat(low, high));
+	};
+	for (int round = 0; round < 50; ++round)
+	{
+		std::vector<JointPose> pose = rig->GetRestPose();
+		for (JointPose& joint : pose)
+		{
+			joint.Translation += vector(-0.5f, 0.5f);
+			joint.Rotation = glm::normalize(glm::quat(random.RangeFloat(0.1f, 1.0f), vector(-1.0f, 1.0f)));
+			joint.Scale = vector(-1.5f, 1.5f);
+		}
+		std::vector<glm::mat4> joints(pose.size());
+		ComputeModelMatrices(*rig, pose, joints);
+		for (size_t joint = 0; joint < joints.size(); ++joint)
+		{
+			joints[joint] = joints[joint] * data.Skin->InverseBind[joint];
+		}
+		AABB bounds = MeshUtils::ComputePosedBounds(*data.Skin, joints);
+		const glm::vec3 rounding = 0.0001f * (1.0f + glm::abs(bounds.Min) + glm::abs(bounds.Max));
+		bounds.Min -= rounding;
+		bounds.Max += rounding;
+		size_t outside = 0;
+		for (size_t vertex = 0; vertex < data.Positions.size(); ++vertex)
+		{
+			glm::vec4 position(0.0f);
+			for (int i = 0; i < 4; ++i)
+			{
+				position += data.Weights[vertex][i]
+					* (joints[data.Joints[vertex][i]] * glm::vec4(data.Positions[vertex], 1.0f));
+			}
+			outside += bounds.Contains(glm::vec3(position)) ? 0 : 1;
+		}
+		CHECK(outside == 0);
+	}
 }
 
 TEST_CASE("Animation: the skinned rig matches its golden image" * doctest::test_suite("gpu"))
@@ -322,4 +423,19 @@ TEST_CASE("Animation: extraction gives the poses of the last two ticks and snaps
 	extraction.ResetHistory();
 	scene.Step(1);
 	CHECK(render.Poses[0].Previous == render.Poses[0].Current);
+
+	// The joints of another skeleton do not move here from where those of the last one were, also when there are as
+	// many.
+	const Ref<Skeleton> rig = scene.Project.Assets.GetAsset<Skeleton>(scene.Component().Skeleton);
+	std::vector<SkeletonJoint> joints = rig->GetJoints();
+	joints[0].Rest.Translation.y += 5.0f;
+	const AssetHandle other(0x7001);
+	scene.Project.Assets.RegisterBuiltinAsset(
+		other, AssetType::Skeleton, "Test/Other", [joints] { return Ref<Asset>(CreateRef<Skeleton>(joints)); });
+	scene.Component().Skeleton = other;
+	scene.Step(1);
+	REQUIRE(render.Poses[0].Current.size() == rig->GetJointCount());
+	CHECK(render.Poses[0].Previous == render.Poses[0].Current);
+	scene.Step(1);
+	CHECK(render.Poses[0].Previous.size() == rig->GetJointCount());
 }

@@ -231,19 +231,26 @@ namespace Gambit
 			execution.Log = std::move(run->Log);
 			execution.SkipReason = run->SkipReason;
 			execution.DroppedMessages = run->DroppedFailures;
-			// First, because what a test expects of data that is not there cannot hold.
-			for (const std::string& line : engine->GetDataLoss())
-			{
+			const auto fail = [&execution, &test](std::string text) {
 				if (execution.Failures.size() >= MaxLuaTestMessages)
 				{
 					++execution.DroppedMessages;
-					continue;
+					return;
 				}
 				LuaTestMessage message;
 				message.File = test.Location.File;
 				message.Line = test.Location.Line;
-				message.Message = std::format("the test ran without data that could not be read: {}", line);
+				message.Message = std::move(text);
 				execution.Failures.push_back(std::move(message));
+			};
+			// First, because what a test expects of content that is not there cannot hold.
+			for (const std::string& line : engine->GetDataLoss())
+			{
+				fail(std::format("the test ran without data that could not be read: {}", line));
+			}
+			for (const std::string& problem : world->GetProblems())
+			{
+				fail(std::format("the test ran without content that could not be simulated: {}", problem));
 			}
 			execution.Failures.insert(
 				execution.Failures.end(), std::make_move_iterator(run->Failures.begin()),

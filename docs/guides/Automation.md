@@ -148,7 +148,8 @@ Notes on behaviour that is easy to get wrong:
   components). The copy starts exactly like the scene loaded from its file (`World::BeginSimulation`, D-020): same scene and
   seed, same hashes, in any process, and the same as editor play (both use `EditorContext::CreateSimulationWorld`). Seeds
   are 64-bit unsigned integers (`seed` takes the whole range). Its `warnings` name the data of the scene, and of scenes and
-  prefabs that scripts load during the run, that could not be read (D-097): the run went on without it.
+  prefabs that scripts load during the run, that could not be read (D-097), and content
+  that physics could not simulate (D-113): the run went on without it.
 - `test.run` fails (`failed`, or `not-found` when no test matches) when a test fails, raises or a script does not load,
   and its result carries the data **also then** (`{"ok": false, "error": {...}, "data": {...}}`). `gambit test` (without
   `list` or `run`) is the form for people and CI: a summary, `--junit <file>`, exit code 0, 1 or 2 (wrong options)

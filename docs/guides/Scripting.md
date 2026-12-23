@@ -133,8 +133,8 @@ a file below `Tests/` declares run only in the tests of that file (D-098).
 Input reaches scripts through the same `InputFrame` as a player's: it is read by the next tick. Mouse movement and
 scrolling belong to that one tick; keys, buttons and axes stay until changed.
 
-A test **fails** when an expectation does not hold, it runs out of ticks, it is not deterministic, or a scene or prefab it
-uses holds data that could not be read (D-097); it is an **error** when a script raises (the test, a system, `OnDestroy` or
+A test **fails** when an expectation does not hold, it runs out of ticks, it is not deterministic, a scene or prefab it
+uses holds data that could not be read (D-097), or physics cannot simulate its content (D-113); it is an **error** when a script raises (the test, a system, `OnDestroy` or
 a callback; the report has file, line, tick and traceback). An endless loop is ended by the watchdog (D-064), and a test
 cannot catch its way out of the watchdog, of its `Timeout` or of a `t:Tick` where none can run (a system, a coroutine).
 

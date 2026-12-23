@@ -665,3 +665,11 @@ overflows, and the body would stop, or get a speed that is no number. What pushe
 a wall is glued to several others. A joint therefore belongs to the body of its entity or, when the entity has none, to
 that of the nearest entity above it (the rule that colliders follow, D-105), and `ConnectedEntity` is read the same way.
 Child entities thus carry any number of joints for one body, each with an anchor of its own; `JointBroken` names the child.
+
+**D-113 Content that cannot be simulated fails a test (T13 review, extends D-097 and D-109).** A collider of no size, a body
+without a shape, a joint without its other end or a capacity that overflows was only a line in the log: `sim.run` and
+`gambit test` ended green while a wall was missing. That is the same loss as data that a load leaves out, so it is treated
+alike: `IWorldResource::GetProblems` names it, `sim.run` lists it as warnings and a test fails on it, whatever it checked.
+Overflowing capacities belong here because what Jolt then drops depends on thread timing (D-101). The first 100 problems
+of a world count, each once per entity. A joint whose other end was there and went away, or is disabled, is no problem:
+play does that.

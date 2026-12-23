@@ -20,7 +20,7 @@ namespace Gambit
 {
 	namespace
 	{
-		constexpr size_t MaxProblems = 100;
+		constexpr size_t MaxProblems = 100; // the first ones: later ones are often their consequences
 		constexpr int32_t MaxWorkerThreads = 16;
 		constexpr int32_t AutomaticWorkerLimit = 4;
 		constexpr size_t TempAllocatorBytes = 16 * 1024 * 1024; // beyond it Jolt's fallback allocates
@@ -129,7 +129,7 @@ namespace Gambit
 
 	void PhysicsWorld::Impl::Report(Gambit::World& world, UUID entity, const std::string& problem)
 	{
-		if (!Reported.emplace(entity, problem).second)
+		if (Problems.size() >= MaxProblems || !Reported.emplace(entity, problem).second)
 		{
 			return;
 		}
@@ -139,11 +139,11 @@ namespace Gambit
 			message = std::format("Physics: '{}' ({}): {}", found.GetName(), entity.ToString(), problem);
 		}
 		GB_CORE_ERROR("{}", message);
-		if (Problems.size() >= MaxProblems)
-		{
-			Problems.erase(Problems.begin());
-		}
 		Problems.push_back(std::move(message));
+		if (Problems.size() == MaxProblems)
+		{
+			GB_CORE_ERROR("Physics: further problems of this world are not reported");
+		}
 	}
 
 	std::optional<uint32_t> PhysicsWorld::Impl::FindLayerIndex(std::string_view name) const
@@ -181,6 +181,7 @@ namespace Gambit
 		BodyIds.Reset();
 		ConstraintIds.Reset();
 		CharacterIds.Reset();
+		HeldTo.clear();
 		Failed.clear();
 		Reported.clear();
 		Problems.clear();
@@ -200,6 +201,7 @@ namespace Gambit
 		BodyIds = source.BodyIds;
 		ConstraintIds = source.ConstraintIds;
 		CharacterIds = source.CharacterIds;
+		HeldTo = source.HeldTo;
 		Failed = source.Failed;
 		Reported = source.Reported;
 		Problems = source.Problems;
@@ -412,7 +414,7 @@ namespace Gambit
 		return !id.IsInvalid() && m_Impl->System->GetBodyInterface().IsActive(id);
 	}
 
-	const std::vector<std::string>& PhysicsWorld::GetProblems() const noexcept
+	std::span<const std::string> PhysicsWorld::GetProblems() const noexcept
 	{
 		return m_Impl->Problems;
 	}

@@ -494,6 +494,27 @@ TEST_CASE("Physics: forces have no limit of their own, only the speed they give"
 	}
 }
 
+TEST_CASE("Physics: problems are counted up to a limit and copied with the world")
+{
+	const ScopedLogCapture capture;
+	PhysicsScene scene;
+	for (int index = 0; index < 150; ++index)
+	{
+		scene.Sphere(std::format("Bad{}", index), glm::vec3(0.0f), -1.0f);
+	}
+	scene.Tick(2);
+	CHECK(scene.Scene->GetProblems().size() == 100);
+	CHECK(scene.Scene->GetProblems() == World::Copy(*scene.Scene)->GetProblems());
+	size_t errors = 0;
+	for (const LogEntry& entry : capture.GetEntries())
+	{
+		errors += entry.Level == LogLevel::Error ? 1 : 0;
+	}
+	CHECK(errors == 101); // the last one says that there are more
+	scene.Scene->BeginSimulation(1);
+	CHECK(scene.Scene->GetProblems().empty());
+}
+
 TEST_CASE("Physics: a dynamic body that can only be kinematic is made once, not every tick")
 {
 	const ScopedLogCapture capture;
@@ -750,7 +771,7 @@ TEST_CASE("Physics: hostile content is reported by name and leaves the rest runn
 	dangling.AddComponent<HingeJointComponent>().ConnectedEntity = UUID(99);
 
 	scene.Tick(5);
-	const std::vector<std::string>& problems = scene.Physics().GetProblems();
+	const std::span<const std::string> problems = scene.Physics().GetProblems();
 	const auto reported = [&problems](std::string_view name) {
 		return std::ranges::count_if(problems, [name](const std::string& problem) {
 			return problem.find(std::format("'{}'", name)) != std::string::npos;

@@ -331,13 +331,34 @@ TEST_CASE("Physics: jointed bodies collide again when the last joint between the
 	}
 	SUBCASE("one of the bodies is replaced: its index says nothing about the next one")
 	{
-		const ScopedLogCapture capture; // the fixed joint reports that its other end is gone
 		world.DestroyEntity(pair.First);
 		pair.Scene.Tick();
 		Entity next = Bob(pair.Scene, Position(pair.Second) + glm::vec3(0.2f, 0.0f, 0.0f));
 		CHECK(OverlappingPair::Touch(world));
 		CHECK(next.HasComponent<RigidBodyComponent>());
+		CHECK(world.GetProblems().empty()); // play may destroy the other end of a joint
 	}
+}
+
+TEST_CASE("Physics: a joint waits for a disabled entity and reports one that never had a body")
+{
+	const ScopedLogCapture capture;
+	PhysicsScene scene;
+	Entity hook = scene.Box("Hook", { 0.0f, 5.0f, 0.0f }, { 0.1f, 0.1f, 0.1f }, BodyType::Static);
+	hook.AddComponent<DisabledComponent>();
+	Entity lamp = Bob(scene, { 0.0f, 4.0f, 0.0f });
+	lamp.AddComponent<FixedJointComponent>().ConnectedEntity = hook.GetUUID();
+	scene.Tick(5);
+	CHECK(scene.Physics().GetJointCount() == 0);
+	CHECK(scene.Scene->GetProblems().empty());
+	hook.RemoveComponent<DisabledComponent>();
+	scene.Tick();
+	CHECK(scene.Physics().GetJointCount() == 1);
+
+	lamp.GetComponent<FixedJointComponent>().ConnectedEntity = scene.Add("Bare", glm::vec3(0.0f)).GetUUID();
+	scene.Tick(5);
+	REQUIRE(scene.Scene->GetProblems().size() == 1);
+	CHECK(scene.Scene->GetProblems()[0].find("'Bob'") != std::string::npos);
 }
 
 TEST_CASE("Physics: a body cast along its motion passes through what it is jointed to")

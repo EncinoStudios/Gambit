@@ -432,6 +432,17 @@ namespace Gambit
 		}
 	}
 
+	std::vector<std::string> World::GetProblems() const
+	{
+		std::vector<std::string> problems;
+		for (const auto& [type, resource] : m_Resources)
+		{
+			const std::span<const std::string> own = resource->GetProblems();
+			problems.insert(problems.end(), own.begin(), own.end());
+		}
+		return problems;
+	}
+
 	void World::ClearEvents() noexcept
 	{
 		for (auto& [type, queue] : m_EventQueues)

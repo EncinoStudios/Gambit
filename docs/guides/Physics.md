@@ -1,7 +1,7 @@
 # Physics
 
 Jolt 5.6, deterministic (D-011), one step per tick. Components are the truth (D-100): change them and the simulation
-follows. Decisions: D-100 to D-110.
+follows. Decisions: D-100 to D-115.
 
 ## Bodies and colliders
 
@@ -35,6 +35,12 @@ as the last physics step left them.
 (limits, motor) and `DistanceJoint` connect to `ConnectedEntity` or the world, and break above `BreakForce` /
 `BreakTorque`. Jointed bodies pass through each other unless `CollideConnected` is set. An entity has one joint of each
 kind; child entities without a body carry more for the same body (glue between many chunks).
+
+## When something does not simulate
+
+Content that physics cannot use (a collider of no size, a `RigidBody` without a collider, a joint whose other end does not
+exist, a capacity that is too small) is an error in the log. `sim.run` lists it as warnings and `gambit test` fails the
+test (D-113). A joint whose other end is destroyed or disabled during play just ends.
 
 ## C++ and debugging
 

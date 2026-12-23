@@ -25,5 +25,7 @@ Done:
    axes locked) was replaced every tick; a velocity given to a kinematic body in the tick of a `Transform` edit was lost; a
    copy made before the first tick treated edits differently; a tilted entity tilted its character's capsule.
 
-To do: visibility of problems (`sim.run`, `gambit test`), cost of gathering (10 000 statics: 13 ms per tick, 140 times slower
+2. Problems of physics reach `sim.run` (warnings) and `gambit test` (failure), D-113; both report lists are bounded.
+
+To do: cost of gathering (10 000 statics: 13 ms per tick, 140 times slower
 rays before the first step), sanitizers, copy stress, hostile fields, characters, LuaLS, thin cards.

@@ -165,8 +165,8 @@ namespace Gambit
 		[[nodiscard]] size_t GetCharacterCount() const noexcept;
 		// Whether the entity's body is awake; false without one.
 		[[nodiscard]] bool IsAwake(UUID entity) const;
-		// What could not be simulated and why, each problem of an entity once (also logged); the newest 100.
-		[[nodiscard]] const std::vector<std::string>& GetProblems() const noexcept;
+		// What could not be simulated and why, each problem of an entity once (also logged); the first 100.
+		[[nodiscard]] std::span<const std::string> GetProblems() const noexcept override;
 
 		struct Impl;
 

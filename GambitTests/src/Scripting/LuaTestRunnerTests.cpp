@@ -648,6 +648,30 @@ Test("does not touch it", { Scene = "Scenes/Main.gscene", Run = function(t) t:Ti
 	CHECK(FindTest(report, "does not touch it").Status == LuaTestStatus::Passed);
 }
 
+TEST_CASE("Scripting: a test fails when physics cannot simulate the content it uses")
+{
+	const ScopedLogCapture capture;
+	LuaTestFixture fixture;
+	const LuaTestReport report = fixture.RunSource(R"lua(
+Test("flat", { Run = function(t)
+	t.World:Spawn("Flat", { Transform = {}, BoxCollider = { HalfExtents = Vec3(1, 0, 1) } })
+	t:Tick()
+	t:Expect(true)
+end })
+Test("fine", { Run = function(t)
+	local ball = t.World:Spawn("Ball", { Transform = {}, SphereCollider = {}, RigidBody = {} })
+	t:Tick()
+	t:Expect(ball:Get("Transform").Translation.y < 0)
+end })
+)lua");
+	const LuaTestResult& flat = FindTest(report, "flat");
+	CHECK(flat.Status == LuaTestStatus::Failed);
+	REQUIRE(flat.Messages.size() == 1);
+	CHECK(flat.Messages[0].Line == flat.Line);
+	CHECK(Contains(flat.Messages[0].Message, "content that could not be simulated: Physics: 'Flat'"));
+	CHECK(FindTest(report, "fine").Status == LuaTestStatus::Passed);
+}
+
 TEST_CASE("Scripting: scenes and prefabs that use a component of the tests are read with it in every run")
 {
 	LuaTestFixture fixture;

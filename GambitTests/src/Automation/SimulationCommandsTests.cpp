@@ -252,6 +252,24 @@ TEST_CASE("Automation: sim.run dumps components and honours the simulation rate 
 	CHECK(failed.Message.find("no physics here") != std::string::npos);
 }
 
+TEST_CASE("Automation: sim.run warns of content that physics cannot simulate")
+{
+	const ScopedLogCapture capture;
+	AutomationFixture fixture;
+	fixture.CreateProject();
+	fixture.Create("Fine", J(R"({"components": {"BoxCollider": {}, "Transform": {}}})"));
+	fixture.Create("Flat", J(R"({"components": {"BoxCollider": {"HalfExtents": [1, 0, 1]}, "Transform": {}}})"));
+	fixture.Create("Bodiless", J(R"({"components": {"RigidBody": {}, "Transform": {}}})"));
+	const CommandResult result = fixture.Run("sim.run", J(R"({"ticks": 3})"));
+	REQUIRE(result.Ok);
+	REQUIRE(result.Warnings.size() == 2);
+	const std::string warnings = result.Warnings[0] + result.Warnings[1];
+	CHECK(warnings.find("Physics: 'Flat'") != std::string::npos);
+	CHECK(warnings.find("Physics: 'Bodiless'") != std::string::npos);
+	// Without a tick, too: the bodies are made at the start.
+	CHECK(fixture.Run("sim.run", J(R"({"ticks": 0})")).Warnings.size() == 2);
+}
+
 TEST_CASE("Automation: sim.run checks its arguments and needs a scene")
 {
 	AutomationFixture fixture;

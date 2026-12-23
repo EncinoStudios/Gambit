@@ -335,6 +335,7 @@ namespace Gambit
 		std::map<UUID, CharacterRecord> Characters;
 		std::vector<JointRecord> Joints;         // in the order Jolt holds them
 		std::map<JointKey, size_t> JointIndices; // into Joints
+		std::map<JointKey, UUID> HeldTo;         // the ConnectedEntity that each joint has held to at least once
 		JPH::Ref<JointedPairs> Jointed = new JointedPairs();
 		std::map<PairKey, TouchState> Touching;
 		IndexAllocator BodyIds;

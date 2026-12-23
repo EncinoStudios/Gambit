@@ -73,19 +73,22 @@ namespace Gambit::Commands
 
 			const ScriptEngine* scripts = ScriptEngine::Find(world);
 			std::string problems;
-			std::vector<std::string> lost = scene.DroppedOnLoad;
+			std::vector<std::string> warnings = scene.DroppedOnLoad;
 			if (scripts != nullptr)
 			{
 				data["scriptErrors"] = ScriptErrorsJson(scripts->GetErrors());
 				data["loadedScenes"] = Json(scripts->GetLoadedScenes());
-				std::ranges::copy_if(scripts->GetDataLoss(), std::back_inserter(lost), [&](const std::string& line) {
-					return std::ranges::find(scene.DroppedOnLoad, line) == scene.DroppedOnLoad.end();
-				});
+				std::ranges::copy_if(
+					scripts->GetDataLoss(), std::back_inserter(warnings), [&](const std::string& line) {
+						return std::ranges::find(scene.DroppedOnLoad, line) == scene.DroppedOnLoad.end();
+					});
 				if (!scripts->GetErrors().empty())
 				{
 					problems = std::format(", {} script errors", scripts->GetErrors().size());
 				}
 			}
+
+			std::ranges::move(world.GetProblems(), std::back_inserter(warnings));
 
 			if (!dumped.empty())
 			{
@@ -126,7 +129,7 @@ namespace Gambit::Commands
 			CommandResult result = CommandResult::Success(
 				std::move(data),
 				std::format("Ran {} ticks at {} Hz: state hash {}{}", ticks, hz, HexText(finalHash), problems));
-			result.Warnings = std::move(lost);
+			result.Warnings = std::move(warnings);
 			return result;
 		}
 
@@ -199,7 +202,8 @@ namespace Gambit::Commands
 					"change) "
 					"and returns the state hash, which is the same for the same scene and seed on every run (D-011). "
 					"Data of the scene, and of the scenes and prefabs that scripts loaded, that no registered type can "
-					"read is missing in the simulation: the warnings of the result list it.",
+					"read is missing in the simulation: the warnings of the result list it, and what the simulation "
+					"could not use, such as a collider without a body or a joint whose other end is missing.",
 				.Arguments = { IntegerArg("ticks", "Number of fixed ticks to run (at the project's simulation rate)")
 		                           .WithRange(0, MaxTicks)
 		                           .Require(),

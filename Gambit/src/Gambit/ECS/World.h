@@ -183,6 +183,8 @@ namespace Gambit
 			m_Resources.insert_or_assign(entt::type_index<T>::value(), std::move(resource));
 			return added;
 		}
+		// The problems that the resources report (IWorldResource::GetProblems).
+		[[nodiscard]] std::vector<std::string> GetProblems() const;
 
 		[[nodiscard]] CommandBuffer& GetCommandBuffer() noexcept { return m_CommandBuffer; }
 		[[nodiscard]] SystemScheduler& GetScheduler() noexcept { return m_Scheduler; }

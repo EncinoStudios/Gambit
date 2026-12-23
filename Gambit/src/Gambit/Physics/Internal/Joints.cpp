@@ -152,6 +152,7 @@ namespace Gambit
 		ApplyJointParams(record);
 		System->AddConstraint(record.Constraint);
 		JointIndices.emplace(record.Key, Joints.size());
+		HeldTo.insert_or_assign(record.Key, record.Frame.Connected);
 		Joints.push_back(std::move(record));
 	}
 
@@ -274,6 +275,10 @@ namespace Gambit
 				RemoveJoint(index);
 			}
 		}
+		std::erase_if(HeldTo, [&wanted](const auto& held) {
+			const auto joint = std::ranges::lower_bound(wanted, held.first, {}, &WantedJoint::Key);
+			return joint == wanted.end() || joint->Key != held.first || joint->Frame.Connected != held.second;
+		});
 
 		for (const WantedJoint& joint : wanted)
 		{
@@ -302,6 +307,12 @@ namespace Gambit
 		}
 		if (frame.Connected.IsValid() && !frame.ConnectedBody.IsValid())
 		{
+			// Play that destroys or disables what something hangs from is no mistake in the content.
+			const Entity connected = world.TryGetEntity(frame.Connected);
+			if (HeldTo.contains(key) || (connected && connected.HasComponent<InactiveComponent>()))
+			{
+				return;
+			}
 			Report(world, key.Entity, "a joint's ConnectedEntity is missing or has no body");
 			return;
 		}

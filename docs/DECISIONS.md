@@ -779,32 +779,45 @@ components, read-only fields and the `Tween` component itself are refused. A twe
 is made; one edited into that state is reported like other animation problems (D-113) and dropped. A `Loop` or
 `PingPong` tween never finishes and needs a duration.
 
-**D-128 What a clip holds of an entity (T14 review; extends D-123 to entities).** A clip that moves an entity holds only
+**D-128 What a clip holds of an entity (T14 review; confirmed; extends D-123 to entities).** A clip that moves an entity holds only
 the channels (translation, rotation, scale) it has curves for, and only while a layer with weight plays it; the others
 stay with gameplay, physics and tweens. Blending starts from the value a channel had when it was taken, and the channel
 goes back to that value when nothing holds it any more, at once or at the end of the fade, exactly as a joint goes back to the
 rest pose. To leave an entity where a clip has put it, let the clip end without looping instead of stopping it.
 
-**D-129 No argument of a script is dropped (T14 review).** Lua and sol2 ignore arguments that a function does not take, so
+**D-129 No argument of a script is dropped (T14 review; confirmed).** Lua and sol2 ignore arguments that a function does not take, so
 `Tween(e, path, to, 0, "Linear", { Mode = "Loop" })` ran without its loop. Every function and method of the engine's API now
 refuses more arguments than its documented signature has ("Animation.Tween: takes at most 5 arguments, got 6"); a nil counts as
 not given, and `...` takes any number. The limits are read from the `ApiRegistry`, so a new module gets them by documenting
 its functions and making its types with `ScriptBindingContext::NewType`; the functions of the engine's Lua library check
 themselves. Option tables refuse unknown keys. Lua's own library and functions of scripts behave as Lua does.
 
-**D-130 A preview is not in the scene (T14 review; extends D-125).** In edit mode, entities at joints follow the previewed
+**D-130 A preview is not in the scene (T14 review; confirmed; extends D-125).** In edit mode, entities at joints follow the previewed
 pose with their world transforms only; their `Transform` stays as authored. The previewed `Pose` is state of the edited world but
 of no file, so `World::BeginSimulation` removes the components that files do not store: play from the editor and a run from
 the file start alike.
 
-**D-131 What a glTF file may ask for (T14 review).** Accessors, meshes, skins, nodes and images can be referred to any number of
+**D-131 What a glTF file may ask for (T14 review; confirmed).** Accessors, meshes, skins, nodes and images can be referred to any number of
 times, so a few kilobytes could ask for any amount of memory and time. The importer counts what it decodes against 256 MiB plus
 64 times the size of the file and its buffers, and fails the import when that is spent; files of real tools stay far below. It
 refuses impossible counts, offsets and strides before cgltf reads the file, and nodes nested more than 2048 deep or in a
 circle. A node that a scene lists twice is imported once. Every step of the import takes time in proportion to the file. The
 limits of what a file contains stay as they were: 1024 joints per skeleton (else its meshes are not skinned, with a warning).
 
-**D-132 What an animator costs (T14 review).** A pose is state of the simulation: gameplay reads it, events and root motion
+**D-132 What an animator costs (T14 review; confirmed).** A pose is state of the simulation: gameplay reads it, events and root motion
 come from it and the hash covers it, so it is made in every tick whether a camera sees the character or not, and also when its
 clips stand still. What does not show is not computed: a layer of weight 0 only moves its time. Names of joints are
 looked up once per clip and skeleton. A game that has far more characters than it needs to simulate disables those entities.
+
+**D-133 Errors speak the language of the script (decided for T33; extends D-129).** An argument of a wrong type is reported
+with the names a script author knows from the documentation: function, position, parameter, documented type, and what was
+given ("World:Destroy: argument 1 ('entity') must be an Entity, got a string"). C++ or sol2 type names never reach a script,
+an agent or a log. What is expected comes from the signature in the `ApiRegistry`, like the limits of D-129, so
+the documentation of an argument cannot be wrong without a test noticing. The normal call pays next to nothing.
+
+**D-134 Where anti-aliasing sits (decided for T32; extends D-121, D-058).** `Rendering.AntiAliasing` of the project is the default of every
+scene, `RenderSettings.AntiAliasing` replaces it (with the rest of the component), and a `RenderView` may override both, which
+is how pixel-perfect views (T17) and tests ask for `None`. The default is `SMAA`, in one quality (the reference's `High`): a second one is
+a setting nobody can judge. The pass runs between tonemapping and debug lines, so lines, UI and text stay as they are drawn. A pixel
+without an edge leaves the pass bit for bit as tonemapping made it, in every output format; with `None` the pass and its
+targets do not exist. Golden tests that are about something else render with `None`.

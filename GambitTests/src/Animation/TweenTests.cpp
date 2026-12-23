@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 using namespace Gambit;
@@ -279,6 +280,7 @@ TEST_CASE("Animation: a tween that cannot be is refused where it is made")
 	refuse(Track("Transform.Rotation.x", { 1.0 }), "no part 'x'");
 	refuse(Track("Transform.Rotation", { 0.0, 0.0, 0.0, 0.0 }), "zero quaternions");
 	refuse(Track("Transform.Translation", { 1.0, std::nan(""), 1.0 }), "finite");
+	refuse(Track("Transform.Translation", { 1.0, 1e300, 1.0 }), "too large");
 	refuse(Track("Transform.Translation", { 1.0, 1.0, 1.0 }, -1.0f), "not negative");
 	TweenTrack forever = Track("Transform.Translation", { 1.0, 1.0, 1.0 }, 0.0f);
 	forever.Mode = TweenMode::Loop;
@@ -325,4 +327,51 @@ TEST_CASE("Animation: tweens stand still in edit mode, and a copied world goes o
 		CHECK(copy->ComputeStateHash() == scene.Scene->ComputeStateHash());
 	}
 	CHECK(scene.Translation() == glm::vec3(4.0f, 8.0f, 0.0f));
+}
+
+TEST_CASE("Animation: rotations of a tween need not have unit length")
+{
+	for (const double length : { 1e-30, 0.5, 1e30 })
+	{
+		TweenScene scene;
+		REQUIRE(AddTween(scene.Box, Track("Transform.Rotation", { 0.0, length, 0.0, length }, 0.25f)).HasValue());
+		scene.Step(1);
+		CHECK(SameRotation(
+			scene.Box.GetComponent<TransformComponent>().Rotation, Turned(glm::vec3(0.0f, 1.0f, 0.0f), 90.0f)));
+	}
+}
+
+TEST_CASE("Animation: any number in a tween leaves a value that can be used")
+{
+	constexpr float Max = std::numeric_limits<float>::max();
+	TweenScene scene;
+	for (const double number : { 1e-30, 1e-3, 1.0, 1e18, static_cast<double>(Max), -static_cast<double>(Max) })
+	{
+		for (const TweenMode mode : { TweenMode::Once, TweenMode::Loop, TweenMode::PingPong })
+		{
+			for (const double elapsed : { 0.0, 1e9, 1e300 })
+			{
+				CAPTURE(number);
+				CAPTURE(elapsed);
+				TweenTrack move = Track("Transform.Translation", { number, -number, 1.0 }, 0.3f);
+				move.From = { -number, number, 0.0 };
+				move.Easing = TweenEasing::BackInOut; // overshoots
+				move.Mode = mode;
+				move.Elapsed = elapsed;
+				REQUIRE(AddTween(scene.Box, move).HasValue());
+				TweenTrack turn = Track("Transform.Rotation", { number, 0.0, 0.0, 1.0 }, 0.3f);
+				turn.Easing = TweenEasing::BackInOut;
+				turn.Mode = mode;
+				turn.Elapsed = elapsed;
+				REQUIRE(AddTween(scene.Box, turn).HasValue());
+				scene.Step(1);
+				const TransformComponent& box = scene.Box.GetComponent<TransformComponent>();
+				for (int axis = 0; axis < 3; ++axis)
+				{
+					CHECK(std::isfinite(box.Translation[axis]));
+				}
+				CHECK(glm::length(box.Rotation) == doctest::Approx(1.0f));
+			}
+		}
+	}
 }

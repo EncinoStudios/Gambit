@@ -38,7 +38,9 @@ def find_virtual_display() -> list[str]:
     if common.host_os() != "linux" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         return []
     xvfb_run = shutil.which("xvfb-run")
-    return [xvfb_run, "-a", "-s", "-screen 0 1280x720x24"] if xvfb_run else []
+    # Without -noreset the server starts over when its last client leaves, and refuses the next one meanwhile: the test
+    # that opens a window right after another closed its own then fails now and then.
+    return [xvfb_run, "-a", "-s", "-screen 0 1280x720x24 -noreset"] if xvfb_run else []
 
 
 def run_doctest(arguments: argparse.Namespace, env: dict[str, str]) -> tuple[bool, str]:

@@ -4,6 +4,7 @@
 
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Renderer/Internal/GltfBudget.h"
 #include "Gambit/Renderer/Internal/GltfRig.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshUtils.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <limits>
 #include <numeric>
+#include <set>
 
 namespace Gambit
 {
@@ -60,7 +62,12 @@ namespace Gambit
 		{
 			const VFS& Vfs;
 			std::string Failure; // why the last read failed
+			std::set<std::string> Files{};
+			size_t RepeatedBytes = 0;
 		};
+
+		// Buffers that name one file again and again make copies of it.
+		constexpr size_t MaxRepeatedBytes = size_t{ 256 } << 20;
 
 		cgltf_result ReadFile(
 			const cgltf_memory_options*, const cgltf_file_options* options, const char* path, cgltf_size* size,
@@ -84,6 +91,15 @@ namespace Gambit
 				reader.Failure =
 					std::format("'{}' has {} bytes, the glTF file expects {}", *normalized, bytes->Size(), *size);
 				return cgltf_result_data_too_short;
+			}
+			if (!reader.Files.insert(*normalized).second)
+			{
+				reader.RepeatedBytes += bytes->Size();
+				if (reader.RepeatedBytes > MaxRepeatedBytes)
+				{
+					reader.Failure = std::format("'{}' is the file of too many buffers", *normalized);
+					return cgltf_result_out_of_memory;
+				}
 			}
 			void* copy = std::malloc(std::max<size_t>(bytes->Size(), 1));
 			if (copy == nullptr)
@@ -184,6 +200,49 @@ namespace Gambit
 			return bytes;
 		}
 
+		// cgltf_validate computes with the counts and offsets of the file unchecked (huge ones overflow, and it then
+		// reads far outside the buffers) and reads sparse indices before it has looked at their buffer views; its
+		// search for cycles takes time that grows with the depth of the hierarchy. This has to be right before it is
+		// called.
+		Result<void> CheckSizes(const cgltf_data& data)
+		{
+			constexpr cgltf_size MaxBytes = cgltf_size{ 1 } << 40;
+			constexpr cgltf_size MaxCount = std::numeric_limits<uint32_t>::max();
+			constexpr cgltf_size MaxStride = 1 << 16;
+			for (const cgltf_buffer_view& view : std::span(data.buffer_views, data.buffer_views_count))
+			{
+				if (view.offset > MaxBytes || view.size > MaxBytes
+				    || (view.buffer != nullptr && view.offset + view.size > view.buffer->size))
+				{
+					return Error("a buffer view reaches beyond its buffer");
+				}
+			}
+			for (const cgltf_accessor& accessor : std::span(data.accessors, data.accessors_count))
+			{
+				const cgltf_accessor_sparse& sparse = accessor.sparse;
+				if (accessor.count > MaxCount || accessor.offset > MaxBytes || accessor.stride > MaxStride
+				    || (accessor.is_sparse
+				        && (sparse.count > accessor.count || sparse.indices_byte_offset > MaxBytes
+				            || sparse.values_byte_offset > MaxBytes)))
+				{
+					return Error("an accessor has an impossible count, offset or stride");
+				}
+			}
+			constexpr size_t MaxDepth = 2048;
+			for (const cgltf_node& node : std::span(data.nodes, data.nodes_count))
+			{
+				size_t depth = 0;
+				for (const cgltf_node* above = node.parent; above != nullptr; above = above->parent)
+				{
+					if (++depth > MaxDepth)
+					{
+						return Error::Format("the nodes are nested more than {} deep, or in a circle", MaxDepth);
+					}
+				}
+			}
+			return {};
+		}
+
 		struct TextureUse
 		{
 			bool Srgb = false;
@@ -195,7 +254,7 @@ namespace Gambit
 		{
 		public:
 			GltfImport(const AssetLoadContext& context, cgltf_data& data)
-				: m_Context(context), m_Data(data)
+				: m_Context(context), m_Data(data), m_Budget(data)
 			{}
 
 			[[nodiscard]] Result<Ref<Asset>> Run()
@@ -204,7 +263,7 @@ namespace Gambit
 				CollectTextureUses();
 				m_TextureKeys = MakeKeys("Texture", CollectTextureNames());
 				ImportMaterials();
-				Internal::GltfRig rig(m_Context, m_Data, ImportNodes());
+				Internal::GltfRig rig(m_Context, m_Data, m_Budget, ImportNodes());
 				if (Result<void> built = rig.Build(); !built)
 				{
 					return built.GetError();
@@ -406,6 +465,12 @@ namespace Gambit
 				{
 					return handle;
 				}
+				// Every texture holds a copy of its image.
+				if (!m_UsedImages.insert(image).second && !m_Budget.Spend(1, image->GetPixels().size()))
+				{
+					Warn(std::format("texture {} is ignored: too many textures share its large image", index));
+					return handle;
+				}
 				TextureImportSettings settings;
 				settings.Srgb = srgb;
 				if (const cgltf_sampler* sampler = texture.sampler; sampler != nullptr)
@@ -589,6 +654,14 @@ namespace Gambit
 				const std::vector<std::string> keys = MakeKeys("Mesh", names);
 				const std::vector<Internal::SceneNode>& scene = rig.GetScene();
 				std::vector<AssetHandle> meshOfNode(scene.size());
+				std::vector<std::vector<uint32_t>> nodesOfMesh(m_Data.meshes_count);
+				for (uint32_t node = 0; node < scene.size(); ++node)
+				{
+					if (scene[node].Gltf->mesh != nullptr)
+					{
+						nodesOfMesh[cgltf_mesh_index(&m_Data, scene[node].Gltf->mesh)].push_back(node);
+					}
+				}
 				for (size_t index = 0; index < m_Data.meshes_count; ++index)
 				{
 					Result<std::optional<MeshData>> mesh = ConvertMesh(m_Data.meshes[index], index);
@@ -601,22 +674,29 @@ namespace Gambit
 						continue;
 					}
 					std::vector<const cgltf_skin*> skins; // distinct, in node order
-					for (const Internal::SceneNode& node : scene)
+					std::map<const cgltf_skin*, size_t> variantOfSkin;
+					for (const uint32_t node : nodesOfMesh[index])
 					{
-						if (node.Gltf->mesh == &m_Data.meshes[index] && rig.FindSkin(node.Gltf->skin) != nullptr
-						    && std::ranges::find(skins, node.Gltf->skin) == skins.end())
+						const cgltf_skin* skin = scene[node].Gltf->skin;
+						if (rig.FindSkin(skin) != nullptr && variantOfSkin.try_emplace(skin, skins.size()).second)
 						{
-							skins.push_back(node.Gltf->skin);
+							skins.push_back(skin);
 						}
 					}
 					if (!skins.empty() && (*mesh)->Joints.empty())
 					{
 						Warn(std::format("mesh {} has a skin but no joints and weights; it is not skinned", index));
 						skins.clear();
+						variantOfSkin.clear();
 					}
 					std::vector<AssetHandle> variants;
 					for (size_t variant = 0; variant < std::max<size_t>(skins.size(), 1); ++variant)
 					{
+						const size_t copied = variant == 0 ? 0 : (*mesh)->GetVertexCount();
+						if (Result<void> spent = m_Budget.Spend(copied, VertexSize(**mesh)); !spent)
+						{
+							return spent.GetError();
+						}
 						MeshData data = **mesh;
 						std::string key = keys[index];
 						if (!skins.empty())
@@ -638,16 +718,11 @@ namespace Gambit
 						variants.push_back(handle);
 						m_Meshes.push_back({ handle, CreateRef<MeshSource>(std::move(data)) });
 					}
-					for (size_t node = 0; node < scene.size(); ++node)
+					for (const uint32_t node : nodesOfMesh[index])
 					{
-						if (scene[node].Gltf->mesh != &m_Data.meshes[index])
-						{
-							continue;
-						}
 						// Without a skin of its own a node draws the mesh rigidly: any variant will do.
-						const auto found = std::ranges::find(skins, scene[node].Gltf->skin);
-						meshOfNode[node] =
-							variants[found != skins.end() ? static_cast<size_t>(found - skins.begin()) : 0];
+						const auto found = variantOfSkin.find(scene[node].Gltf->skin);
+						meshOfNode[node] = variants[found != variantOfSkin.end() ? found->second : 0];
 					}
 				}
 				return meshOfNode;
@@ -774,8 +849,7 @@ namespace Gambit
 			}
 
 			template<typename T, size_t Components>
-			static Result<std::vector<T>>
-			ReadFloats(const cgltf_accessor& accessor, size_t vertexCount, std::string_view what)
+			Result<std::vector<T>> ReadFloats(const cgltf_accessor& accessor, size_t vertexCount, std::string_view what)
 			{
 				const size_t components = cgltf_num_components(accessor.type);
 				if (components != Components)
@@ -785,6 +859,10 @@ namespace Gambit
 				if (accessor.count != vertexCount)
 				{
 					return Error::Format("{} has {} elements for {} vertices", what, accessor.count, vertexCount);
+				}
+				if (Result<void> spent = m_Budget.Spend(vertexCount, sizeof(T)); !spent)
+				{
+					return spent.GetError();
 				}
 				std::vector<T> values(vertexCount);
 				if (vertexCount != 0
@@ -881,6 +959,15 @@ namespace Gambit
 					return gathered.GetError();
 				}
 
+				// Three indices per index of a strip or fan; without normals every corner becomes a vertex of its own.
+				const size_t corners = (primitive.indices != nullptr ? primitive.indices->count : vertexCount)
+					* (primitive.type == cgltf_primitive_type_triangles ? 1 : 3);
+				const size_t cornerSize =
+					sizeof(uint32_t) + (mesh.Normals.empty() || mesh.Tangents.empty() ? VertexSize(mesh) : 0);
+				if (Result<void> spent = m_Budget.Spend(corners, cornerSize); !spent)
+				{
+					return spent.GetError();
+				}
 				std::vector<uint32_t> indices;
 				if (primitive.indices != nullptr)
 				{
@@ -1017,6 +1104,14 @@ namespace Gambit
 				return {};
 			}
 
+			// The bytes of one vertex of the mesh, with a normal and a tangent.
+			static size_t VertexSize(const MeshData& mesh)
+			{
+				return sizeof(glm::vec3) * 2 + sizeof(glm::vec4) + (mesh.UV0.empty() ? 0 : sizeof(glm::vec2))
+					+ (mesh.UV1.empty() ? 0 : sizeof(glm::vec2)) + (mesh.Colors.empty() ? 0 : sizeof(glm::vec4))
+					+ (mesh.Joints.empty() ? 0 : sizeof(glm::u16vec4) + sizeof(glm::vec4));
+			}
+
 			template<typename T>
 			static Result<void> Assign(std::vector<T>& target, Result<std::vector<T>> values)
 			{
@@ -1028,7 +1123,7 @@ namespace Gambit
 				return {};
 			}
 
-			static Result<void> ReadColors(
+			Result<void> ReadColors(
 				const cgltf_accessor& accessor, size_t vertexCount, std::string_view what,
 				std::vector<glm::vec4>& colors)
 			{
@@ -1041,6 +1136,10 @@ namespace Gambit
 				{
 					return rgb.GetError();
 				}
+				if (Result<void> spent = m_Budget.Spend(vertexCount, sizeof(glm::vec4)); !spent)
+				{
+					return spent;
+				}
 				colors.resize(vertexCount);
 				for (size_t index = 0; index < vertexCount; ++index)
 				{
@@ -1049,13 +1148,17 @@ namespace Gambit
 				return {};
 			}
 
-			static Result<void> ReadJoints(
+			Result<void> ReadJoints(
 				const cgltf_accessor& accessor, size_t vertexCount, std::string_view what,
 				std::vector<glm::u16vec4>& joints)
 			{
 				if (accessor.type != cgltf_type_vec4 || accessor.count != vertexCount)
 				{
 					return Error::Format("{} must be a VEC4 per vertex", what);
+				}
+				if (Result<void> spent = m_Budget.Spend(vertexCount, sizeof(glm::u16vec4)); !spent)
+				{
+					return spent;
 				}
 				joints.resize(vertexCount);
 				for (size_t index = 0; index < vertexCount; ++index)
@@ -1086,7 +1189,18 @@ namespace Gambit
 					m_Data.scene != nullptr ? m_Data.scene : (m_Data.scenes_count != 0 ? &m_Data.scenes[0] : nullptr);
 				if (scene != nullptr)
 				{
-					roots.assign(scene->nodes, scene->nodes + scene->nodes_count);
+					std::set<const cgltf_node*> listed;
+					for (cgltf_node* root : std::span(scene->nodes, scene->nodes_count))
+					{
+						if (listed.insert(root).second)
+						{
+							roots.push_back(root);
+						}
+					}
+					if (roots.size() != scene->nodes_count)
+					{
+						Warn("the scene lists a node more than once; it is imported once");
+					}
 				}
 				else
 				{
@@ -1210,9 +1324,11 @@ namespace Gambit
 
 			const AssetLoadContext& m_Context;
 			cgltf_data& m_Data;
+			Internal::GltfBudget m_Budget;
 			std::vector<TextureUse> m_TextureUses;
 			std::vector<std::string> m_TextureKeys;
 			std::map<size_t, std::optional<Image>> m_Images;
+			std::set<const Image*> m_UsedImages;
 			std::map<std::pair<size_t, bool>, AssetHandle> m_TextureHandles;
 			std::vector<AssetHandle> m_MaterialHandles;
 			std::vector<SubAssetRef> m_Textures;
@@ -1258,6 +1374,10 @@ namespace Gambit
 			return Error::Format(
 				"cannot load the buffers: {}{}", Describe(loaded),
 				reader.Failure.empty() ? "" : " (" + reader.Failure + ")");
+		}
+		if (Result<void> sizes = CheckSizes(*data); !sizes)
+		{
+			return Error::Format("the glTF data is inconsistent: {}", sizes.GetError().Message);
 		}
 		if (const cgltf_result valid = cgltf_validate(data.get()); valid != cgltf_result_success)
 		{

@@ -267,7 +267,8 @@ TEST_CASE("Automation: asset.info says what is in a model")
 	const Json& content = info.at("content");
 
 	const auto find = [](const Json& list, std::string_view member, std::string_view value) -> const Json& {
-		const auto found = std::ranges::find_if(list, [&](const Json& entry) { return entry.at(member) == value; });
+		const auto found =
+			std::ranges::find_if(list, [&](const Json& entry) { return entry.at(member).get<std::string>() == value; });
 		REQUIRE(found != list.end());
 		return *found;
 	};

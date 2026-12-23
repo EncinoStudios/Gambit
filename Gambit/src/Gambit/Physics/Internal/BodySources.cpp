@@ -166,9 +166,9 @@ namespace Gambit
 		}
 		// The nodes are there: an entity that goes takes those below it along, which carry what was compared above.
 		// Only one that has lost its children to another parent may be gone.
-		const auto& relationships = *registry.storage<RelationshipComponent>();
+		const auto* relationships = registry.storage<RelationshipComponent>(); // null in a world without entities
 		return std::ranges::all_of(m_Nodes, [&](const Node& node) {
-			return registry.valid(node.Handle) && relationships.get(node.Handle).Parent == node.ParentID;
+			return registry.valid(node.Handle) && relationships->get(node.Handle).Parent == node.ParentID;
 		});
 	}
 

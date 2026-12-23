@@ -21,6 +21,7 @@ namespace Gambit
 		m_Animators.clear();
 		m_Problems.clear();
 		m_Reported.clear();
+		m_Bindings.clear();
 		AnimatedTick = 0;
 		Previewing = false;
 		Initialized = false;
@@ -48,5 +49,16 @@ namespace Gambit
 		{
 			state.Overrides.clear();
 		}
+	}
+
+	const std::vector<JointBinding>&
+	AnimationWorld::GetJointBindings(const Ref<AnimationClip>& clip, const Ref<Skeleton>& skeleton)
+	{
+		BoundJoints& bound = m_Bindings[{ clip->GetHandle(), skeleton->GetHandle() }];
+		if (bound.Clip.lock() != clip || bound.Rig.lock() != skeleton)
+		{
+			bound = { clip, skeleton, BindJoints(*clip, *skeleton, skeleton->GetHandle()) };
+		}
+		return bound.Bindings;
 	}
 }

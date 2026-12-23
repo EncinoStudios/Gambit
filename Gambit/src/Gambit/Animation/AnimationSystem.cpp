@@ -330,7 +330,7 @@ namespace Gambit
 				}
 				if (rig.Skin != nullptr)
 				{
-					bound.Bindings = BindJoints(clip, *rig.Skin, rig.Skin->GetHandle());
+					bound.Bindings = animation.GetJointBindings(bound.Clip, rig.Skin);
 				}
 				for (size_t index = 0; index < clip.GetTracks().size(); ++index)
 				{
@@ -467,6 +467,11 @@ namespace Gambit
 					Advance(
 						world, animation, layer, rig, clips, *record, deltaTime, weight, sample,
 						additive ? nullptr : rootMotion, layerStep);
+				}
+
+				if (weight <= 0.0f)
+				{
+					return; // time went on; nothing of it shows
 				}
 
 				// What the layer shows now.

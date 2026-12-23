@@ -125,9 +125,13 @@ namespace
 					skin += data.Weights[vertex][i] * (model[joint] * data.Skin->InverseBind[joint]);
 				}
 				data.Positions[vertex] = glm::vec3(skin * glm::vec4(data.Positions[vertex], 1.0f));
-				data.Normals[vertex] =
-					glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin))) * data.Normals[vertex]);
-				if (!data.Tangents.empty())
+				// Where nothing is left of a triangle its normals are not seen.
+				if (glm::determinant(glm::mat3(skin)) != 0.0f)
+				{
+					data.Normals[vertex] =
+						glm::normalize(glm::transpose(glm::inverse(glm::mat3(skin))) * data.Normals[vertex]);
+				}
+				if (!data.Tangents.empty() && glm::determinant(glm::mat3(skin)) != 0.0f)
 				{
 					const glm::vec3 tangent = glm::mat3(skin) * glm::vec3(data.Tangents[vertex]);
 					data.Tangents[vertex] = glm::vec4(glm::normalize(tangent), data.Tangents[vertex].w);
@@ -225,6 +229,25 @@ TEST_CASE("Animation: a pose that mirrors the character shows its outside" * doc
 	const Image twice = picture.Render();
 	picture.DrawSkinnedOnCpu(pose, back, true);
 	CHECK(CountDifferences(twice, picture.Render()) <= 20);
+}
+
+TEST_CASE("Animation: a limb scaled to nothing is gone, and the rest is as it was" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RigPicture picture(device);
+	const glm::mat4 transform = Place(glm::vec3(0.0f, 0.0f, -0.3f));
+	std::vector<JointPose> pose = picture.Sample("wave", 0.5);
+	picture.DrawSkinned(pose, pose, transform);
+	const Image whole = picture.Render();
+	for (const char* joint : { "Head", "LowerArm.R" })
+	{
+		pose[*picture.Rig->FindJoint(joint)].Scale = glm::vec3(0.0f);
+	}
+	picture.DrawSkinned(pose, pose, transform);
+	const Image gpu = picture.Render();
+	picture.DrawSkinnedOnCpu(pose, transform);
+	CHECK(CountDifferences(gpu, picture.Render()) <= 20);
+	CHECK(CountDifferences(gpu, whole) > 200);
 }
 
 TEST_CASE("Animation: a skinned mesh without an animator stands in the rest pose" * doctest::test_suite("gpu"))

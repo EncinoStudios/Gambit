@@ -796,3 +796,15 @@ themselves. Option tables refuse unknown keys. Lua's own library and functions o
 pose with their world transforms only; their `Transform` stays as authored. The previewed `Pose` is state of the edited world but
 of no file, so `World::BeginSimulation` removes the components that files do not store: play from the editor and a run from
 the file start alike.
+
+**D-131 What a glTF file may ask for (T14 review).** Accessors, meshes, skins, nodes and images can be referred to any number of
+times, so a few kilobytes could ask for any amount of memory and time. The importer counts what it decodes against 256 MiB plus
+64 times the size of the file and its buffers, and fails the import when that is spent; files of real tools stay far below. It
+refuses impossible counts, offsets and strides before cgltf reads the file, and nodes nested more than 2048 deep or in a
+circle. A node that a scene lists twice is imported once. Every step of the import takes time in proportion to the file. The
+limits of what a file contains stay as they were: 1024 joints per skeleton (else its meshes are not skinned, with a warning).
+
+**D-132 What an animator costs (T14 review).** A pose is state of the simulation: gameplay reads it, events and root motion
+come from it and the hash covers it, so it is made in every tick whether a camera sees the character or not, and also when its
+clips stand still. What does not show is not computed: a layer of weight 0 only moves its time. Names of joints are
+looked up once per clip and skeleton. A game that has far more characters than it needs to simulate disables those entities.

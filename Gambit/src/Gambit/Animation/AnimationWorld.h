@@ -7,9 +7,11 @@
 #include "Gambit/ECS/WorldResource.h"
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Gambit
@@ -91,6 +93,10 @@ namespace Gambit
 		void Keep(std::span<const UUID> animators);
 		// Drops the overrides no animator took up in their tick: those of disabled ones.
 		void DropOverrides();
+		// BindJoints, remembered: names are looked up once for a clip and a skeleton and not in every tick of every
+		// animator. A reloaded asset is bound anew.
+		[[nodiscard]] const std::vector<JointBinding>&
+		GetJointBindings(const Ref<AnimationClip>& clip, const Ref<Skeleton>& skeleton);
 
 		// The tick whose Animation phase has run; overrides made later in that tick change the pose at once.
 		uint64_t AnimatedTick = 0;
@@ -100,9 +106,17 @@ namespace Gambit
 		bool Initialized = false;
 
 	private:
+		struct BoundJoints
+		{
+			std::weak_ptr<AnimationClip> Clip;
+			std::weak_ptr<Skeleton> Rig;
+			std::vector<JointBinding> Bindings;
+		};
+
 		AssetManager* m_Assets = nullptr;
 		std::map<UUID, AnimatorState> m_Animators;
 		std::vector<std::string> m_Problems;
 		std::set<std::string, std::less<>> m_Reported;
+		std::map<std::pair<UUID, UUID>, BoundJoints> m_Bindings; // by clip and skeleton
 	};
 }

@@ -8,8 +8,6 @@ namespace Gambit::Internal
 {
 	namespace
 	{
-		constexpr size_t MaxAccessorNumbers = 16'000'000;
-
 		std::string_view NameOf(const char* name)
 		{
 			return name != nullptr ? std::string_view(name) : std::string_view();
@@ -44,7 +42,7 @@ namespace Gambit::Internal
 		return unique;
 	}
 
-	Result<std::vector<float>> ReadAccessor(const cgltf_accessor* accessor, size_t components)
+	Result<std::vector<float>> ReadAccessor(const cgltf_accessor* accessor, size_t components, GltfBudget& budget)
 	{
 		if (accessor == nullptr)
 		{
@@ -55,9 +53,9 @@ namespace Gambit::Internal
 			return Error::Format(
 				"an accessor has {} components, {} expected", cgltf_num_components(accessor->type), components);
 		}
-		if (accessor->count > MaxAccessorNumbers / components)
+		if (Result<void> spent = budget.Spend(accessor->count, components * sizeof(float)); !spent)
 		{
-			return Error::Format("an accessor has too many elements ({})", accessor->count);
+			return spent.GetError();
 		}
 		std::vector<float> values(accessor->count * components);
 		if (!values.empty() && cgltf_accessor_unpack_floats(accessor, values.data(), values.size()) != values.size())
@@ -71,8 +69,9 @@ namespace Gambit::Internal
 		return values;
 	}
 
-	GltfRig::GltfRig(const AssetLoadContext& context, const cgltf_data& data, std::vector<SceneNode> scene)
-		: m_Context(context), m_Data(data), m_Scene(std::move(scene))
+	GltfRig::GltfRig(
+		const AssetLoadContext& context, const cgltf_data& data, GltfBudget& budget, std::vector<SceneNode> scene)
+		: m_Context(context), m_Data(data), m_Budget(budget), m_Scene(std::move(scene))
 	{
 		for (uint32_t index = 0; index < m_Scene.size(); ++index)
 		{
@@ -134,91 +133,151 @@ namespace Gambit::Internal
 		return joints;
 	}
 
-	void GltfRig::ComputeClosure(Group& group) const
+	// Puts the skins whose skeletons would share a node, or an entity, into one group. The joints of a group are the
+	// joints of its skins and every node from them up to the anchor, the lowest node that is above all of them and may
+	// be an entity. A group takes what it finds on the way: the time is proportional to the file, whatever refers to
+	// what.
+	void GltfRig::GroupSkins(const std::map<size_t, std::vector<uint32_t>>& skins)
 	{
 		const auto parentOf = [this](int32_t node) { return m_Scene[static_cast<size_t>(node)].Node.Parent; };
-		// The deepest node above every joint: the lowest common ancestor of their parents. Scene indices are in
-		// pre-order, so an ancestor has a smaller index than its descendants.
-		int32_t anchor = parentOf(static_cast<int32_t>(group.Joints.front()));
-		for (const uint32_t joint : group.Joints)
+		// Scene indices are in pre-order: the nodes below `node` are those from it to `last`.
+		std::vector<int32_t> last(m_Scene.size());
+		for (size_t node = m_Scene.size(); node-- > 0;)
 		{
-			int32_t other = parentOf(static_cast<int32_t>(joint));
-			while (other != anchor)
+			last[node] = std::max(last[node], static_cast<int32_t>(node));
+			if (const int32_t parent = m_Scene[node].Node.Parent; parent >= 0)
 			{
-				if (other > anchor)
-				{
-					other = parentOf(other);
-				}
-				else
-				{
-					anchor = parentOf(anchor);
-				}
+				last[static_cast<size_t>(parent)] = std::max(last[static_cast<size_t>(parent)], last[node]);
 			}
 		}
-		// Joints are no entities, and a node that a clip moves above the joints belongs to the pose too (the armature
-		// of a root motion): both are skeleton joints, and the entity is further up.
-		while (anchor >= 0 && (m_IsJoint[static_cast<size_t>(anchor)] || m_Animated[static_cast<size_t>(anchor)]))
-		{
-			anchor = parentOf(anchor);
-		}
-		std::set<uint32_t> closure;
-		for (const uint32_t joint : group.Joints)
-		{
-			for (int32_t node = static_cast<int32_t>(joint); node != anchor; node = parentOf(node))
+		// The lowest node, from `node` upwards, that `other` is or is below and that may be an entity. Joints are no
+		// entities, and a node that a clip moves above the joints belongs to the pose too (the armature of a root
+		// motion): the entity is further up.
+		const auto findEntity = [&](int32_t node, int32_t other) {
+			while (node >= 0
+			       && (node > other || last[static_cast<size_t>(node)] < other || m_IsJoint[static_cast<size_t>(node)]
+			           || m_Animated[static_cast<size_t>(node)]))
 			{
-				if (!closure.insert(static_cast<uint32_t>(node)).second)
-				{
-					break;
-				}
+				node = parentOf(node);
 			}
-		}
-		group.Anchor = anchor;
-		group.Closure.assign(closure.begin(), closure.end());
-	}
-
-	void GltfRig::GroupSkins(std::map<size_t, std::vector<uint32_t>> skins)
-	{
-		for (auto& [skin, joints] : skins)
-		{
-			Group group;
-			group.Skins = { skin };
-			group.Joints = joints;
-			std::ranges::sort(group.Joints);
-			group.Joints.erase(std::ranges::unique(group.Joints).begin(), group.Joints.end());
-			ComputeClosure(group);
-			m_Groups.push_back(std::move(group));
-		}
-		// Skins whose skeletons would share a node, or an entity, are one skeleton.
-		const auto touches = [](const Group& a, const Group& b) {
-			const auto contains = [](const Group& group, int32_t node) {
-				return node >= 0 && std::ranges::binary_search(group.Closure, static_cast<uint32_t>(node));
-			};
-			return a.Anchor == b.Anchor || contains(a, b.Anchor) || contains(b, a.Anchor)
-				|| std::ranges::any_of(
-					   a.Closure, [&](uint32_t node) { return std::ranges::binary_search(b.Closure, node); });
+			return node;
 		};
-		for (bool merged = true; merged;)
+
+		struct Draft
 		{
-			merged = false;
-			for (size_t a = 0; a < m_Groups.size() && !merged; ++a)
+			int32_t MergedInto = -1;
+			int32_t Anchor = -1;
+		};
+		std::vector<Draft> drafts;
+		std::vector<int32_t> owner(m_Scene.size(), -1); // the draft a node is a joint of
+		std::map<int32_t, int32_t> draftOfAnchor;
+		std::vector<std::pair<int32_t, int32_t>> pending; // drafts that touch
+		const auto find = [&](int32_t draft) {
+			while (drafts[static_cast<size_t>(draft)].MergedInto >= 0)
 			{
-				for (size_t b = a + 1; b < m_Groups.size() && !merged; ++b)
+				const int32_t next = drafts[static_cast<size_t>(draft)].MergedInto;
+				if (const int32_t after = drafts[static_cast<size_t>(next)].MergedInto; after >= 0)
 				{
-					if (!touches(m_Groups[a], m_Groups[b]))
-					{
-						continue;
-					}
-					Group& into = m_Groups[a];
-					Group& from = m_Groups[b];
-					into.Skins.insert(into.Skins.end(), from.Skins.begin(), from.Skins.end());
-					std::ranges::sort(into.Skins);
-					into.Joints.insert(into.Joints.end(), from.Joints.begin(), from.Joints.end());
-					std::ranges::sort(into.Joints);
-					into.Joints.erase(std::ranges::unique(into.Joints).begin(), into.Joints.end());
-					ComputeClosure(into);
-					m_Groups.erase(m_Groups.begin() + static_cast<std::ptrdiff_t>(b));
-					merged = true;
+					drafts[static_cast<size_t>(draft)].MergedInto = after;
 				}
+				draft = next;
+			}
+			return draft;
+		};
+		const auto anchorOf = [&](int32_t draft) { return drafts[static_cast<size_t>(find(draft))].Anchor; };
+		// Makes `node` and the nodes above it, below the anchor of `draft`, joints of the draft.
+		const auto claim = [&](int32_t node, int32_t draft) {
+			const int32_t anchor = drafts[static_cast<size_t>(draft)].Anchor;
+			while (node > anchor)
+			{
+				const int32_t found = owner[static_cast<size_t>(node)];
+				if (found >= 0 && find(found) == draft)
+				{
+					return;
+				}
+				if (const auto entity = draftOfAnchor.find(node); entity != draftOfAnchor.end())
+				{
+					pending.emplace_back(draft, entity->second); // its entity would be a joint of this one
+				}
+				if (found >= 0)
+				{
+					pending.emplace_back(draft, found);
+					node = anchorOf(found); // up to there the nodes are joints already
+					continue;
+				}
+				owner[static_cast<size_t>(node)] = draft;
+				node = parentOf(node);
+			}
+		};
+		const auto settle = [&](int32_t draft) {
+			const int32_t anchor = drafts[static_cast<size_t>(draft)].Anchor;
+			const auto [entity, added] = draftOfAnchor.try_emplace(anchor, draft);
+			if (!added)
+			{
+				pending.emplace_back(draft, entity->second);
+			}
+			if (anchor >= 0 && owner[static_cast<size_t>(anchor)] >= 0)
+			{
+				pending.emplace_back(draft, owner[static_cast<size_t>(anchor)]);
+			}
+		};
+		for (const auto& [skin, joints] : skins)
+		{
+			const auto draft = static_cast<int32_t>(drafts.size());
+			const auto [lowest, highest] = std::ranges::minmax(joints);
+			drafts.push_back({ -1, findEntity(parentOf(static_cast<int32_t>(lowest)), static_cast<int32_t>(highest)) });
+			for (const uint32_t joint : joints)
+			{
+				claim(static_cast<int32_t>(joint), draft);
+			}
+			settle(draft);
+			while (!pending.empty())
+			{
+				const int32_t into = find(pending.back().first);
+				const int32_t from = find(pending.back().second);
+				pending.pop_back();
+				if (into == from)
+				{
+					continue;
+				}
+				const int32_t first = drafts[static_cast<size_t>(into)].Anchor;
+				const int32_t second = drafts[static_cast<size_t>(from)].Anchor;
+				for (const int32_t side : { into, from })
+				{
+					const auto entity = draftOfAnchor.find(drafts[static_cast<size_t>(side)].Anchor);
+					if (entity != draftOfAnchor.end() && find(entity->second) == side)
+					{
+						draftOfAnchor.erase(entity);
+					}
+				}
+				drafts[static_cast<size_t>(from)].MergedInto = into;
+				if (first != second)
+				{
+					drafts[static_cast<size_t>(into)].Anchor = findEntity(first, second);
+					claim(first, into);
+					claim(second, into);
+				}
+				settle(into);
+			}
+		}
+
+		std::map<int32_t, size_t> groupOfDraft;
+		int32_t index = 0;
+		for (const auto& [skin, joints] : skins)
+		{
+			const int32_t draft = find(index++);
+			const auto [found, added] = groupOfDraft.try_emplace(draft, m_Groups.size());
+			if (added)
+			{
+				m_Groups.emplace_back().Anchor = drafts[static_cast<size_t>(draft)].Anchor;
+			}
+			m_Groups[found->second].Skins.push_back(skin);
+		}
+		for (uint32_t node = 0; node < owner.size(); ++node)
+		{
+			if (owner[node] >= 0)
+			{
+				m_Groups[groupOfDraft.at(find(owner[node]))].Closure.push_back(node);
 			}
 		}
 	}
@@ -250,7 +309,7 @@ namespace Gambit::Internal
 				m_IsJoint[joint] = true;
 			}
 		}
-		GroupSkins(std::move(skins));
+		GroupSkins(skins);
 		return BuildSkeletons();
 	}
 
@@ -262,16 +321,20 @@ namespace Gambit::Internal
 		{
 			skinNames.push_back(UniqueName(takenKeys, NameOf(m_Data.skins[index].name), "", index));
 		}
-		for (Group& group : m_Groups)
-		{
-			if (group.Closure.size() > Skeleton::MaxJoints)
+		std::erase_if(m_Groups, [this](const Group& group) {
+			if (group.Closure.size() <= Skeleton::MaxJoints)
 			{
-				Warn(std::format(
-					"a skeleton of skin {} has {} joints, more than {}; its meshes are not skinned",
-					group.Skins.front(), group.Closure.size(), Skeleton::MaxJoints));
-				group.Closure.clear();
-				continue;
+				return false;
 			}
+			Warn(std::format(
+				"a skeleton of skin {} has {} joints, more than {}; its meshes are not skinned", group.Skins.front(),
+				group.Closure.size(), Skeleton::MaxJoints));
+			return true;
+		});
+		m_JointOfNode.assign(m_Scene.size(), {});
+		for (size_t groupIndex = 0; groupIndex < m_Groups.size(); ++groupIndex)
+		{
+			Group& group = m_Groups[groupIndex];
 			std::vector<SkeletonJoint> joints;
 			std::set<std::string> names;
 			for (const uint32_t node : group.Closure)
@@ -284,11 +347,13 @@ namespace Gambit::Internal
 				{
 					Warn(std::format("two joints are named '{}'; one is '{}' here", source.Name, joint.Name));
 				}
-				const auto parent = group.IndexOfNode.find(static_cast<uint32_t>(source.Parent));
+				// Parents come first, and those of a joint are joints of its group or no joints at all.
+				const JointOfNode parent =
+					source.Parent >= 0 ? m_JointOfNode[static_cast<size_t>(source.Parent)] : JointOfNode();
 				joint.Parent =
-					source.Parent >= 0 && parent != group.IndexOfNode.end() ? static_cast<int32_t>(parent->second) : -1;
+					parent.Group == static_cast<int32_t>(groupIndex) ? static_cast<int32_t>(parent.Joint) : -1;
 				joint.Rest = { source.Translation, source.Rotation, source.Scale };
-				group.IndexOfNode.emplace(node, static_cast<uint16_t>(joints.size()));
+				m_JointOfNode[node] = { static_cast<int32_t>(groupIndex), static_cast<uint16_t>(joints.size()) };
 				joints.push_back(std::move(joint));
 			}
 
@@ -299,7 +364,8 @@ namespace Gambit::Internal
 				std::vector<glm::mat4> matrices(gltfSkin.joints_count, glm::mat4(1.0f));
 				if (gltfSkin.inverse_bind_matrices != nullptr)
 				{
-					const Result<std::vector<float>> values = ReadAccessor(gltfSkin.inverse_bind_matrices, 16);
+					const Result<std::vector<float>> values =
+						ReadAccessor(gltfSkin.inverse_bind_matrices, 16, m_Budget);
 					if (!values || values->size() < gltfSkin.joints_count * 16)
 					{
 						return Error::Format(
@@ -315,12 +381,16 @@ namespace Gambit::Internal
 						}
 					}
 				}
+				if (Result<void> spent = m_Budget.Spend(joints.size(), sizeof(glm::mat4)); !spent)
+				{
+					return spent;
+				}
 				SkinBinding binding;
 				binding.InverseBind.assign(joints.size(), glm::mat4(1.0f));
 				std::vector<bool> used(joints.size(), false);
 				for (size_t index = 0; index < gltfSkin.joints_count; ++index)
 				{
-					const uint16_t joint = group.IndexOfNode.at(m_SceneOfNode.at(gltfSkin.joints[index]));
+					const uint16_t joint = m_JointOfNode[m_SceneOfNode.at(gltfSkin.joints[index])].Joint;
 					binding.Joints.push_back(joint);
 					if (used[joint] && binding.InverseBind[joint] != matrices[index])
 					{
@@ -351,12 +421,14 @@ namespace Gambit::Internal
 			group.Handle = m_Context.SubAssets.Acquire(
 				std::format("Skeleton/{}", skinNames[group.Skins.front()]), AssetType::Skeleton);
 			group.Asset = CreateRef<Skeleton>(std::move(joints), rootMotion);
+			group.RestModel.resize(group.Closure.size());
+			ComputeModelMatrices(*group.Asset, group.Asset->GetRestPose(), group.RestModel);
 			for (const size_t skin : group.Skins)
 			{
 				m_Bindings.at(skin).Skeleton = group.Handle;
+				m_Bindings.at(skin).Group = static_cast<int32_t>(groupIndex);
 			}
 		}
-		std::erase_if(m_Groups, [](const Group& group) { return group.Closure.empty(); });
 		return {};
 	}
 
@@ -374,33 +446,30 @@ namespace Gambit::Internal
 
 	int32_t GltfRig::GetAnimator(int32_t outputNode, AssetHandle skeleton)
 	{
-		const auto found = std::ranges::find(m_Animators, outputNode, &ModelAnimator::Node);
-		if (found != m_Animators.end())
+		const auto [found, added] =
+			m_AnimatorOfOutput.try_emplace(outputNode, static_cast<int32_t>(m_Animators.size()));
+		if (added)
 		{
-			if (skeleton.IsValid())
-			{
-				found->Skeleton = skeleton;
-			}
-			return static_cast<int32_t>(found - m_Animators.begin());
+			m_Animators.push_back({ outputNode, skeleton, {} });
 		}
-		m_Animators.push_back({ outputNode, skeleton, {} });
-		return static_cast<int32_t>(m_Animators.size() - 1);
+		else if (skeleton.IsValid())
+		{
+			m_Animators[static_cast<size_t>(found->second)].Skeleton = skeleton;
+		}
+		return found->second;
 	}
 
-	uint32_t GltfRig::GetHolder(size_t groupIndex, uint16_t joint)
+	uint32_t GltfRig::GetHolder(const JointOfNode& joint)
 	{
-		const auto [found, added] = m_Holders.try_emplace({ groupIndex, joint }, 0);
+		const auto [found, added] = m_Holders.try_emplace({ joint.Group, joint.Joint }, 0);
 		if (!added)
 		{
 			return found->second;
 		}
-		const Group& group = m_Groups[groupIndex];
-		const std::vector<SkeletonJoint>& joints = group.Asset->GetJoints();
-		std::vector<glm::mat4> model(joints.size());
-		ComputeModelMatrices(*group.Asset, group.Asset->GetRestPose(), model);
-		const JointPose rest = PoseOfMatrix(model[joint]);
+		const Group& group = m_Groups[static_cast<size_t>(joint.Group)];
+		const JointPose rest = PoseOfMatrix(group.RestModel[joint.Joint]);
 		ModelNode holder;
-		holder.Name = joints[joint].Name;
+		holder.Name = group.Asset->GetJoints()[joint.Joint].Name;
 		holder.Translation = rest.Translation;
 		holder.Rotation = rest.Rotation;
 		holder.Scale = rest.Scale;
@@ -411,79 +480,54 @@ namespace Gambit::Internal
 		return found->second;
 	}
 
-	void GltfRig::EmitNode(uint32_t scene, int32_t parent, const std::vector<AssetHandle>& meshOfNode)
+	// Makes the entity of a scene node whose parents have been through here.
+	void GltfRig::EmitNode(uint32_t scene, AssetHandle mesh)
 	{
 		const SceneNode& source = m_Scene[scene];
 		ModelNode node = source.Node;
-		node.Mesh = meshOfNode[scene];
-		int32_t childParent = 0;
-		std::optional<std::pair<size_t, uint16_t>> joint;
-		for (size_t group = 0; group < m_Groups.size(); ++group)
-		{
-			if (const auto found = m_Groups[group].IndexOfNode.find(scene); found != m_Groups[group].IndexOfNode.end())
-			{
-				joint = { group, found->second };
-			}
-		}
+		node.Mesh = mesh;
 		const bool hasContent = node.Mesh.IsValid() || node.Camera.has_value() || node.DirectionalLight.has_value()
 			|| node.PointLight.has_value() || node.SpotLight.has_value();
-		int32_t skinnedBy = -1;
-		if (node.Mesh.IsValid() && FindSkin(source.Gltf->skin) != nullptr)
+		if (const SkinBinding* skin = node.Mesh.IsValid() ? FindSkin(source.Gltf->skin) : nullptr)
 		{
-			const AssetHandle skeleton = FindSkin(source.Gltf->skin)->Skeleton;
-			const auto group = std::ranges::find(m_Groups, skeleton, &Group::Handle);
 			// The anchor is above every joint, and the skinned mesh need not be below it: the animator is made when the
-			// layout is complete (Node holds the scene index until then).
-			skinnedBy = static_cast<int32_t>(group - m_Groups.begin());
+			// layout is complete (Node holds the index of the group until then).
+			node.Skin = skin->Group;
 		}
-		node.Skin = skinnedBy;
-		if (joint.has_value())
+		const int32_t parent = source.Node.Parent;
+		const JointOfNode parentJoint = parent >= 0 ? m_JointOfNode[static_cast<size_t>(parent)] : JointOfNode();
+		const JointOfNode& joint = m_JointOfNode[scene];
+		if (joint.Group < 0)
 		{
-			childParent = -2; // decided per child: joints stand for themselves, others hang at the holder
-			if (hasContent)
-			{
-				node.Translation = glm::vec3(0.0f);
-				node.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-				node.Scale = glm::vec3(1.0f);
-				const uint32_t holder = GetHolder(joint->first, joint->second);
-				m_OutputOfScene[scene] = static_cast<int32_t>(AddOutput(std::move(node), static_cast<int32_t>(holder)));
-			}
+			// What hangs at a joint hangs at the entity that follows it.
+			const int32_t to = parentJoint.Group >= 0 ? static_cast<int32_t>(GetHolder(parentJoint))
+				: parent >= 0                         ? m_OutputOfScene[static_cast<size_t>(parent)]
+													  : -1;
+			m_OutputOfScene[scene] = static_cast<int32_t>(AddOutput(std::move(node), to));
 		}
-		else
+		else if (hasContent)
 		{
-			m_OutputOfScene[scene] = static_cast<int32_t>(AddOutput(std::move(node), parent));
-			childParent = m_OutputOfScene[scene];
-		}
-		for (const uint32_t child : source.Node.Children)
-		{
-			int32_t to = childParent;
-			if (joint.has_value())
-			{
-				const bool childIsJoint = std::ranges::any_of(
-					m_Groups, [&](const Group& group) { return group.IndexOfNode.contains(child); });
-				to = childIsJoint ? -1 : static_cast<int32_t>(GetHolder(joint->first, joint->second));
-			}
-			EmitNode(child, to, meshOfNode);
+			// Joints are no entities, but a joint may also be a camera or a mesh.
+			node.Translation = glm::vec3(0.0f);
+			node.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+			node.Scale = glm::vec3(1.0f);
+			const uint32_t holder = GetHolder(joint);
+			m_OutputOfScene[scene] = static_cast<int32_t>(AddOutput(std::move(node), static_cast<int32_t>(holder)));
 		}
 	}
 
 	Result<RigLayout> GltfRig::BuildLayout(const std::vector<AssetHandle>& meshOfNode)
 	{
 		GB_CORE_ASSERT(meshOfNode.size() == m_Scene.size(), "one mesh handle per scene node");
-		for (uint32_t index = 0; index < m_Scene.size(); ++index)
-		{
-			if (m_Scene[index].Node.Parent >= 0)
-			{
-				m_Scene[static_cast<size_t>(m_Scene[index].Node.Parent)].Node.Children.push_back(index);
-			}
-		}
 		m_OutputOfScene.assign(m_Scene.size(), -1);
 		for (uint32_t index = 0; index < m_Scene.size(); ++index)
 		{
-			if (m_Scene[index].Node.Parent < 0)
-			{
-				EmitNode(index, -1, meshOfNode);
-			}
+			EmitNode(index, meshOfNode[index]);
+		}
+		std::set<std::pair<int32_t, std::string_view>> names;
+		for (const Output& output : m_Outputs)
+		{
+			m_IsFirstOfName.push_back(names.emplace(output.Node.Parent, output.Node.Name).second);
 		}
 		std::vector<int32_t> animatorOfGroup;
 		for (const Group& group : m_Groups)

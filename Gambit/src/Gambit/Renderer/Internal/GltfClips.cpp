@@ -16,6 +16,8 @@ namespace Gambit::Internal
 	namespace
 	{
 		constexpr size_t MaxEventsPerClip = 1024;
+		// Every clip tells what is wrong with the sidecar file, however much that is.
+		constexpr size_t MaxSidecarProblems = 8;
 
 		using Events = std::vector<AnimationMarker>;
 
@@ -141,6 +143,23 @@ namespace Gambit::Internal
 		}
 	}
 
+	Result<int32_t> GltfRig::FindPath(int32_t output, std::vector<std::string>& path, bool& unique)
+	{
+		while (output >= 0 && !m_AnimatorOfOutput.contains(output))
+		{
+			const ModelNode& node = m_Outputs[static_cast<size_t>(output)].Node;
+			if (Result<void> spent = m_Budget.Spend(1, sizeof(std::string) + node.Name.size()); !spent)
+			{
+				return spent.GetError();
+			}
+			path.push_back(node.Name);
+			unique = unique && m_IsFirstOfName[static_cast<size_t>(output)];
+			output = node.Parent;
+		}
+		std::ranges::reverse(path);
+		return GetAnimator(output, AssetHandle());
+	}
+
 	Result<void> GltfRig::ImportClips(RigLayout& layout)
 	{
 		// The sidecar "<model>.ganim" adds events to clips by name.
@@ -190,6 +209,12 @@ namespace Gambit::Internal
 		{
 			Warn(problem);
 		}
+		if (sidecarProblems.size() > MaxSidecarProblems)
+		{
+			const size_t more = sidecarProblems.size() - MaxSidecarProblems;
+			sidecarProblems.resize(MaxSidecarProblems);
+			sidecarProblems.push_back(std::format("'{}' has {} more problems (see the import log)", sidecarPath, more));
+		}
 
 		for (size_t clipIndex = 0; clipIndex < m_Data.animations_count; ++clipIndex)
 		{
@@ -225,11 +250,11 @@ namespace Gambit::Internal
 
 				AnimationCurve curve;
 				curve.Mode = *mode;
-				Result<std::vector<float>> times = ReadAccessor(channel.sampler->input, 1);
+				Result<std::vector<float>> times = ReadAccessor(channel.sampler->input, 1, m_Budget);
 				const size_t components = weights                               ? 1
 					: channel.target_path == cgltf_animation_path_type_rotation ? 4
 																				: 3;
-				Result<std::vector<float>> values = ReadAccessor(channel.sampler->output, components);
+				Result<std::vector<float>> values = ReadAccessor(channel.sampler->output, components, m_Budget);
 				if (!times || !values)
 				{
 					return Error::Format(
@@ -266,57 +291,43 @@ namespace Gambit::Internal
 				}
 
 				// The target: a joint of a skeleton, or an entity below an animator.
-				const Group* joint = nullptr;
-				for (const Group& group : m_Groups)
-				{
-					if (!weights && group.IndexOfNode.contains(scene))
-					{
-						joint = &group;
-					}
-				}
-				const auto [slot, added] = trackOfTarget.try_emplace({ scene, joint != nullptr }, tracks.size());
+				const JointOfNode joint = weights ? JointOfNode() : m_JointOfNode[scene];
+				const auto [slot, added] = trackOfTarget.try_emplace({ scene, joint.Group >= 0 }, tracks.size());
 				if (added)
 				{
 					AnimationTrack track;
-					if (joint != nullptr)
+					if (joint.Group >= 0)
 					{
-						track.Joint = joint->Asset->GetJoints()[joint->IndexOfNode.at(scene)].Name;
-						track.Skeleton = joint->Handle;
+						const Group& group = m_Groups[static_cast<size_t>(joint.Group)];
+						track.Joint = group.Asset->GetJoints()[joint.Joint].Name;
+						track.Skeleton = group.Handle;
 						const int32_t anchor =
-							joint->Anchor >= 0 ? m_OutputOfScene[static_cast<size_t>(joint->Anchor)] : -1;
-						animators.insert(GetAnimator(anchor, joint->Handle));
+							group.Anchor >= 0 ? m_OutputOfScene[static_cast<size_t>(group.Anchor)] : -1;
+						animators.insert(GetAnimator(anchor, group.Handle));
 					}
 					else
 					{
-						int32_t output = m_OutputOfScene[scene];
-						if (output < 0)
+						if (m_OutputOfScene[scene] < 0)
 						{
 							trackOfTarget.erase(slot);
 							problem(std::format("channel {} animates the weights of a joint", channelIndex));
 							continue;
 						}
-						while (output >= 0
-						       && std::ranges::find(m_Animators, output, &ModelAnimator::Node) == m_Animators.end())
+						bool unique = true;
+						const Result<int32_t> animator = FindPath(m_OutputOfScene[scene], track.Path, unique);
+						if (!animator)
 						{
-							const ModelNode& node = m_Outputs[static_cast<size_t>(output)].Node;
-							track.Path.insert(track.Path.begin(), node.Name);
-							if (node.Parent >= 0)
-							{
-								const std::vector<uint32_t>& siblings =
-									m_Outputs[static_cast<size_t>(node.Parent)].Children;
-								const auto first = std::ranges::find_if(siblings, [&](uint32_t sibling) {
-									return m_Outputs[sibling].Node.Name == node.Name;
-								});
-								if (static_cast<int32_t>(*first) != output)
-								{
-									problem(std::format(
-										"two nodes beside each other are named '{}'; the clip moves the first",
-										node.Name));
-								}
-							}
-							output = node.Parent;
+							return animator.GetError();
 						}
-						animators.insert(GetAnimator(output, AssetHandle()));
+						if (!unique)
+						{
+							problem(std::format(
+								"channel {}: two nodes beside each other on the way to '{}' have the same name; the "
+								"clip "
+								"moves the first",
+								channelIndex, m_Scene[scene].Node.Name));
+						}
+						animators.insert(*animator);
 					}
 					tracks.push_back(std::move(track));
 				}

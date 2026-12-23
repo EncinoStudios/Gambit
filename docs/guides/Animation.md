@@ -1,7 +1,7 @@
 # Animation
 
 Skeletal and node animation from glTF, layered on a fixed tick, skinned on the GPU, and tweens of any reflected value.
-Decisions: D-116 to D-130.
+Decisions: D-116 to D-132.
 
 ## Importing
 
@@ -16,7 +16,9 @@ script) gives:
   that hang at a joint.
 
 Vertices keep their four largest influences and a skeleton has at most 1024 joints; going over either is an import
-warning. Joints are not entities.
+warning. Joints are not entities. The animator is at the lowest node above all joints of a skin, and skins with the same
+one share a skeleton: in a file with several characters, give each an armature node of its own. A file that refers to its
+data over and over until it would not fit into memory, or whose nodes are nested more than 2048 deep, is an error (D-131).
 
 ### Markers
 
@@ -65,7 +67,8 @@ about the vertical): `Ignore` keeps it in the pose, `Extract` takes it out and p
 
 A joint is its name or its number from 1. `Animation.GetJointLocal` (relative to the parent joint), `GetJointModel`
 (relative to the animator's entity) and `GetJointWorld` read the last pose; `SetJointLocal` and `SetJointModel` override
-it for one tick, so call them every tick to hold a joint. Made before the animation update of a tick they apply to the
+it for one tick, so call them every tick to hold a joint. A new animator
+gets its `Pose` component in its first `Animation` phase; until then the joint functions give the rest pose. Made before the animation update of a tick they apply to the
 sampled pose; made after it (`LateUpdate`), they change the pose at once. `BoneAttachment` keeps an entity at a joint.
 
 ## Order in a tick

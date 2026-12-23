@@ -193,3 +193,37 @@ Test("Animation: a layer is stopped by its number, also when another has its nam
 		t:ExpectNear(Animation.GetTime(hero, 1), 1 / 60, 0.001)
 		t:ExpectEq(Animation.GetTime(hero, 2), 0)
 	end })
+
+-- What a third-person character does: the clip walks, the controller decides how far that gets, the arms do their own.
+Test("Animation: root motion walks a character, which a wall stops, while a layer waves", { Tags = { "animation" },
+	Run = function(t)
+		t.World:Spawn("Ground", { Transform = { Translation = Vec3(0, -0.5, 0) }, RigidBody = { Type = "Static" },
+			BoxCollider = { HalfExtents = Vec3(10, 0.5, 10) } })
+		t.World:Spawn("Wall", { Transform = { Translation = Vec3(0, 1, 2.5) }, RigidBody = { Type = "Static" },
+			BoxCollider = { HalfExtents = Vec3(2, 1, 0.5) } })
+		local hero = t.World:Spawn("Hero", { Transform = { Translation = Vec3(0, 0.9, 0) }, CharacterController = {} })
+		local model = t.World:Instantiate("Assets/Models/Rig.glb", { Parent = hero, Position = Vec3(0, -0.9, 0) })
+		local armature = model:Children()[1]
+		armature:Get("Animator").RootMotion = "Extract"
+		Animation.Play(armature, "walk")
+		Animation.Play(armature, "wave", { Layer = "Arms", Loop = true })
+		armature:Get("Animator").Layers[2].Mask.Include = { "UpperArm.R" }
+
+		t:Tick(1) -- the animator has a pose from its first tick on
+		local function walk(ticks)
+			for _ = 1, ticks do
+				local step = armature:Get("Pose").RootMotionTranslation
+				Physics.MoveCharacter(hero, Vec3(step.x, 0, step.z) * 60)
+				t:Tick(1)
+			end
+		end
+		walk(60)
+		-- The clip walks 1.2 m a second.
+		t:ExpectNear(hero:Get("Transform").Translation.z, 1.2, 0.1)
+		t:ExpectNear(Animation.GetJointLocal(armature, "Hips").z, 0, 0.001)
+		local _, arm = Animation.GetJointLocal(armature, "UpperArm.R")
+		t:Expect(arm ~= Quat(), "the arm waves while the legs walk")
+		walk(120)
+		-- 3.6 m of steps end at the wall, whose face is at 2 m.
+		t:Expect(hero:Get("Transform").Translation.z < 1.9, "the wall stops the character")
+	end })

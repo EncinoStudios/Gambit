@@ -97,14 +97,38 @@ TEST_CASE("Animation: a hundred characters of 50 joints with 3 layers (scale)" *
 	const PoseComponent first = characters.back().GetComponent<PoseComponent>();
 	REQUIRE(first.Rotations.size() == Joints);
 
-	constexpr int Ticks = 120;
-	const auto start = std::chrono::steady_clock::now();
-	for (int tick = 0; tick < Ticks; ++tick)
-	{
-		world.Tick(TimeStep(1.0f / 60.0f));
-	}
-	const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
-	MESSAGE("100 characters, 50 joints, 3 layers: ", elapsed.count() / Ticks, " ms per tick");
+	const auto measure = [&world](const std::string& what) {
+		constexpr int Ticks = 120;
+		const auto start = std::chrono::steady_clock::now();
+		for (int tick = 0; tick < Ticks; ++tick)
+		{
+			world.Tick(TimeStep(1.0f / 60.0f));
+		}
+		const std::chrono::duration<double, std::milli> elapsed = std::chrono::steady_clock::now() - start;
+		MESSAGE("100 characters, 50 joints, 3 layers, ", what, ": ", elapsed.count() / Ticks, " ms per tick");
+	};
+	measure("playing");
 	CHECK(characters.back().GetComponent<PoseComponent>().Rotations != first.Rotations);
+
+	// Layers that do not show, as an upper body that has nothing to do.
+	for (Entity character : characters)
+	{
+		character.GetComponent<AnimatorComponent>().Layers[1].Weight = 0.0f;
+		character.GetComponent<AnimatorComponent>().Layers[2].Weight = 0.0f;
+	}
+	measure("two of them of weight 0");
+
+	for (Entity character : characters)
+	{
+		for (AnimationLayer& layer : character.GetComponent<AnimatorComponent>().Layers)
+		{
+			layer.Weight = 1.0f;
+			layer.Playing = false;
+		}
+	}
+	world.Tick(TimeStep(1.0f / 60.0f));
+	const PoseComponent stopped = characters.back().GetComponent<PoseComponent>();
+	measure("stopped");
+	CHECK(characters.back().GetComponent<PoseComponent>().Rotations == stopped.Rotations);
 	CHECK(world.GetProblems().empty());
 }

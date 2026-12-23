@@ -4,9 +4,13 @@
 #include "TestSupport.h"
 
 #include "Gambit/Animation/AnimationWorld.h"
+#include "Gambit/Asset/Prefab.h"
+#include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 #include "Gambit/Serialization/SceneSerializer.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 
 // What animators do at the edges of their time and of what they own.
 
@@ -284,4 +288,95 @@ TEST_CASE("Animation: a skeleton reloaded with other joints during an interrupte
 	CHECK(scene.Animator.GetComponent<PoseComponent>().Translations.size() == 2);
 	scene.Step(2);
 	CHECK(scene.Local("A").Translation.x == 10.0f);
+}
+
+TEST_CASE("Animation: a clip reloaded with other tracks moves what these name")
+{
+	AnimationScene scene(ConstantClips());
+	scene.Play("one");
+	scene.Step(2);
+	REQUIRE(scene.Local("A").Translation.x == 1.0f);
+
+	GltfBuilder changed = ConstantClips();
+	changed.Document["animations"][0]["channels"][0]["target"]["node"] = 2;
+	scene.Project.Directory.WriteFile("Assets/T.gltf", changed.Text());
+	REQUIRE(scene.Project.Assets.ReloadAsset(scene.Project.Assets.GetHandle(scene.Path)).HasValue());
+	scene.Step(1);
+	CHECK(scene.Local("A").Translation.x == 0.0f);
+	CHECK(scene.Local("B").Translation.x == 1.0f);
+}
+
+TEST_CASE("Animation: an animator that is disabled, stripped or destroyed while its mesh is drawn")
+{
+	AnimationScene scene;
+	REQUIRE(scene.Scene->GetScheduler().AddSystem(CreateScope<RenderExtractionSystem>()).HasValue());
+	const RenderScene& render = RenderExtractionSystem::Find(*scene.Scene)->GetRenderScene();
+	// The mesh is not below the animator, so it stays when that goes.
+	Entity body;
+	for (const entt::entity handle : scene.Scene->View<SkinnedMeshComponent>())
+	{
+		body = Entity(handle, scene.Scene.get());
+	}
+	REQUIRE(body);
+	REQUIRE(scene.Scene->SetParent(body, {}).HasValue());
+	const auto poseOfBody = [&] {
+		const auto item = std::ranges::find(render.DrawItems, body.GetUUID(), &RenderDrawItem::Entity);
+		REQUIRE(item != render.DrawItems.end());
+		return item->Pose;
+	};
+	scene.Play("walk");
+	scene.Step(3);
+	REQUIRE(poseOfBody() >= 0);
+
+	// Disabled: it stands still where it was, also between the ticks.
+	const std::vector<JointPose> last = render.Poses.at(0).Current;
+	scene.Scene->SetEnabled(scene.Animator, false);
+	scene.Step(2);
+	REQUIRE(poseOfBody() >= 0);
+	CHECK(render.Poses.at(0).Current == last);
+	CHECK(render.Poses.at(0).Previous == last);
+
+	// Without an Animator there is no pose: the renderer draws the mesh in its rest pose.
+	scene.Scene->SetEnabled(scene.Animator, true);
+	scene.Animator.RemoveComponent<AnimatorComponent>();
+	scene.Step(1);
+	CHECK(poseOfBody() == -1);
+	CHECK_FALSE(scene.Animator.HasComponent<PoseComponent>());
+	scene.Scene->DestroyEntity(scene.Animator);
+	scene.Step(2);
+	CHECK(poseOfBody() == -1);
+	CHECK(render.Poses.empty());
+	const std::span<const std::string> problems = AnimationWorld::Find(*scene.Scene)->GetProblems();
+	CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
+		return problem.find("names no entity with an Animator") != std::string::npos;
+	}));
+}
+
+TEST_CASE("Animation: every instance of a character in a prefab has meshes and props of its own")
+{
+	AnimationScene scene;
+	const Entity root = scene.Scene->FindEntityByName(scene.Source->GetNodes()[0].Name);
+	REQUIRE(root);
+	const Result<Ref<Prefab>> prefab = PrefabUtils::CreateFromEntity(*scene.Scene, root);
+	REQUIRE(prefab.HasValue());
+	World world(scene.Project.Types.Registry);
+	REQUIRE(PrefabUtils::Instantiate(world, **prefab).HasValue());
+	REQUIRE(PrefabUtils::Instantiate(world, **prefab).HasValue());
+
+	std::map<UUID, int> parts; // how many follow each animator
+	for (const entt::entity handle : world.View<AnimatorComponent>())
+	{
+		parts[Entity(handle, &world).GetUUID()] = 0;
+	}
+	REQUIRE(parts.size() == 2);
+	for (const entt::entity handle : world.View<SkinnedMeshComponent>())
+	{
+		++parts.at(world.GetRegistry().get<SkinnedMeshComponent>(handle).Animator);
+	}
+	for (const entt::entity handle : world.View<BoneAttachmentComponent>())
+	{
+		++parts.at(world.GetRegistry().get<BoneAttachmentComponent>(handle).Animator);
+	}
+	CHECK(parts.begin()->second > 1);
+	CHECK(parts.begin()->second == parts.rbegin()->second);
 }

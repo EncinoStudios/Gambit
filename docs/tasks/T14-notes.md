@@ -28,3 +28,12 @@
 - The `.ganim` sidecar is read by the importer only; packaging (export) has to take it along.
 - Lua has `GetJointModel`, `SetJointModel` and `StopTween` beyond the brief's list.
 - `ModelUtils::Instantiate` no longer refuses while systems run, as `PrefabUtils::Instantiate` never did.
+
+## Review log
+
+1. [done, a8fc56a] Arguments that a script function does not take are errors (D-129).
+2. [done, ddbaa82] `asset.info` of models; fades, previews, held channels, root motion, mirrored poses (D-128, D-130).
+3. [done] Import: limits of what a file may ask for (D-131), time in proportion to the file, fuzzing
+   (`HostileRigTests.cpp`; more rounds with `GB_FUZZ_ROUNDS`, another start with `GB_FUZZ_SEED`). Blending against a second
+   implementation and copies in the middle of random play (`AnimationReferenceTests.cpp`). Numbers of any size in
+   animators and tweens.

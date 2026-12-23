@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 
 namespace Gambit
 {
@@ -119,14 +120,25 @@ namespace Gambit
 																				 : static_cast<T>(rounded);
 		}
 
+		// Easings may overshoot beyond what a float can hold.
+		float ToFloat(double number)
+		{
+			constexpr auto Max = static_cast<double>(std::numeric_limits<float>::max());
+			return static_cast<float>(std::clamp(number, -Max, Max));
+		}
+
 		void FromNumbers(FieldValue& value, std::span<const double> numbers, std::optional<int> axis)
 		{
 			std::visit(
 				[&](auto& stored) {
 					using T = std::decay_t<decltype(stored)>;
-					if constexpr (std::is_same_v<T, float> || std::is_same_v<T, double>)
+					if constexpr (std::is_same_v<T, double>)
 					{
-						stored = static_cast<T>(numbers[0]);
+						stored = numbers[0];
+					}
+					else if constexpr (std::is_same_v<T, float>)
+					{
+						stored = ToFloat(numbers[0]);
 					}
 					else if constexpr (
 						std::is_same_v<T, int32_t> || std::is_same_v<T, uint32_t> || std::is_same_v<T, int64_t>
@@ -145,13 +157,13 @@ namespace Gambit
 					{
 						if (axis)
 						{
-							stored[*axis] = static_cast<float>(numbers[0]);
+							stored[*axis] = ToFloat(numbers[0]);
 						}
 						else
 						{
 							for (int i = 0; i < stored.length(); ++i)
 							{
-								stored[i] = static_cast<float>(numbers[static_cast<size_t>(i)]);
+								stored[i] = ToFloat(numbers[static_cast<size_t>(i)]);
 							}
 						}
 					}
@@ -302,9 +314,16 @@ namespace Gambit
 		std::vector<double> TurnBetween(const std::vector<double>& from, const std::vector<double>& to, double t)
 		{
 			const auto quat = [](const std::vector<double>& numbers) {
+				// In double, where no square of a float is too small or too large.
+				double squares = 0.0;
+				for (const double number : numbers)
+				{
+					squares += number * number;
+				}
+				const double length = squares > 0.0 ? std::sqrt(squares) : 1.0;
 				return DMath::Normalize(glm::quat(
-					static_cast<float>(numbers[3]), static_cast<float>(numbers[0]), static_cast<float>(numbers[1]),
-					static_cast<float>(numbers[2])));
+					static_cast<float>(numbers[3] / length), static_cast<float>(numbers[0] / length),
+					static_cast<float>(numbers[1] / length), static_cast<float>(numbers[2] / length)));
 			};
 			const glm::quat a = quat(from);
 			glm::quat turn = glm::conjugate(a) * quat(to);
@@ -355,6 +374,16 @@ namespace Gambit
 			{
 				return Error::Format("the values of the tween of '{}' must be finite", track.Field);
 			}
+			const bool isInteger = target.Type == FieldType::Int32 || target.Type == FieldType::UInt32
+				|| target.Type == FieldType::Int64 || target.Type == FieldType::UInt64;
+			const auto fits = [](double number) {
+				return std::abs(number) <= static_cast<double>(std::numeric_limits<float>::max());
+			};
+			if (target.Type != FieldType::Double && !isInteger
+			    && !(std::ranges::all_of(track.To, fits) && std::ranges::all_of(track.From, fits)))
+			{
+				return Error::Format("the values of the tween of '{}' are too large", track.Field);
+			}
 			if (!std::isfinite(track.Duration) || track.Duration < 0.0f || !std::isfinite(track.Delay)
 			    || track.Delay < 0.0f || !std::isfinite(track.Elapsed) || track.Elapsed < 0.0)
 			{
@@ -402,7 +431,8 @@ namespace Gambit
 			else
 			{
 				const double period = track.Mode == TweenMode::Loop ? duration : 2.0 * duration;
-				double phase = running - std::floor(running / period) * period;
+				// Clamped: of a time beyond what a double resolves nothing sensible is left.
+				double phase = std::clamp(running - std::floor(running / period) * period, 0.0, period);
 				if (period - phase < TimeTolerance)
 				{
 					phase = 0.0;

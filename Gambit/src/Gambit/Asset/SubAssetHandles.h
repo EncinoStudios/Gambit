@@ -4,6 +4,9 @@
 #include "Gambit/Asset/AssetType.h"
 
 #include <functional>
+#include <map>
+#include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -31,6 +34,8 @@ namespace Gambit
 
 	private:
 		std::vector<SubAssetEntry> m_Entries;
+		std::map<std::string, size_t, std::less<>> m_IndexOfKey; // the first entry of each key
+		std::set<AssetHandle> m_Handles;                         // of all entries
 		std::function<AssetHandle()> m_Generate;
 		bool m_Changed = false;
 	};

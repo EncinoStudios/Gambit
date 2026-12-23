@@ -33,4 +33,13 @@ Done:
    copies and a fresh copy of every tick. It found that Jolt's trees had a say in who wakes and in where a character that
    is stuck in several bodies goes: `ExactBroadPhase`. 900 seeds of 400 ticks agree (the test runs three of them).
 
-To do: sanitizers, hostile fields, characters, drift, LuaLS, thin cards.
+4. Every number of every physics component set to 14 hostile values (`PhysicsHostileTests.cpp`, driven by reflection), every
+   field changed on sleeping bodies, drift, characters (`PhysicsTruthTests.cpp`, `PhysicsCharacterTests.cpp`). The test
+   executable fails when an assertion of Jolt failed; before, only the log said so. Bugs fixed with regression tests:
+   a needle-like body turned against a push (negative inertia), a character crept down steep ground at a constant 0.65 m/s,
+   one that crouched could not jump in that tick, a joint did not break by a blow in any but the last collision step.
+   `GravityFactor` of characters (D-114), small and thin things (D-115). ThreadSanitizer: 83 physics test cases, nothing
+   but the owner field of `JPH::Mutex` (read without the lock by its own assertion). LuaLS 3.15.0 over the stubs and the
+   FeatureTest scripts: only deliberate misuse, now annotated.
+
+To do: AddressSanitizer over the final state, Release and Dist, Jolt's share of the cost, T13-review.md.

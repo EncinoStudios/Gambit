@@ -93,6 +93,9 @@ namespace Gambit
 				.Field("StepHeight", &Character::StepHeight, Attr::Range{ 0.0, 10.0 })
 				.Field("Mass", &Character::Mass, Attr::Range{ 0.0, 1.0e6 })
 				.Field("MaxStrength", &Character::MaxStrength, Attr::Range{ 0.0, 1.0e9 })
+				.Field(
+					"GravityFactor", &Character::GravityFactor, Attr::Range{ -100.0, 100.0 },
+					Attr::Tooltip{ "Of the world's gravity; 0 follows all of DesiredVelocity (climbing, flying)" })
 				.Field("Layer", &Character::Layer)
 				.Field("DesiredVelocity", &Character::DesiredVelocity)
 				.Field("Velocity", &Character::Velocity, Attr::NotSerialized{})

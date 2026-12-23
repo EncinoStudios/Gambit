@@ -130,12 +130,13 @@ namespace Gambit
 		float StepHeight = 0.3f;    // the highest step it walks onto
 		float Mass = 70.0f;         // presses on what it stands on
 		float MaxStrength = 100.0f; // the force in newtons with which it pushes bodies
+		float GravityFactor = 1.0f; // of the world's gravity: less for a wall run, 0 to climb or fly
 		std::string Layer = "Default";
 		// What gameplay asks for, in metres per second: the horizontal part is walked, a positive Y jumps when it
-		// stands. With zero gravity all of it is followed.
+		// stands. Without gravity (the world's or its own) all of it is followed.
 		glm::vec3 DesiredVelocity{ 0.0f };
 		// Runtime state, written by the simulation every tick.
-		glm::vec3 Velocity{ 0.0f }; // how it moved; a change by gameplay (of Y: a launch) is applied
+		glm::vec3 Velocity{ 0.0f }; // how it moved; of a change by gameplay only Y counts (a launch)
 		bool IsGrounded = false;
 		glm::vec3 GroundNormal{ 0.0f };
 		UUID GroundEntity; // what it stands on

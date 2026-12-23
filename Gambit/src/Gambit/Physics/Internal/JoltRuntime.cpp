@@ -30,8 +30,8 @@ namespace Gambit
 		}
 
 #ifdef JPH_ENABLE_ASSERTS
-		// Reported and counted, not trapped: bad content must never end the process, and the tests require the count to
-		// stay zero.
+		// Reported and counted, not trapped: bad content must never end the process. The tests require the count to
+		// stay zero (PhysicsWorld::GetAssertCount).
 		bool AssertToLog(const char* expression, const char* message, const char* file, JPH::uint line)
 		{
 			++s_AssertCount;

@@ -552,7 +552,8 @@ namespace Gambit
 				"Physics.AddAngularImpulse(wheel, Vec3(0, 1, 0))");
 			function(
 				"Physics.SetVelocity", "Physics.SetVelocity(entity: Entity, linear: Vec3, angular?: Vec3)",
-				"Sets RigidBody.LinearVelocity (and AngularVelocity), or a character's Velocity.",
+				"Sets RigidBody.LinearVelocity (and AngularVelocity), or a character's Velocity, of which Y counts: a "
+				"launch, on the ground or in the air. What a character walks is up to MoveCharacter.",
 				"Physics.SetVelocity(ball, Vec3(0, 5, 0))");
 			function(
 				"Physics.GetVelocity", "Physics.GetVelocity(entity: Entity) -> Vec3, Vec3",
@@ -561,7 +562,7 @@ namespace Gambit
 			function(
 				"Physics.MoveCharacter", "Physics.MoveCharacter(entity: Entity, velocity: Vec3)",
 				"Sets the velocity a CharacterController should walk with (DesiredVelocity). A positive Y jumps when "
-				"it stands on ground.",
+				"it stands on ground. With a GravityFactor of 0 it follows all of it (climbing, flying).",
 				"Physics.MoveCharacter(player, Vec3(2, 0, 0))");
 			function(
 				"Physics.SetGravity", "Physics.SetGravity(gravity: Vec3)", "The gravity of this world (m/s^2).",

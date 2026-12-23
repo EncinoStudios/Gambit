@@ -5,6 +5,7 @@
 #include "TestUtils/GpuTest.h"
 
 #include "Gambit/Core/Log.h"
+#include "Gambit/Physics/PhysicsWorld.h"
 #include "Gambit/RHI/ShaderLibrary.h"
 
 #include "GambitTestsEmbeddedShaders.h"
@@ -41,6 +42,15 @@ int main(int argc, char** argv)
 		std::fprintf(
 			stderr, "%llu error(s) were logged while the GPU test device was destroyed (see above)\n",
 			static_cast<unsigned long long>(errors));
+		if (result == 0)
+		{
+			result = 1;
+		}
+	}
+	// Jolt's assertions are only logged, and tests with hostile content capture the log.
+	if (const uint32_t asserts = Gambit::PhysicsWorld::GetAssertCount(); asserts != 0)
+	{
+		std::fprintf(stderr, "%u assertion(s) of Jolt failed\n", asserts);
 		if (result == 0)
 		{
 			result = 1;

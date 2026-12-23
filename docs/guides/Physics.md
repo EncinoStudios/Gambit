@@ -31,10 +31,21 @@ as the last physics step left them.
 ## Characters and joints
 
 `CharacterController` is an upright capsule (`Height`, `Radius`, `MaxSlopeDeg`, `StepHeight`). Steer it with
-`Physics.MoveCharacter(entity, velocity)`; read `IsGrounded`, `GroundEntity` and `Velocity`. `FixedJoint`, `HingeJoint`
-(limits, motor) and `DistanceJoint` connect to `ConnectedEntity` or the world, and break above `BreakForce` /
-`BreakTorque`. Jointed bodies pass through each other unless `CollideConnected` is set. An entity has one joint of each
-kind; child entities without a body carry more for the same body (glue between many chunks).
+`Physics.MoveCharacter(entity, velocity)`; read `IsGrounded`, `GroundEntity` and `Velocity`. Writing `Velocity.y` launches
+it, also in the air. `GravityFactor` is its share of gravity: at 0 it follows all of the velocity (climbing, flying). Its
+origin is the middle of the capsule: to crouch, change `Height` and move the `Transform` by half the difference. In the air
+it has only the velocity it is given: add that of the platform it jumped off if it should keep it.
+
+`FixedJoint`, `HingeJoint` (limits, motor) and `DistanceJoint` connect to `ConnectedEntity` or the world, and break above
+`BreakForce` / `BreakTorque`. Jointed bodies pass through each other unless `CollideConnected` is set. An entity has one
+joint of each kind; child entities without a body carry more for the same body (glue between many chunks).
+
+## Small and thin things
+
+The smallest half extent is 1 mm. A stack of thin bodies sinks into itself unless each is thicker than four times the number
+of bodies in the stack times what gravity moves a body in one collision step (`g / rate^2`: 2.7 mm at 60 Hz with one step,
+0.04 mm with 8). Raise `Physics.CollisionSteps`, and build tabletop scenes ten times as large, with ten times the
+gravity (D-115).
 
 ## When something does not simulate
 

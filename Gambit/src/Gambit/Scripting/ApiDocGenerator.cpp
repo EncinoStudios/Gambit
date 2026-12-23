@@ -491,7 +491,8 @@ namespace Gambit
 			   "\t\"runtime.builtin\": { \"io\": \"disable\", \"os\": \"disable\", \"debug\": \"disable\", "
 			   "\"package\": \"disable\" },\n"
 			   "\t\"workspace.library\": [\"library\"],\n"
-			   "\t\"diagnostics.disable\": [\"need-check-nil\"]\n"
+			   "\t\"diagnostics.disable\": [\"need-check-nil\"],\n"
+			   "\t\"type.weakNilCheck\": true\n"
 			   "}\n";
 	}
 

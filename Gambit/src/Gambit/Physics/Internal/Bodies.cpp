@@ -73,6 +73,39 @@ namespace Gambit
 			return dofs;
 		}
 
+		// The moment about the axis of a needle (or of two weights far apart) is so much smaller than the others that
+		// it drowns in the rounding of the tensor: Jolt then finds one that is far off or negative, and the body turns
+		// against a push. Such a tensor gets as much more about every axis as makes the smallest moment a thousandth of
+		// the largest, which Jolt finds to its own tolerance. One without products of inertia (a beam along an axis)
+		// has nothing to find, and is exact.
+		void Condition(JPH::Mat44& inertia)
+		{
+			constexpr double SmallestShare = 1.0e-3;
+			const double xx = inertia(0, 0);
+			const double yy = inertia(1, 1);
+			const double zz = inertia(2, 2);
+			const double xy = inertia(0, 1);
+			const double xz = inertia(0, 2);
+			const double yz = inertia(1, 2);
+			if (xy == 0.0 && xz == 0.0 && yz == 0.0)
+			{
+				return;
+			}
+			// From the invariants of the tensor: at least the largest moment, and at most the smallest.
+			const double largest = (xx + yy + zz) * 0.5;
+			const double minors = xx * yy - xy * xy + xx * zz - xz * xz + yy * zz - yz * yz;
+			const double determinant = xx * (yy * zz - yz * yz) - xy * (xy * zz - yz * xz) + xz * (xy * yz - yy * xz);
+			const double smallest = minors > 0.0 ? determinant / minors : 0.0;
+			const double missing = largest * SmallestShare - smallest;
+			if (missing > 0.0)
+			{
+				for (JPH::uint axis = 0; axis < 3; ++axis)
+				{
+					inertia(axis, axis) += static_cast<float>(missing);
+				}
+			}
+		}
+
 		// Mass and inertia from the shape, scaled to the asked mass. Kinematic bodies are never pushed: any sensible
 		// values do (mesh shapes have none of their own).
 		[[nodiscard]] JPH::MassProperties MassOf(const BodyParams& params, const JPH::Shape& shape)
@@ -87,6 +120,7 @@ namespace Gambit
 			mass = shape.GetMassProperties();
 			const float wanted = params.Mass > 0.0f ? params.Mass : std::max(mass.mMass, MinBodyMass);
 			mass.ScaleToMass(wanted);
+			Condition(mass.mInertia);
 			return mass;
 		}
 

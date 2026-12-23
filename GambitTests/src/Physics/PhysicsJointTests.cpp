@@ -462,6 +462,39 @@ TEST_CASE("Physics: child entities carry further joints of the same body")
 	}
 }
 
+TEST_CASE("Physics: a blow breaks a joint in whichever collision step it lands")
+{
+	for (const uint32_t steps : { 1u, 2u, 4u })
+	{
+		CAPTURE(steps);
+		PhysicsSetup setup;
+		setup.Settings.CollisionSteps = steps;
+		PhysicsScene scene(setup);
+		Entity fixed = Bob(scene, { 0.0f, 5.0f, 0.0f });
+		fixed.AddComponent<FixedJointComponent>().BreakForce = 1000.0f;
+		Entity hinged = Bob(scene, { 5.0f, 5.0f, 0.0f });
+		hinged.AddComponent<HingeJointComponent>().BreakForce = 1000.0f;
+		scene.Tick(10);
+		REQUIRE(scene.Physics().GetJointCount() == 2);
+		// The solver works against an impulse in the first step only.
+		const glm::vec3 blow(0.0f, 0.0f, 50.0f);
+		CHECK(scene.Physics().GetCommands().AddImpulse(fixed.GetUUID(), blow));
+		CHECK(scene.Physics().GetCommands().AddImpulse(hinged.GetUUID(), blow));
+		scene.Tick();
+		CHECK(fixed.GetComponent<FixedJointComponent>().IsBroken);
+		CHECK(hinged.GetComponent<HingeJointComponent>().IsBroken);
+		const auto broken = scene.Events<JointBrokenEvent>();
+		REQUIRE(broken.size() == 2);
+		CHECK(broken[0].Force > 1000.0f);
+
+		// What holds the weight in one step holds it in several.
+		Entity resting = Bob(scene, { 10.0f, 5.0f, 0.0f });
+		resting.AddComponent<FixedJointComponent>().BreakForce = 30.0f;
+		scene.Tick(60);
+		CHECK_FALSE(resting.GetComponent<FixedJointComponent>().IsBroken);
+	}
+}
+
 TEST_CASE("Physics: hundreds of glued chunks are made and break in one tick")
 {
 	PhysicsScene scene;

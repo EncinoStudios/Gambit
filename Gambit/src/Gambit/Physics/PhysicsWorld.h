@@ -120,6 +120,9 @@ namespace Gambit
 
 		// The physics of `world`; nullptr without one.
 		[[nodiscard]] static PhysicsWorld* Find(const World& world) noexcept;
+		// How often an assertion of Jolt has failed in this process (Debug builds log them and go on): a bug in the
+		// engine, never in content. The test executable fails when it is not 0.
+		[[nodiscard]] static uint32_t GetAssertCount() noexcept;
 
 		// Creates, changes and removes bodies, characters and joints to match the components.
 		void Sync(World& world);

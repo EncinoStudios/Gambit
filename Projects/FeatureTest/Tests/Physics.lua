@@ -58,14 +58,14 @@ Test("Physics: the stack stands and falls asleep", { Scene = "Scenes/Physics.gsc
 
 Test("Physics: a kicked ball rolls through the sensor", { Scene = "Scenes/Physics.gscene", Tags = { "physics" },
 	Run = function(t)
-		local ball, gate = t.World:Find("Ball"), t.World:Find("Gate")
-		Physics.SetVelocity(ball, Vec3(6, 0, 0))
+		local kicked, gate = t.World:Find("Ball"), t.World:Find("Gate")
+		Physics.SetVelocity(kicked, Vec3(6, 0, 0))
 		local enter = waitForEvent(t, "TriggerEnter", nil, 120)
 		t:ExpectEq(enter.EntityA, gate)
-		t:ExpectEq(enter.EntityB, ball)
+		t:ExpectEq(enter.EntityB, kicked)
 		local leave = waitForEvent(t, "TriggerExit", nil, 120)
-		t:ExpectEq(leave.EntityB, ball)
-		t:ExpectTrue(ball:Get("Transform").Translation.x > 6.5, "nothing stopped it")
+		t:ExpectEq(leave.EntityB, kicked)
+		t:ExpectTrue(kicked:Get("Transform").Translation.x > 6.5, "nothing stopped it")
 	end })
 
 Test("Physics: the character walks up the stairs", { Scene = "Scenes/Physics.gscene", Tags = { "physics" },
@@ -182,6 +182,7 @@ Test("Physics: bad arguments are refused with a reason", { Tags = { "physics" },
 	local nan = 0 / 0
 	t:ExpectError(function() Physics.AddForce(still, Vec3(nan, 0, 0)) end, "Physics.AddForce: value")
 	t:ExpectError(function() Physics.AddForce(plain, Vec3(0, 1, 0)) end, "'Plain' has no RigidBody")
+	---@diagnostic disable-next-line: param-type-mismatch
 	t:ExpectError(function() Physics.AddImpulse(still, Vec3(0, 1, 0), 5) end, "point: expected a Vec3")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Vec3(0, 0, 0)) end, "no direction")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Down, -1) end, "maxDistance")
@@ -189,6 +190,7 @@ Test("Physics: bad arguments are refused with a reason", { Tags = { "physics" },
 		"unknown key 'Layer' %(known keys: Layers, IncludeSensors, Ignore%)")
 	t:ExpectError(function() Physics.Raycast(Vec3(0, 0, 0), Down, 1, { Layers = { "Nope" } }) end,
 		"unknown layer 'Nope'")
+	---@diagnostic disable-next-line: assign-type-mismatch
 	t:ExpectError(function() Physics.Overlap({ Type = "Cone" }, Vec3(0, 0, 0)) end, "shape.Type")
 	t:ExpectError(function() Physics.Overlap({ Type = "Sphere", Radius = -1 }, Vec3(0, 0, 0)) end, "shape.Radius")
 	t:ExpectError(function() Physics.Overlap({ Type = "Sphere", Radius = 1, Size = 2 }, Vec3(0, 0, 0)) end,

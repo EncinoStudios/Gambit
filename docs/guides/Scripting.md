@@ -161,8 +161,8 @@ engine's own feature tests, which CTest runs.
 component including the project's) and a `.luarc.json`, which it does not overwrite when yours differs. `<dir>` is the
 project, or the folder that the editor opens. `entity:Get("Transform")`, the variables of a `world:Query` loop, `t`, `world`
 and `dt` are typed, so that a misspelled field or method is underlined. Run it again when components change. The generated
-settings turn `need-check-nil` off: `Get` returns nil for a component the entity does not have, and a script that expects
-it is right to fail there. `lua-language-server --check <dir>` reports the same in a terminal.
+settings turn `need-check-nil` off and `type.weakNilCheck` on: `Get` returns nil for a component the entity does not have
+(`Find` for an entity that is not there), and a script that expects it is right to fail there. `lua-language-server --check <dir>` reports the same in a terminal.
 [`docs/api/Lua.md`](../api/Lua.md) is the reference; `gambit api-docs --out docs/api/Lua.md` regenerates it and a test
 fails when it is out of date.
 

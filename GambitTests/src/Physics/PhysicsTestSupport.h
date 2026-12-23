@@ -34,8 +34,8 @@ namespace Gambit::Tests
 	{
 		Scope<World> Scene;
 
-		explicit PhysicsScene(PhysicsSetup setup = {})
-			: Scene(CreateScope<World>(PhysicsTestTypes()))
+		explicit PhysicsScene(PhysicsSetup setup = {}, TypeRegistry& types = PhysicsTestTypes())
+			: Scene(CreateScope<World>(types))
 		{
 			Attach(*Scene, setup);
 		}

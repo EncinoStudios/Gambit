@@ -677,3 +677,28 @@ alike: `IWorldResource::GetProblems` names it, `sim.run` lists it as warnings an
 Overflowing capacities belong here because what Jolt then drops depends on thread timing (D-101). The first 100 problems
 of a world count, each once per entity. A joint whose other end was there and went away, or is disabled, is no problem:
 play does that.
+
+**D-114 A character has its own share of gravity (T13 review, extends D-109).** `CharacterController.GravityFactor` scales the
+world's gravity for one character. At 0 it follows all of `DesiredVelocity`, as in a world without gravity: climbing,
+mantling, ladders and flying are then plain Lua. Without it a script would have to add back each tick what gravity takes.
+Everything else that parkour needs (T27) can be written in Lua: coyote time and buffered jumps with `Velocity.y`, wall jumps
+with `DesiredVelocity`, vaults with shape casts, a slide or crouch by changing `Height`. A character that leaves a moving
+platform does not keep the platform's velocity; gameplay that wants it adds it to `DesiredVelocity`.
+
+**D-115 Small and thin bodies (T13 review, extends D-105).** The smallest half extent stays 1 mm: a playing card at its real
+size (0.3 mm thick) is refused with an error. Size is not what makes a stack hold, though. Gravity moves a body 2.7 mm per
+tick at 60 Hz, almost the thickness of a poker chip, and with one collision step a stack of thin things sinks into itself
+silently. Measured, 20 chips (66 mm) and 7 cards (2.1 mm), heights in mm at real size after 10 s:
+
+| World | 1 step | 4 steps | 8 steps |
+|---|---|---|---|
+| chips, real size | 22 | 28 | 64 |
+| chips, size and gravity x10 | 21 | 55 | 64 |
+| cards, size and gravity x10 | 0.5 | 1.5 | 1.9 |
+| cards, size x10, normal gravity (falls slower) | 1.2 | 2.0 | 2.1 |
+
+Over 80 such runs one number decides: the thickness divided by the number of bodies in the stack and by what gravity moves
+a body in a collision step. From 2 on a stack keeps nine tenths of its height, from 4 on 97 %.
+
+A tabletop game (T28) therefore builds its table ten times as large, multiplies `Physics.Gravity` by ten and sets
+`Physics.CollisionSteps` to 8. A deck is one body, not 52: even so its cards would sink to half its height.

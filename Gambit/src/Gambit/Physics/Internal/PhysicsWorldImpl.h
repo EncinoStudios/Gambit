@@ -170,6 +170,9 @@ namespace Gambit
 		uint32_t Index = 0; // in ConstraintIds, also the solver priority
 		float InitialDistance = 0.0f;
 		bool HoldsPair = false; // whether it is counted in Impl::Jointed
+		// The highest impulses of the collision steps of this tick but the last, of a joint that can break.
+		float PeakForceImpulse = 0.0f;
+		float PeakTorqueImpulse = 0.0f;
 	};
 
 	// An entity pair that touches.
@@ -283,6 +286,8 @@ namespace Gambit
 		void ApplyJointParams(JointRecord& record);
 		// Whether the two bodies of the joint pass through each other because of it.
 		void HoldPair(JointRecord& record, bool hold);
+		// Runs Jolt's update; what the joints bear in each of its collision steps counts for BreakJoints.
+		[[nodiscard]] JPH::EPhysicsUpdateError UpdateSystem(float deltaTime, int steps);
 		void BreakJoints(Gambit::World& world, float subStep);
 
 		// Internal/Contacts.cpp

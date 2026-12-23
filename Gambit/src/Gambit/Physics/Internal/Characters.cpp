@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 
 // Characters (Jolt CharacterVirtual): upright capsules that walk, stand, climb steps and push bodies.
 
@@ -144,8 +145,14 @@ namespace Gambit
 			}
 
 			auto found = Characters.find(entity);
+			// One that crouches is made anew and goes on as it was: on its ground, from which it may jump in this tick.
+			std::optional<JPH::StateRecorderImpl> state;
+			bool stepped = false;
 			if (found != Characters.end() && !(found->second.Params == params))
 			{
+				state.emplace();
+				found->second.Character->SaveState(*state);
+				stepped = found->second.Stepped;
 				RemoveCharacter(entity);
 				found = Characters.end();
 			}
@@ -164,6 +171,13 @@ namespace Gambit
 					continue;
 				}
 				MakeCharacter(entity, record, position);
+				if (state)
+				{
+					state->Rewind();
+					record.Character->RestoreState(*state);
+					record.Character->SetPosition(ToJolt(position));
+					record.Stepped = stepped;
+				}
 				Characters.emplace(entity, std::move(record));
 				continue;
 			}
@@ -198,8 +212,18 @@ namespace Gambit
 			const bool grounded = record.Stepped
 				&& character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
 				&& current.y - ground.y <= 0.1f;
-			const bool weightless = Gravity == glm::vec3(0.0f);
+			const glm::vec3 gravity = Gravity * Sanitize(component.GravityFactor, -100.0f, 100.0f, 1.0f);
+			const bool weightless = gravity == glm::vec3(0.0f);
 			glm::vec3 velocity(desired.x, current.y, desired.z);
+			if (character.GetGroundState() == JPH::CharacterBase::EGroundState::OnSteepGround && current.y < 0.0f)
+			{
+				// It slides: the slope turned a part of its fall into a horizontal motion, which gameplay's replaces.
+				// The fall that makes this motion again goes on, or it would creep down at a constant speed.
+				const float up = character.GetGroundNormal().GetY();
+				velocity.y = std::max(
+					current.y / std::max(1.0f - up * up, 1.0e-3f),
+					std::min(character.GetLinearVelocity().GetY(), current.y));
+			}
 			if (weightless)
 			{
 				velocity = desired;
@@ -208,18 +232,18 @@ namespace Gambit
 			{
 				velocity = ground + glm::vec3(desired.x, std::max(desired.y, 0.0f), desired.z);
 			}
-			velocity = LimitSpeed(velocity + Gravity * deltaTime);
+			velocity = LimitSpeed(velocity + gravity * deltaTime);
 			// No walking up what is too steep.
 			velocity = ToGlm(character.CancelVelocityTowardsSteepSlopes(ToJolt(velocity)));
 			character.SetLinearVelocity(ToJolt(velocity));
 
 			const JPH::Vec3 before = character.GetPosition();
 			JPH::CharacterVirtual::ExtendedUpdateSettings settings;
-			settings.mStickToFloorStepDown = JPH::Vec3(0.0f, -record.Params.StepHeight, 0.0f);
+			settings.mStickToFloorStepDown = JPH::Vec3(0.0f, weightless ? 0.0f : -record.Params.StepHeight, 0.0f);
 			settings.mWalkStairsStepUp = JPH::Vec3(0.0f, record.Params.StepHeight, 0.0f);
 			const JPH::ObjectLayer layer = MakeObjectLayer(record.Params.Layer, true);
 			character.ExtendedUpdate(
-				deltaTime, ToJolt(Gravity), settings, System->GetDefaultBroadPhaseLayerFilter(layer),
+				deltaTime, ToJolt(gravity), settings, System->GetDefaultBroadPhaseLayerFilter(layer),
 				System->GetDefaultLayerFilter(layer), NotJointedFilter(*Jointed, record.InnerBody), {}, *Allocator);
 			record.Stepped = true;
 

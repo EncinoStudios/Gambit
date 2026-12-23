@@ -3,6 +3,7 @@
 #include "Gambit/Core/Timer.h"
 
 #include <array>
+#include <thread>
 
 using namespace Gambit;
 using namespace Gambit::Tests;
@@ -134,11 +135,11 @@ namespace
 		return trace;
 	}
 
-	Scope<PhysicsScene> Playground(int32_t workers)
+	Scope<PhysicsScene> Playground(int32_t workers, TypeRegistry& types = PhysicsTestTypes())
 	{
 		PhysicsSetup setup;
 		setup.WorkerThreads = workers;
-		auto scene = CreateScope<PhysicsScene>(setup);
+		auto scene = CreateScope<PhysicsScene>(setup, types);
 		scene->Scene->GetRandom().Seed(77);
 		BuildPlayground(*scene);
 		return scene;
@@ -222,6 +223,73 @@ TEST_CASE("Physics: a copied world goes on exactly like the original" * doctest:
 				Run(*copy, copyAt + 240, copyAt + 300).Hashes, Run(*again, copyAt + 240, copyAt + 300).Hashes)
 			== -1);
 	}
+}
+
+TEST_CASE("Physics: worlds that run at the same time do not notice each other" * doctest::test_suite("slow"))
+{
+	// Jolt has state of the whole process (its factory and types), which comes with the first world and goes with the
+	// last: here the first and last come and go on every thread at once.
+	constexpr int Ticks = 60;
+	const std::vector<uint64_t> reference = [] {
+		const auto scene = Playground(0);
+		return Run(*scene->Scene, 0, Ticks).Hashes;
+	}();
+	std::array<std::vector<uint64_t>, 4> hashes;
+	std::vector<std::thread> threads;
+	threads.reserve(hashes.size());
+	for (size_t index = 0; index < hashes.size(); ++index)
+	{
+		threads.emplace_back([&hashes, index] {
+			TypeRegistry types; // belongs to one thread
+			RegisterEngineTypes(types);
+			for (int round = 0; round < 2; ++round)
+			{
+				const auto scene = Playground(index % 2 == 0 ? 0 : 1, types);
+				hashes[index] = Run(*scene->Scene, 0, Ticks).Hashes;
+			}
+		});
+	}
+	for (std::thread& thread : threads)
+	{
+		thread.join();
+	}
+	for (const std::vector<uint64_t>& result : hashes)
+	{
+		CHECK(FirstDifference(reference, result) == -1);
+	}
+}
+
+TEST_CASE("Physics: worlds can go in any order, copies before and after their originals")
+{
+	PhysicsSetup setup;
+	setup.WorkerThreads = 1;
+	std::vector<Scope<World>> worlds;
+	for (int index = 0; index < 6; ++index)
+	{
+		if (index % 2 == 1)
+		{
+			worlds.push_back(World::Copy(*worlds.back()));
+			PhysicsScene::Attach(*worlds.back(), setup);
+			continue;
+		}
+		PhysicsScene scene(setup);
+		scene.Floor();
+		scene.Sphere("Ball", { 0.0f, 2.0f, 0.0f }, 0.5f).AddComponent<FixedJointComponent>();
+		scene.Add("Hero", { 5.0f, 1.0f, 0.0f }).AddComponent<CharacterControllerComponent>();
+		scene.Tick(5);
+		worlds.push_back(std::move(scene.Scene));
+	}
+	for (const size_t gone : { 0u, 4u, 2u, 0u, 1u })
+	{
+		worlds.erase(worlds.begin() + static_cast<std::ptrdiff_t>(gone));
+		for (const Scope<World>& world : worlds)
+		{
+			world->Tick(TimeStep(PhysicsDelta));
+			CHECK(PhysicsWorld::Find(*world)->GetBodyCount() == 2);
+			CHECK(PhysicsWorld::Find(*world)->GetJointCount() == 1);
+		}
+	}
+	CHECK(worlds.size() == 1);
 }
 
 TEST_CASE("Physics: a copy made before the first tick sees later edits like the original")

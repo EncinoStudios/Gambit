@@ -310,6 +310,11 @@ namespace Gambit
 		return world.FindResource<PhysicsWorld>();
 	}
 
+	uint32_t PhysicsWorld::GetAssertCount() noexcept
+	{
+		return JoltRuntime::GetAssertCount();
+	}
+
 	Scope<IWorldResource> PhysicsWorld::Clone() const
 	{
 		auto copy = CreateScope<PhysicsWorld>(m_Impl->Setup);
@@ -345,8 +350,7 @@ namespace Gambit
 		std::vector<UUID> moved;
 		impl.CollectActive(moved);
 		const auto steps = static_cast<int>(impl.Setup.Settings.CollisionSteps);
-		const JPH::EPhysicsUpdateError errors =
-			impl.System->Update(deltaTime, steps, impl.Allocator.get(), impl.Jobs.get());
+		const JPH::EPhysicsUpdateError errors = impl.UpdateSystem(deltaTime, steps);
 		impl.Stepped = true;
 		// What Jolt drops on these depends on thread timing (D-101).
 		if ((errors & JPH::EPhysicsUpdateError::BodyPairCacheFull) != JPH::EPhysicsUpdateError::None)

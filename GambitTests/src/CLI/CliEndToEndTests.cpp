@@ -436,6 +436,11 @@ TEST_CASE("CLI: gambit api-stubs and api-docs write the script API, the project'
 	CHECK(read(out / "library" / "gambit.lua").starts_with("---@meta\n"));
 	CHECK(read(out / "library" / "components.lua").find("---@field Rows integer") != std::string::npos);
 	CHECK(read(out / ".luarc.json").find("\"Lua 5.4\"") != std::string::npos);
+	const Result<Json> config = ParseJson(read(out / ".luarc.json"));
+	REQUIRE(config);
+	// What world:Find and Get return may be nil: neither its use nor passing it on is worth a warning.
+	CHECK(config->at("diagnostics.disable").at(0) == "need-check-nil");
+	CHECK(config->at("type.weakNilCheck") == true);
 
 	std::ofstream(out / ".luarc.json", std::ios::binary) << "{}\n";
 	CHECK(tool.Execute({ "api-stubs", "--out", out.generic_string() }).ExitCode() == 0);

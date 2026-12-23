@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/PhysicsStepListener.h>
 
 // Fixed, hinge and distance joints between an entity's body and another's (or the world), and how they break.
 
@@ -23,6 +24,75 @@ namespace Gambit
 			JointKey Key;
 			JointFrame Frame;
 			JointParams Params;
+		};
+
+		[[nodiscard]] bool CanBreak(const JointRecord& record)
+		{
+			return record.Params.BreakForce > 0.0f || record.Params.BreakTorque > 0.0f;
+		}
+
+		// Notes what the solver did for the joint in the last collision step.
+		void RaisePeak(JointRecord& record)
+		{
+			const JPH::Body& second = *record.Constraint->GetBody2();
+			const JPH::Body& first = *record.Constraint->GetBody1();
+			if (!second.IsActive() && !(first.GetID().IsInvalid() ? false : first.IsActive()))
+			{
+				return; // nothing solved, the impulses are old
+			}
+			float force = 0.0f;
+			float torque = 0.0f;
+			switch (record.Key.Kind)
+			{
+				case JointKind::Fixed:
+				{
+					const auto& fixed = static_cast<const JPH::FixedConstraint&>(*record.Constraint);
+					force = fixed.GetTotalLambdaPosition().Length();
+					torque = fixed.GetTotalLambdaRotation().Length();
+					break;
+				}
+				case JointKind::Hinge:
+				{
+					const auto& hinge = static_cast<const JPH::HingeConstraint&>(*record.Constraint);
+					force = hinge.GetTotalLambdaPosition().Length();
+					const JPH::Vector<2> rotation = hinge.GetTotalLambdaRotation();
+					torque = JPH::Vec3(rotation[0], rotation[1], hinge.GetTotalLambdaRotationLimits()).Length();
+					break;
+				}
+				case JointKind::Distance:
+					force = std::abs(
+						static_cast<const JPH::DistanceConstraint&>(*record.Constraint).GetTotalLambdaPosition());
+					break;
+			}
+			record.PeakForceImpulse = std::max(record.PeakForceImpulse, force);
+			record.PeakTorqueImpulse = std::max(record.PeakTorqueImpulse, torque);
+		}
+
+		// Jolt keeps the impulses of the last collision step only: this reads them before each next one.
+		class PeakListener final : public JPH::PhysicsStepListener
+		{
+		public:
+			explicit PeakListener(std::vector<JointRecord>& joints)
+				: m_Joints(joints)
+			{}
+
+			void OnStep(const JPH::PhysicsStepListenerContext& context) override
+			{
+				if (context.mIsFirstStep)
+				{
+					return;
+				}
+				for (JointRecord& record : m_Joints)
+				{
+					if (CanBreak(record))
+					{
+						RaisePeak(record);
+					}
+				}
+			}
+
+		private:
+			std::vector<JointRecord>& m_Joints;
 		};
 
 		[[nodiscard]] float Sanitize(float value, float minimum, float maximum, float fallback)
@@ -369,6 +439,19 @@ namespace Gambit
 		System->GetBodyInterface().ActivateConstraint(Joints.back().Constraint);
 	}
 
+	JPH::EPhysicsUpdateError PhysicsWorld::Impl::UpdateSystem(float deltaTime, int steps)
+	{
+		if (steps == 1 || std::ranges::none_of(Joints, CanBreak))
+		{
+			return System->Update(deltaTime, steps, Allocator.get(), Jobs.get());
+		}
+		PeakListener peaks(Joints);
+		System->AddStepListener(&peaks);
+		const JPH::EPhysicsUpdateError errors = System->Update(deltaTime, steps, Allocator.get(), Jobs.get());
+		System->RemoveStepListener(&peaks);
+		return errors;
+	}
+
 	void PhysicsWorld::Impl::BreakJoints(World& world, float subStep)
 	{
 		struct Broken
@@ -379,46 +462,16 @@ namespace Gambit
 			float Torque;
 		};
 		std::vector<Broken> broken;
-		for (const JointRecord& record : Joints)
+		for (JointRecord& record : Joints)
 		{
-			const JointParams& params = record.Params;
-			if (params.BreakForce <= 0.0f && params.BreakTorque <= 0.0f)
+			if (!CanBreak(record))
 			{
 				continue;
 			}
-			const JPH::Body& second = *record.Constraint->GetBody2();
-			const JPH::Body& first = *record.Constraint->GetBody1();
-			if (!second.IsActive() && !(first.GetID().IsInvalid() ? false : first.IsActive()))
-			{
-				continue; // nothing solved, the impulses are old
-			}
-			float force = 0.0f;
-			float torque = 0.0f;
-			switch (record.Key.Kind)
-			{
-				case JointKind::Fixed:
-				{
-					const auto& fixed = static_cast<const JPH::FixedConstraint&>(*record.Constraint);
-					force = fixed.GetTotalLambdaPosition().Length() / subStep;
-					torque = fixed.GetTotalLambdaRotation().Length() / subStep;
-					break;
-				}
-				case JointKind::Hinge:
-				{
-					const auto& hinge = static_cast<const JPH::HingeConstraint&>(*record.Constraint);
-					force = hinge.GetTotalLambdaPosition().Length() / subStep;
-					const JPH::Vector<2> rotation = hinge.GetTotalLambdaRotation();
-					const float limit = hinge.GetTotalLambdaRotationLimits();
-					torque = JPH::Vec3(rotation[0], rotation[1], limit).Length() / subStep;
-					break;
-				}
-				case JointKind::Distance:
-					force =
-						std::abs(
-							static_cast<const JPH::DistanceConstraint&>(*record.Constraint).GetTotalLambdaPosition())
-						/ subStep;
-					break;
-			}
+			RaisePeak(record);
+			const JointParams& params = record.Params;
+			const float force = std::exchange(record.PeakForceImpulse, 0.0f) / subStep;
+			const float torque = std::exchange(record.PeakTorqueImpulse, 0.0f) / subStep;
 			if ((params.BreakForce > 0.0f && force > params.BreakForce)
 			    || (params.BreakTorque > 0.0f && torque > params.BreakTorque))
 			{

@@ -2,7 +2,6 @@
 
 #include "Gambit/Renderer/Internal/GltfRig.h"
 
-
 #include <set>
 
 namespace Gambit::Internal

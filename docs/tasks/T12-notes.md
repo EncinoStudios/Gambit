@@ -1,7 +1,7 @@
 # T12 notes
 
 ## State
-Complete, in review. All deliverables done; decisions D-094..D-096. CI green on all seven jobs at 46d6119.
+Reviewed (`T12-review.md`), which settles the points below. All deliverables done; decisions D-094..D-096. CI green on all seven jobs at 46d6119.
 
 ## Checks
 - GCC Debug: `scripts/check.py` OK, 945 test cases, 1315284 assertions, 11 smoke tests.

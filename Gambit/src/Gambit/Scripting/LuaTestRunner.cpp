@@ -265,8 +265,9 @@ namespace Gambit
 			{
 				const bool ofTest = error.Context == context;
 				testFailed = testFailed || ofTest;
+				const std::string_view words = Bindings::WithoutLocation(error.Message);
 				if ((ofTest && stopped)
-				    || (!stopMessage.empty() && Bindings::WithoutLocation(error.Message) == stopMessage))
+				    || (!stopMessage.empty() && (words == stopMessage || words == Bindings::AbortedCallMessage)))
 				{
 					continue; // the runner stopped it, and says why itself
 				}

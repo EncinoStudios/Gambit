@@ -67,9 +67,12 @@ namespace Gambit
 		constexpr size_t MaxRenderedEntries = 20;
 		constexpr int MaxRenderDepth = 3;
 		constexpr int MaxEqualDepth = 16;
-		// What a tick costs besides the scripts it runs, plus one unit per entity: it bounds how long a test can keep
-		// the runner busy.
+		// What a tick costs besides the scripts it runs: it bounds how long a test can keep the runner busy. An entity
+		// takes the engine's own systems about as long as 50 instructions take a script (Release); fewer are charged,
+		// so that a hundred thousand entities can run for a while. Hashing the state costs more, but is not charged:
+		// a test must not run out of work because someone checks its determinism.
 		constexpr uint64_t WorkPerTick = 1000;
+		constexpr uint64_t WorkPerEntity = 20;
 		// The work (CountScriptWork) of what the functions of `t` do in C++, which a test may repeat as it likes:
 		// putting a value into words, looking at one entry of a table for that, and trying the bindings of an action.
 		constexpr uint64_t DescribeWork = 100;
@@ -413,7 +416,7 @@ namespace Gambit
 			}
 			run.InTick = false;
 			++run.Ticks;
-			run.TickWork += WorkPerTick + run.Scene->GetEntityCount();
+			run.TickWork += WorkPerTick + run.Scene->GetEntityCount() * WorkPerEntity;
 			if (run.Settings.RecordHashes)
 			{
 				run.RecordHash();

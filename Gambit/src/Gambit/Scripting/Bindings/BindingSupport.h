@@ -51,6 +51,8 @@ namespace Gambit::Bindings
 	// Spends the budget of the running call, so that the watchdog raises at every further instruction: a script cannot
 	// catch its way out of it. `thread` is the thread that is running.
 	void AbortRunningCall(ScriptEngine& engine, lua_State* thread) noexcept;
+	// What the watchdog says then; whoever aborted the call knows why.
+	inline constexpr const char* AbortedCallMessage = "the script has been stopped";
 	// Whether the last (or running) outermost call went over its budget, even if the script caught the error.
 	[[nodiscard]] bool IsCallBudgetExceeded(const ScriptEngine& engine) noexcept;
 	// The work of all calls of the engine so far, in the units of ScriptLimits::InstructionsPerCall.

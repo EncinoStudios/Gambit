@@ -3,6 +3,7 @@
 #include "Gambit/Core/Utf8.h"
 #include "Gambit/Scripting/LuaTestReport.h"
 
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -172,6 +173,33 @@ TEST_CASE("Scripting: the JUnit XML groups tests by a dotted class name and keep
 	const std::string xml = ToJUnitXml(report);
 	CHECK(xml.find("name=\"opens\" classname=\"Tests.Doors.v1_2 Open\"") != std::string::npos);
 	CHECK(xml.find("file=\"Tests/Doors/v1.2 Open.lua\" line=\"7\"") != std::string::npos);
+}
+
+TEST_CASE("Scripting: the summary stays short whatever a test writes, and never hides an error")
+{
+	LuaTestReport report;
+	LuaTestResult test;
+	test.Name = "noisy";
+	test.File = "Tests/A.lua";
+	test.Status = LuaTestStatus::Error;
+	for (int index = 0; index < 50; ++index)
+	{
+		LuaTestMessage message;
+		message.Message = std::string(599, 'x') + "\xE2\x82\xAC" + std::string(2000, 'x');
+		message.IsError = index == 49;
+		test.Messages.push_back(message);
+		test.Log.push_back(std::format("line {}", index));
+	}
+	test.DroppedMessages = 5;
+	report.Tests.push_back(test);
+
+	const std::string summary = FormatSummary(report);
+	CHECK(summary.size() < 10'000);
+	CHECK(IsValidUtf8(summary));
+	CHECK(summary.starts_with("ERROR noisy: xxx"));
+	CHECK(summary.find("FAIL noisy: 45 more messages\n") != std::string::npos);
+	CHECK(summary.find("    log: line 19\n    log: 30 more lines\n") != std::string::npos);
+	CHECK(ToJson(report).dump().size() > 100'000); // the data has everything
 }
 
 TEST_CASE("Scripting: a run that failed as a whole is an error in the JUnit XML")

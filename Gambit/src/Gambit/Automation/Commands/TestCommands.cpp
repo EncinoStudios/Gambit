@@ -126,9 +126,10 @@ namespace Gambit::Commands
 		                       BooleanArg("junit", "Also return the results as a JUnit XML document (data.junit)")
 		                           .WithDefault(false) },
 				.ResultDescription =
-					"{ total, passed, failed, errors, skipped, durationSeconds, problem?, loadErrors, tests: [{ name, "
-					"file, line, status, seed, ticks, durationSeconds, messages: [{ kind, file, line, message, tick, "
-					"traceback? }], log, skipReason? }], junit? }",
+					"{ total, passed, failed, errors, skipped, unchecked (passed without an expectation), "
+					"durationSeconds, problem?, loadErrors, tests: [{ name, file, line, status, seed, ticks, "
+					"expectations, durationSeconds, messages: [{ kind, file, line, message, tick, traceback? }], "
+					"droppedMessages?, log, skipReason? }], junit? }",
 				.Flags = CommandFlags::RequiresProject,
 			},
 			TestRun);

@@ -132,8 +132,15 @@ namespace Gambit
 			return within;
 		}
 
+		// The work of a call that AbortRunningCall ended.
+		constexpr uint64_t AbortedWork = std::numeric_limits<uint64_t>::max();
+
 		std::string WorkLimitMessage(const ScriptEngineState& state)
 		{
+			if (state.WorkDone == AbortedWork)
+			{
+				return Bindings::AbortedCallMessage;
+			}
 			return std::format(
 				"instruction limit of {} exceeded (an endless loop?)", state.Specification.Limits.InstructionsPerCall);
 		}
@@ -941,8 +948,11 @@ end
 	void Bindings::AbortRunningCall(ScriptEngine& engine, lua_State* thread) noexcept
 	{
 		ScriptEngineState& state = GetState(engine.GetLuaState());
-		state.WorkDone = std::numeric_limits<uint64_t>::max();
-		state.BudgetExceeded = true;
+		if (!state.BudgetExceeded) // else the watchdog goes on as it began
+		{
+			state.WorkDone = AbortedWork;
+			state.BudgetExceeded = true;
+		}
 		TightenWatchdog(state.Lua);
 		TightenWatchdog(thread);
 	}

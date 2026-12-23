@@ -582,6 +582,9 @@ for a tick where none can run (in a system, a coroutine or `OnDestroy`) is an er
 belongs to the test: its errors and expectations count. The replay check compares the outcome and the log too, which
 shows differences in script locals that no hash covers. A test that passed without checking anything passes, and the
 summary counts it ("without an expectation"): smoke tests are legitimate, but nobody should mistake them for more.
+A tick costs a test work of its own, by the number of entities, and so do the functions of `t`; hashing for the replay
+check costs none, so that the check cannot make a test run out of work. The human summary shows the first 10 messages and
+20 log lines of a test, errors first; the JSON and JUnit forms have all that was recorded.
 
 **D-099 Modules describe themselves to the stubs (T12 review, extends D-096).** An `ApiEntry` carries what its signature
 cannot say to the editor: annotations of its class, the values of a table of codes, or a declaration with generics. The

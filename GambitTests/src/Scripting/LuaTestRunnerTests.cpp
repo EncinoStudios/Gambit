@@ -13,6 +13,7 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include <vector>
 
 // The Lua test runner (D-041, D-095): discovery and filtering, what a failing test reports, and that no test can hang,
 // crash or reach into another.
@@ -362,6 +363,72 @@ Test("other seed", { Seed = 2, Run = function(t) t:ExpectEq(t.World.Random:Int(1
 	CHECK(Contains(keeps.Messages.at(0).Message, "while it is ticking"));
 }
 
+namespace
+{
+	// Notes the state hash of its world at the end of every tick.
+	class HashProbe final : public ISystem
+	{
+	public:
+		explicit HashProbe(std::vector<uint64_t>& hashes)
+			: m_Hashes(hashes)
+		{}
+
+		[[nodiscard]] std::string_view GetName() const override { return "ZHashProbe"; }
+		[[nodiscard]] SystemPhase GetPhase() const override { return SystemPhase::PreRender; }
+
+		void OnUpdate(World& world, TimeStep) override { m_Hashes.push_back(world.ComputeStateHash()); }
+
+	private:
+		std::vector<uint64_t>& m_Hashes;
+	};
+}
+
+TEST_CASE("Scripting: a test simulates its scene exactly as sim.run does, whatever runs before it")
+{
+	LuaTestFixture fixture;
+	fixture.Write("Scripts/Game.lua", R"lua(
+Component("Walker", { Steps = Int(0) })
+System("Walks", {
+	OnCreate = function(world) world:Spawn("Created", { Walker = {}, Transform = {} }) end,
+	OnUpdate = function(world, dt)
+		for entity, walker, transform in world:Query("Walker", "Transform") do
+			walker.Steps = walker.Steps + (Input.IsKeyDown(Key.Space) and 100 or 1)
+			transform.Translation.x = transform.Translation.x + world.Random:Float() * dt
+		end
+		if world.Tick % 5 == 0 then world:Spawn("Late", { Walker = {}, Transform = {} }) end
+	end,
+})
+)lua");
+	fixture.Reopen();
+	LoadReport load;
+	REQUIRE(fixture.Context.LoadScene("Scenes/Main.gscene", load).HasValue());
+	REQUIRE(fixture.Context.SetActiveScene("Scenes/Main.gscene").HasValue());
+	fixture.Create("Stored", J(R"({"components": {"Walker": {"Steps": 5}}})"));
+	fixture.Succeed("scene.save");
+	fixture.Write("Tests/Test.lua", R"lua(
+Test("A leaves everything behind", { Scene = "Scenes/Main.gscene", Seed = 3, Run = function(t)
+	t:PressKey(Key.Space)
+	t.World:Spawn("Extra", { Walker = {} })
+	t.World.Random:Int(1, 10)
+	t:Tick(4)
+end })
+Test("B plain", { Scene = "Scenes/Main.gscene", Seed = 9, Run = function(t) t:Tick(20) end })
+)lua");
+
+	std::vector<std::vector<uint64_t>> hashes;
+	hashes.reserve(8); // the probes keep references
+	fixture.Context.SetSimulationSetup(
+		[&](World& world) { return world.GetScheduler().AddSystem(CreateScope<HashProbe>(hashes.emplace_back())); });
+	fixture.Succeed("sim.run", J(R"({"ticks": 20, "seed": 9})"));
+	LuaTestRunnerSpecification specification = MakeLuaTestSpecification(fixture.Context);
+	const LuaTestReport all = LuaTestRunner(std::move(specification)).Run();
+	REQUIRE_MESSAGE(all.Succeeded(), FormatSummary(all));
+	REQUIRE(hashes.size() == 3);
+	CHECK(hashes[0].size() == 20);
+	CHECK(hashes[1].size() == 4);
+	CHECK(hashes[2] == hashes[0]);
+}
+
 TEST_CASE("Scripting: components that only tests declare leave the registry with the run")
 {
 	LuaTestFixture fixture;
@@ -642,7 +709,7 @@ end })
 		const LuaTestResult& test = FindTest(report, name);
 		CAPTURE(name);
 		CHECK(test.Status == LuaTestStatus::Error);
-		REQUIRE_FALSE(test.Messages.empty());
+		REQUIRE_MESSAGE(test.Messages.size() == 1, FormatSummary(report)); // not also what the watchdog said
 		CHECK_MESSAGE(Contains(test.Messages.front().Message, text), FormatSummary(report));
 	}
 }

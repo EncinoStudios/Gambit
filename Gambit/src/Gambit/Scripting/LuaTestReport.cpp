@@ -111,6 +111,28 @@ namespace Gambit
 			return line;
 		}
 
+		// The summary is for the eyes of people and the context of agents: of a test that fails everywhere or writes
+		// pages it shows the beginning. The JSON and JUnit forms have everything.
+		constexpr size_t MaxSummaryMessages = 10;
+		constexpr size_t MaxSummaryLogLines = 20;
+		constexpr size_t MaxSummaryLine = 600;
+
+		std::string SummaryLine(std::string_view raw)
+		{
+			std::string line = OneLine(raw);
+			if (line.size() > MaxSummaryLine)
+			{
+				size_t kept = MaxSummaryLine;
+				while ((static_cast<unsigned char>(line[kept]) & 0xC0u) == 0x80u)
+				{
+					--kept; // not in the middle of a character
+				}
+				line.resize(kept);
+				line += "...";
+			}
+			return line;
+		}
+
 		std::string Location(const LuaTestMessage& message)
 		{
 			if (message.File.empty())
@@ -382,22 +404,36 @@ namespace Gambit
 					std::format("SKIP {} ({}:{}): {}\n", name, OneLine(test.File), test.Line, OneLine(test.SkipReason));
 				continue;
 			}
-			for (const LuaTestMessage& message : test.Messages)
+			// Errors first: they are often why the expectations do not hold.
+			size_t shown = 0;
+			for (const bool errors : { true, false })
 			{
-				text +=
-					std::format("{} {}: {}\n", message.IsError ? "ERROR" : "FAIL", name, OneLine(Describe(message)));
-				if (message.IsError)
+				for (const LuaTestMessage& message : test.Messages)
 				{
-					text += IndentedLines(message.Traceback, "    ");
+					if (message.IsError != errors || shown == MaxSummaryMessages)
+					{
+						continue;
+					}
+					++shown;
+					text += std::format("{} {}: {}\n", errors ? "ERROR" : "FAIL", name, SummaryLine(Describe(message)));
+					if (errors)
+					{
+						text += IndentedLines(message.Traceback, "    ");
+					}
 				}
 			}
-			if (test.DroppedMessages > 0)
+			if (const uint64_t more = test.DroppedMessages + (test.Messages.size() - shown); more > 0)
 			{
-				text += std::format("FAIL {}: {} more messages\n", name, test.DroppedMessages);
+				text += std::format("FAIL {}: {} more messages\n", name, more);
 			}
-			for (const std::string& line : test.Log)
+			const size_t logLines = std::min(test.Log.size(), MaxSummaryLogLines);
+			for (const std::string& line : std::span(test.Log).first(logLines))
 			{
-				text += std::format("    log: {}\n", OneLine(line));
+				text += std::format("    log: {}\n", SummaryLine(line));
+			}
+			if (test.Log.size() > logLines)
+			{
+				text += std::format("    log: {} more lines\n", test.Log.size() - logLines);
 			}
 		}
 		if (!report.Problem.empty())

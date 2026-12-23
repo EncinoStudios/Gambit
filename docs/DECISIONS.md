@@ -755,3 +755,15 @@ first frame. A crossfade interpolates coverage and weights values by it, so a jo
 keeps that clip's value. Rotations take the shorter arc from a canonical sign, so `q` and `-q` give the same pose. A bone
 mask is part of its layer (`Include`, `Exclude`, `Weights` of joint names, inherited down the hierarchy); there is no
 separate mask asset. Clips bind to joints by name, so one rig's clips play on another with the same names.
+
+**D-124 Root motion (T14).** Root motion is what the root motion joint does over the ground: its horizontal position and
+turn about the vertical, in the animator's space against the rest pose (joints above it count with their rest pose).
+Height and tilt stay in the pose. `Extract` puts the tick's movement in `Pose.RootMotionTranslation` and
+`RootMotionRotation`; `ApplyToTransform` adds it to the animator's `Transform`. Layers blend their movement like their
+poses; additive layers move nothing, and the frozen side of an interrupted crossfade stands still.
+
+**D-125 The animator in the simulation (T14).** What no component shows (what a layer played in the last tick, the frozen
+pose of an interrupted crossfade, pending overrides, the transforms of clip-moved entities before the first clip moved
+them) is the `AnimationWorld` resource, copied with the world. Changing `Layers[i].Clip` starts the clip, so its event at
+the start fires; setting `Time` jumps and fires nothing. In edit mode poses are previewed from the components alone:
+times stand still and no entity is moved.

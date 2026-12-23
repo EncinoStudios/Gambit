@@ -152,6 +152,8 @@ namespace Gambit
 		[[nodiscard]] double GetTime() const noexcept { return m_Time; }
 		// The time step of the latest Play tick.
 		[[nodiscard]] float GetDeltaTime() const noexcept { return m_DeltaTime; }
+		// Whether Tick is running: what is changed now is part of this tick.
+		[[nodiscard]] bool IsTicking() const noexcept { return m_Ticking; }
 
 		// The events of type T (D-017): View() holds the previous tick's, ViewCurrent() this tick's so far.
 		template<WorldEvent T>

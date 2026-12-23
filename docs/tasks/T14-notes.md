@@ -7,7 +7,9 @@
    the `Animator`, `SkinnedMesh` and `BoneAttachment` components (registered; no system reads them yet). Tests:
    `GambitTests/src/Animation/AnimationImportTests.cpp`.
 2. [done] Pose math (`Animation/PoseMath`, tests `PoseMathTests.cpp`); decision D-123.
-3. [ ] Animator, AnimationSystem, attachments
+3. [done] `AnimationSystem`, `BoneAttachmentSystem`, `AnimationControl` (the C++ side of the Lua API), events, root motion,
+   node clips, overrides; `AttachAnimation` in `CreateSimulationWorld`. Tests: `AnimationSystemTests.cpp`,
+   `AnimationTimeTests.cpp`. Decisions D-124, D-125.
 4. [ ] GPU skinning
 5. [ ] Tweens
 6. [ ] Lua API, FeatureTest, guide, scale test

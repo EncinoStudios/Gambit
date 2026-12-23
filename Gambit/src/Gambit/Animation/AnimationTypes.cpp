@@ -1,6 +1,9 @@
 #include "gbpch.h"
 
 #include "Gambit/Animation/Components/AnimationComponents.h"
+
+#include "Gambit/Animation/AnimationEvents.h"
+#include "Gambit/ECS/EventReflection.h"
 #include "Gambit/Reflection/TypeRegistry.h"
 
 namespace Gambit
@@ -62,5 +65,14 @@ namespace Gambit
 			.Field("Translation", &BoneAttachmentComponent::Translation)
 			.Field("Rotation", &BoneAttachmentComponent::Rotation)
 			.Field("Scale", &BoneAttachmentComponent::Scale);
+
+		registry.RegisterStruct<AnimationEvent>("AnimationEvent")
+			.Field("Entity", &AnimationEvent::Entity)
+			.Field("Layer", &AnimationEvent::Layer)
+			.Field("Clip", &AnimationEvent::Clip)
+			.Field("Name", &AnimationEvent::Name)
+			.Field("Time", &AnimationEvent::Time)
+			.Field("Weight", &AnimationEvent::Weight);
+		RegisterWorldEvent<AnimationEvent>(registry);
 	}
 }

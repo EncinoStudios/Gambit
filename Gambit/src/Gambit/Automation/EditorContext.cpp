@@ -2,6 +2,7 @@
 
 #include "Gambit/Automation/EditorContext.h"
 
+#include "Gambit/Animation/AnimationSystem.h"
 #include "Gambit/Asset/DataTable.h"
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Core/LogSinks.h"
@@ -536,6 +537,12 @@ namespace Gambit
 			physics.Assets = &m_Project->GetAssets();
 		}
 		if (Result<void> attached = AttachPhysics(*world, physics); !attached)
+		{
+			return attached.GetError();
+		}
+		AnimationSetup animation;
+		animation.Assets = m_Project != nullptr ? &m_Project->GetAssets() : nullptr;
+		if (Result<void> attached = AttachAnimation(*world, animation); !attached)
 		{
 			return attached.GetError();
 		}

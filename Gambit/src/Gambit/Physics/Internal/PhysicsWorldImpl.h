@@ -12,11 +12,12 @@
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Math/Math.h"
 #include "Gambit/Physics/Components/PhysicsComponents.h"
+#include "Gambit/Physics/Internal/BodySources.h"
+#include "Gambit/Physics/Internal/ExactBroadPhase.h"
 #include "Gambit/Physics/Internal/IndexAllocator.h"
 #include "Gambit/Physics/Internal/JointedPairs.h"
 #include "Gambit/Physics/Internal/JoltRuntime.h"
 #include "Gambit/Physics/Internal/Layers.h"
-#include "Gambit/Physics/Internal/ShapeBuilder.h"
 #include "Gambit/Physics/PhysicsEvents.h"
 #include "Gambit/Physics/PhysicsWorld.h"
 
@@ -26,6 +27,7 @@
 #include <Jolt/Physics/Body/BodyID.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -50,26 +52,6 @@ namespace Gambit
 	// Positions beyond this are refused: floats have no precision left for a simulation out there.
 	inline constexpr float MaxCoordinate = 1.0e6f;
 
-	// A world transform as physics sees it: no shear, scale apart.
-	struct Pose
-	{
-		glm::vec3 Position{ 0.0f };
-		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
-
-		[[nodiscard]] bool operator==(const Pose&) const = default;
-	};
-
-	// An entity's place in the hierarchy.
-	struct EntityFrame
-	{
-		Pose World;
-		glm::vec3 Scale{ 1.0f };        // the product of the scales of the entity and its ancestors
-		glm::mat4 ParentMatrix{ 1.0f }; // to bring a world position back into the parent's space
-		glm::quat ParentRotation{ 1.0f, 0.0f, 0.0f, 0.0f };
-		uint32_t Depth = 0;
-	};
-
-	[[nodiscard]] EntityFrame ComputeFrame(const Gambit::World& world, Entity entity);
 	// Finite and within MaxCoordinate.
 	[[nodiscard]] bool IsUsablePosition(const glm::vec3& value);
 	[[nodiscard]] bool IsFinite(const glm::vec3& value);
@@ -240,25 +222,6 @@ namespace Gambit
 		std::vector<ContactRecord> m_Records;
 	};
 
-	struct GatheredBody
-	{
-		bool HasRigidBody = false;
-		RigidBodyComponent Settings; // the defaults for colliders without a RigidBody
-		EntityFrame Frame;
-		std::vector<ColliderInput> Colliders;
-	};
-
-	struct GatheredCharacter
-	{
-		EntityFrame Frame;
-	};
-
-	struct Gathered
-	{
-		std::map<UUID, GatheredBody> Bodies; // ordered: bodies are made by UUID
-		std::map<UUID, GatheredCharacter> Characters;
-	};
-
 	struct PhysicsWorld::Impl
 	{
 		explicit Impl(const PhysicsSetup& setup);
@@ -267,34 +230,43 @@ namespace Gambit
 		Impl& operator=(const Impl&) = delete;
 
 		// PhysicsWorld.cpp
-		bool EnsureSystem(); // false without room for bodies (never, with valid settings)
+		void EnsureSystem();
 		void Report(Gambit::World& world, UUID entity, const std::string& problem);
 		[[nodiscard]] JPH::BodyInterface& Bodies_() { return System->GetBodyInterface(); }
+		// Makes Jolt's world what the components say; false when neither holds anything. Without a time to move in
+		// (0), kinematic bodies are placed.
+		bool SyncAll(Gambit::World& world, float deltaTime);
 		void CopyFrom(const Impl& source);
 		void Clear();
 
-		// Internal/Gather.cpp
-		[[nodiscard]] Gathered Gather(Gambit::World& world);
-
 		// Internal/Bodies.cpp
-		void SyncBodies(Gambit::World& world, Gathered& gathered, float deltaTime);
-		// Makes the Jolt body of a record, with the record's own id when it has one.
-		bool MakeBody(
+		// Makes the bodies what the components say, as far as those changed.
+		void SyncBodies(Gambit::World& world, bool rebuilt, float deltaTime);
+		void SyncBody(Gambit::World& world, size_t source, float deltaTime);
+		// Makes the Jolt body of a record, with the record's own id when it has one. AddNewBodies puts it, and all
+		// others that were made since, into the world.
+		void MakeBody(
 			UUID entity, BodyRecord& record, const Pose& pose, const glm::vec3& linearVelocity,
 			const glm::vec3& angularVelocity);
 		void ApplyParams(const BodyRecord& record);
 		[[nodiscard]] std::optional<uint32_t> FindLayerIndex(std::string_view name) const;
 		void RemoveBody(UUID entity);
 		void ApplyCommands(float deltaTime);
-		void WriteBackBodies(Gambit::World& world);
+		// Writes the results of the bodies of these entities, which were awake before or after the step.
+		void WriteBackBodies(Gambit::World& world, const std::vector<UUID>& moved);
+		void WriteBackBody(Gambit::World& world, size_t source, BodyRecord& record);
 		[[nodiscard]] JPH::BodyID AllocateBodyId();
 		void ReleaseBodyId(JPH::BodyID id);
+		void AddNewBodies();
+		// Wakes what is near the body, here and now or (FlushWakes) once the new bodies are there.
 		void WakeAround(const JPH::BodyID& id);
+		void FlushWakes();
+		void CollectActive(std::vector<UUID>& active) const;
 		// The body of an entity: a rigid body or a character's inner body. Invalid without one.
 		[[nodiscard]] JPH::BodyID FindBody(UUID entity) const;
 
 		// Internal/Characters.cpp
-		void SyncCharacters(Gambit::World& world, Gathered& gathered);
+		void SyncCharacters(Gambit::World& world);
 		void RemoveCharacter(UUID entity);
 		void MakeCharacter(UUID entity, CharacterRecord& record, const glm::vec3& position);
 		void UpdateCharacters(Gambit::World& world, float deltaTime);
@@ -326,11 +298,15 @@ namespace Gambit
 		Scope<JPH::TempAllocator> Allocator;
 		Scope<JPH::JobSystem> Jobs;
 		Scope<JPH::PhysicsSystem> System; // made with the first body
+		Scope<ExactBroadPhase> BroadPhaseView;
+		JPH::NarrowPhaseQuery Queries; // through BroadPhaseView, as those of characters
 
 		glm::vec3 Gravity;
 		bool Synced = false;  // whether the bodies stand for the components
 		bool Stepped = false; // whether Jolt has a contact cache to copy
 
+		BodySources Sources;
+		std::set<UUID> Unsettled; // bodies that the next sync has to look at although their components are the same
 		std::map<UUID, BodyRecord> Records;
 		std::map<UUID, CharacterRecord> Characters;
 		std::vector<JointRecord> Joints;         // in the order Jolt holds them
@@ -342,6 +318,8 @@ namespace Gambit
 		IndexAllocator ConstraintIds;
 		IndexAllocator CharacterIds;
 		std::map<UUID, uint64_t> Failed; // bodies that could not be made, by what was tried
+		std::vector<JPH::BodyID> NewBodies;
+		std::vector<JPH::AABox> Wakes;
 		std::set<std::pair<UUID, std::string>> Reported;
 		std::vector<std::string> Problems;
 		PhysicsCommands Commands;

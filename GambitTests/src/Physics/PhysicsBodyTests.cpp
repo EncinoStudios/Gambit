@@ -494,6 +494,111 @@ TEST_CASE("Physics: forces have no limit of their own, only the speed they give"
 	}
 }
 
+TEST_CASE("Physics: moving a child collider reshapes its body")
+{
+	PhysicsScene scene;
+	Entity table = scene.Box("Table", { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, BodyType::Static);
+	Entity bracket = scene.Add("Bracket", { 0.0f, 0.0f, 0.0f }); // only a place in the hierarchy
+	Entity arm = scene.Add("Arm", { 2.0f, 0.0f, 0.0f });
+	arm.AddComponent<BoxColliderComponent>().HalfExtents = { 0.25f, 0.25f, 0.25f };
+	REQUIRE(scene.Scene->SetParent(bracket, table));
+	REQUIRE(scene.Scene->SetParent(arm, bracket));
+	const auto isAt = [&scene](float x) {
+		return scene.Physics().Raycast({ x, 5.0f, 0.0f }, { 0.0f, -1.0f, 0.0f }, 10.0f).has_value();
+	};
+	scene.Tick(3);
+	CHECK(isAt(2.0f));
+	CHECK(scene.Physics().GetBodyCount() == 1);
+	arm.GetComponent<TransformComponent>().Translation.x = 4.0f;
+	scene.Tick();
+	CHECK_FALSE(isAt(2.0f));
+	CHECK(isAt(4.0f));
+	bracket.GetComponent<TransformComponent>().Scale.x = 2.0f;
+	scene.Tick();
+	CHECK_FALSE(isAt(4.0f));
+	CHECK(isAt(8.0f));
+	arm.GetComponent<BoxColliderComponent>().Offset.x = 1.0f;
+	scene.Tick();
+	CHECK(isAt(10.0f));
+}
+
+TEST_CASE("Physics: a collider below a character makes a body when it leaves it")
+{
+	PhysicsScene scene;
+	Entity hero = scene.Add("Hero", { 0.0f, 1.0f, 0.0f });
+	hero.AddComponent<CharacterControllerComponent>();
+	Entity hat = scene.Add("Hat", { 0.0f, 2.0f, 0.0f });
+	hat.AddComponent<BoxColliderComponent>();
+	REQUIRE(scene.Scene->SetParent(hat, hero));
+	scene.Tick(2);
+	CHECK(scene.Physics().GetBodyCount() == 0);
+	REQUIRE(scene.Scene->SetParent(hat, {}));
+	scene.Tick();
+	CHECK(scene.Physics().GetBodyCount() == 1);
+}
+
+TEST_CASE("Physics: a sleeping body stays where it is when the entity above it is moved by physics")
+{
+	PhysicsScene scene;
+	scene.Floor();
+	Entity cart = scene.Box("Cart", { 10.0f, 5.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, BodyType::Kinematic);
+	Entity box = scene.Box("Box", { -10.0f, -4.5f, 0.0f }, { 0.5f, 0.5f, 0.5f }); // on the floor
+	REQUIRE(scene.Scene->SetParent(box, cart));
+	scene.Tick(120);
+	REQUIRE_FALSE(scene.Physics().IsAwake(box.GetUUID()));
+	cart.GetComponent<RigidBodyComponent>().LinearVelocity = { 0.0f, 0.0f, 2.0f };
+	scene.Tick(60);
+	CHECK(Position(cart).z == doctest::Approx(2.0f).epsilon(0.001));
+	CHECK(Position(box).z == doctest::Approx(-2.0f).epsilon(0.001));
+	CHECK_FALSE(scene.Physics().IsAwake(box.GetUUID()));
+}
+
+TEST_CASE("Physics: a kinematic body goes on after a move that its velocity would have made")
+{
+	PhysicsScene scene;
+	Entity lift = scene.Box("Lift", { 0.0f, 0.0f, 0.0f }, { 0.5f, 0.5f, 0.5f }, BodyType::Kinematic);
+	auto& body = lift.GetComponent<RigidBodyComponent>();
+	scene.Tick();
+	// The velocity of the move is the one the body has anyway, so nothing about its components tells the two apart.
+	const float speed = 0.25f / PhysicsDelta;
+	body.LinearVelocity = { speed, 0.0f, 0.0f };
+	lift.GetComponent<TransformComponent>().Translation.x = 0.25f;
+	scene.Tick();
+	CHECK(body.LinearVelocity.x == speed);
+	CHECK(Position(lift).x == 0.25f);
+	scene.Tick();
+	CHECK(Position(lift).x == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Physics: a body that had no room is made when there is some")
+{
+	const ScopedLogCapture capture;
+	PhysicsSetup setup;
+	setup.Settings.MaxBodies = 2;
+	PhysicsScene scene(setup);
+	std::vector<Entity> spheres;
+	for (int index = 0; index < 4; ++index)
+	{
+		spheres.push_back(scene.Sphere("Sphere", { 5.0f * static_cast<float>(index), 0.0f, 0.0f }, 0.5f));
+	}
+	const auto withBody = [&] {
+		std::vector<Entity> found;
+		std::ranges::copy_if(spheres, std::back_inserter(found), [&](Entity entity) {
+			return entity.IsValid() && scene.Physics().IsAwake(entity.GetUUID());
+		});
+		return found;
+	};
+	scene.Tick(3);
+	const std::vector<Entity> first = withBody(); // which ones is up to their UUIDs
+	REQUIRE(first.size() == 2);
+	CHECK(scene.Physics().GetProblems().size() == 2);
+	scene.Scene->DestroyEntity(first[0]);
+	scene.Tick(3);
+	const std::vector<Entity> second = withBody();
+	REQUIRE(second.size() == 2);
+	CHECK(std::ranges::find(second, first[1]) != second.end());
+}
+
 TEST_CASE("Physics: problems are counted up to a limit and copied with the world")
 {
 	const ScopedLogCapture capture;

@@ -244,6 +244,41 @@ TEST_CASE("Physics: a copy made before the first tick sees later edits like the 
 	CHECK(copy->ComputeStateHash() == world.ComputeStateHash());
 }
 
+TEST_CASE("Physics: what was near a body a step ago does not count, in a world as little as in its copy")
+{
+	PhysicsSetup setup;
+	setup.Settings.Gravity = glm::vec3(0.0f);
+	PhysicsScene scene(setup);
+	scene.Sphere("Sleeper", { 50.0f, 0.0f, 0.0f }, 0.5f);
+	Entity drifter = scene.Sphere("Drifter", { 0.0f, 0.0f, 0.0f }, 0.5f);
+	drifter.GetComponent<RigidBodyComponent>().LinearDamping = 0.0f;
+	scene.Tick(40);
+	REQUIRE_FALSE(scene.Physics().IsAwake(drifter.GetUUID()));
+
+	// So slow that it falls asleep again. Removing something wakes what is within 0.1 m of it, and the gap to the post
+	// passes that in the last of these ticks: the trees of the broad phase still hold the way of the whole tick.
+	drifter.GetComponent<RigidBodyComponent>().LinearVelocity.x = 0.02f;
+	const float way = 0.02f * PhysicsDelta;
+	const Entity post = scene.Box("Post", { -1.1f + 14.5f * way, 0.0f, 0.0f }, glm::vec3(0.5f), BodyType::Static);
+	scene.Tick(15);
+	REQUIRE(Position(drifter).x == doctest::Approx(15.0f * way));
+
+	const Scope<World> copy = World::Copy(*scene.Scene);
+	PhysicsScene::Attach(*copy);
+	copy->DestroyEntity(copy->TryGetEntity(post.GetUUID()));
+	scene.Scene->DestroyEntity(post);
+	int awake = 0;
+	for (int tick = 0; tick < 60; ++tick)
+	{
+		scene.Tick();
+		copy->Tick(TimeStep(PhysicsDelta));
+		const bool isAwake = scene.Physics().IsAwake(drifter.GetUUID());
+		REQUIRE(PhysicsWorld::Find(*copy)->IsAwake(drifter.GetUUID()) == isAwake);
+		awake += isAwake ? 1 : 0;
+	}
+	CHECK(awake < 20); // it was half asleep, and nothing woke it
+}
+
 TEST_CASE("Physics: a thousand boxes (scale)" * doctest::test_suite("slow"))
 {
 	PhysicsScene scene;

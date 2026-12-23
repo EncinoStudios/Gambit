@@ -101,11 +101,11 @@ namespace Gambit
 		Clear();
 	}
 
-	bool PhysicsWorld::Impl::EnsureSystem()
+	void PhysicsWorld::Impl::EnsureSystem()
 	{
 		if (System != nullptr)
 		{
-			return true;
+			return;
 		}
 		const PhysicsSettings& settings = Setup.Settings;
 		Allocator = CreateScope<JPH::TempAllocatorImplWithMallocFallback>(static_cast<JPH::uint>(TempAllocatorBytes));
@@ -124,7 +124,12 @@ namespace Gambit
 			ObjectVsBroadPhase, PairFilter);
 		System->SetGravity(ToJolt(Gravity));
 		System->SetContactListener(&Listener);
-		return true;
+		// Characters ask the locking query object of the system, which nothing else in Jolt uses, and take no other.
+		BroadPhaseView =
+			CreateScope<ExactBroadPhase>(System->GetBroadPhaseQuery(), System->GetBodyLockInterfaceNoLock());
+		Queries.Init(const_cast<JPH::BodyLockInterfaceNoLock&>(System->GetBodyLockInterfaceNoLock()), *BroadPhaseView);
+		const_cast<JPH::NarrowPhaseQuery&>(System->GetNarrowPhaseQuery())
+			.Init(const_cast<JPH::BodyLockInterfaceLocking&>(System->GetBodyLockInterface()), *BroadPhaseView);
 	}
 
 	void PhysicsWorld::Impl::Report(Gambit::World& world, UUID entity, const std::string& problem)
@@ -175,9 +180,13 @@ namespace Gambit
 			}
 		}
 		System.reset();
+		BroadPhaseView.reset();
 		Jobs.reset();
 		Allocator.reset();
 		Touching.clear();
+		Sources = {};
+		Unsettled.clear();
+		Wakes.clear();
 		BodyIds.Reset();
 		ConstraintIds.Reset();
 		CharacterIds.Reset();
@@ -191,6 +200,23 @@ namespace Gambit
 		Gravity = Setup.Settings.Gravity;
 	}
 
+	bool PhysicsWorld::Impl::SyncAll(Gambit::World& world, float deltaTime)
+	{
+		Synced = true;
+		const bool rebuilt = Sources.Update(
+			world, [this, &world](UUID entity, const std::string& problem) { Report(world, entity, problem); });
+		const auto characters = world.View<CharacterControllerComponent>();
+		if (System == nullptr && Sources.GetCount() == 0 && characters.begin() == characters.end())
+		{
+			return false;
+		}
+		EnsureSystem();
+		SyncCharacters(world);
+		SyncBodies(world, rebuilt, deltaTime);
+		SyncJoints(world);
+		return true;
+	}
+
 	// D-101: the same body, constraint and character identities, made in the same order, then Jolt's own state.
 	void PhysicsWorld::Impl::CopyFrom(const Impl& source)
 	{
@@ -202,6 +228,7 @@ namespace Gambit
 		ConstraintIds = source.ConstraintIds;
 		CharacterIds = source.CharacterIds;
 		HeldTo = source.HeldTo;
+		Unsettled = source.Unsettled;
 		Failed = source.Failed;
 		Reported = source.Reported;
 		Problems = source.Problems;
@@ -213,19 +240,27 @@ namespace Gambit
 		EnsureSystem();
 		System->SetGravity(ToJolt(Gravity));
 
+		// By id: Jolt searches all free ones before it for one that is not the next.
+		std::vector<std::pair<uint32_t, UUID>> bodies;
 		for (const auto& [entity, record] : source.Records)
 		{
-			const auto [added, inserted] = Records.emplace(entity, record);
-			BodyRecord& copy = added->second;
+			bodies.emplace_back(record.Id.GetIndex(), entity);
+		}
+		std::ranges::sort(bodies);
+		Records = source.Records;
+		for (const auto& [index, entity] : bodies)
+		{
+			BodyRecord& record = Records.at(entity);
 			const JPH::BodyLockRead lock(source.System->GetBodyLockInterfaceNoLock(), record.Id);
 			GB_CORE_VERIFY(lock.Succeeded(), "a recorded body is missing");
 			const JPH::Body& body = lock.GetBody();
 			const Pose pose{ ToGlm(body.GetPosition()), ToGlm(body.GetRotation()) };
 			const bool moving = !body.IsStatic();
 			MakeBody(
-				entity, copy, pose, moving ? ToGlm(body.GetLinearVelocity()) : glm::vec3(0.0f),
+				entity, record, pose, moving ? ToGlm(body.GetLinearVelocity()) : glm::vec3(0.0f),
 				moving ? ToGlm(body.GetAngularVelocity()) : glm::vec3(0.0f));
 		}
+		AddNewBodies();
 		for (const auto& [entity, record] : source.Characters)
 		{
 			const auto [added, inserted] = Characters.emplace(entity, record);
@@ -289,16 +324,7 @@ namespace Gambit
 
 	void PhysicsWorld::Sync(World& world)
 	{
-		Gathered gathered = m_Impl->Gather(world);
-		m_Impl->Synced = true;
-		if (gathered.Bodies.empty() && gathered.Characters.empty() && m_Impl->System == nullptr)
-		{
-			return;
-		}
-		m_Impl->EnsureSystem();
-		m_Impl->SyncCharacters(world, gathered);
-		m_Impl->SyncBodies(world, gathered, 0.0f);
-		m_Impl->SyncJoints(world);
+		m_Impl->SyncAll(world, 0.0f);
 	}
 
 	void PhysicsWorld::Step(World& world, float deltaTime)
@@ -308,20 +334,16 @@ namespace Gambit
 		{
 			return;
 		}
-		Gathered gathered = impl.Gather(world);
-		impl.Synced = true;
-		if (gathered.Bodies.empty() && gathered.Characters.empty() && impl.System == nullptr)
+		if (!impl.SyncAll(world, deltaTime))
 		{
 			impl.Commands.Clear();
 			return;
 		}
-		impl.EnsureSystem();
-		impl.SyncCharacters(world, gathered);
-		impl.SyncBodies(world, gathered, deltaTime);
-		impl.SyncJoints(world);
 		impl.ApplyCommands(deltaTime);
 		impl.UpdateCharacters(world, deltaTime);
 
+		std::vector<UUID> moved;
+		impl.CollectActive(moved);
 		const auto steps = static_cast<int>(impl.Setup.Settings.CollisionSteps);
 		const JPH::EPhysicsUpdateError errors =
 			impl.System->Update(deltaTime, steps, impl.Allocator.get(), impl.Jobs.get());
@@ -338,7 +360,8 @@ namespace Gambit
 				world, UUID(), "too many contacts: raise Physics.MaxContactConstraints in the project settings");
 		}
 
-		impl.WriteBackBodies(world);
+		impl.CollectActive(moved);
+		impl.WriteBackBodies(world, moved);
 		impl.EmitContacts(world);
 		impl.BreakJoints(world, deltaTime / static_cast<float>(steps));
 	}

@@ -35,6 +35,7 @@ namespace Gambit
 		glm::vec3 Scale{ 1.0f };
 
 		[[nodiscard]] glm::mat4 GetMatrix() const { return ComposeTransform(Translation, Rotation, Scale); }
+		[[nodiscard]] bool operator==(const TransformComponent&) const = default;
 	};
 
 	// Hierarchy links; every entity has one. Written only by World (SetParent, DestroyEntity): read it, never edit it.

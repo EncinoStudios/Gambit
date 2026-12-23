@@ -27,5 +27,10 @@ Done:
 
 2. Problems of physics reach `sim.run` (warnings) and `gambit test` (failure), D-113; both report lists are bounded.
 
-To do: cost of gathering (10 000 statics: 13 ms per tick, 140 times slower
-rays before the first step), sanitizers, copy stress, hostile fields, characters, LuaLS, thin cards.
+3. Cost and copies. `BodySources` remembers what it read and only describes what changed; 10 000 statics (Release): first
+   attach 246 -> 20 ms, 10 000 rays before the first step 1143 -> 9 ms, a still tick 13.4 -> 0.4 ms; 1000 boxes 4.0 -> 3.0 ms
+   moving, 3 -> 0.4 ms asleep. New stress test (`PhysicsStressTests.cpp`): random gameplay in a world, in copies, copies of
+   copies and a fresh copy of every tick. It found that Jolt's trees had a say in who wakes and in where a character that
+   is stuck in several bodies goes: `ExactBroadPhase`. 900 seeds of 400 ticks agree (the test runs three of them).
+
+To do: sanitizers, hostile fields, characters, drift, LuaLS, thin cards.

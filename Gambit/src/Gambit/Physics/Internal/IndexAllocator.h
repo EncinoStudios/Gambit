@@ -23,6 +23,12 @@ namespace Gambit
 			return static_cast<uint32_t>(m_Sequence.size() - 1);
 		}
 
+		// What Allocate will return.
+		[[nodiscard]] uint32_t GetNext() const
+		{
+			return m_Free.empty() ? static_cast<uint32_t>(m_Sequence.size()) : *m_Free.begin();
+		}
+
 		void Release(uint32_t index)
 		{
 			++m_Sequence[index];

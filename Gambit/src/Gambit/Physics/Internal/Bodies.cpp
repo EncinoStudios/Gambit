@@ -9,6 +9,8 @@
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 
 // Rigid bodies: made, changed and removed to match the components, and their results written back.
 
@@ -20,6 +22,7 @@ namespace Gambit
 		constexpr float MaxBodyMass = 1.0e9f;
 		// A kinematic body that would need to be faster than this to get somewhere in one tick is placed there instead.
 		constexpr float MaxDrivenSpeed = 500.0f;
+		constexpr float MaxScale = 10000.0f;
 
 		// The most a tick's forces and impulses change a speed by (m/s or rad/s). Far beyond the speeds that Jolt
 		// allows a body, which it clamps the result to, and far below where the squares in that clamp overflow (D-111).
@@ -136,20 +139,53 @@ namespace Gambit
 	// Jolt does not wake the sleepers on a body that moves or goes: they would stay where they are, in the air.
 	void PhysicsWorld::Impl::WakeAround(const JPH::BodyID& id)
 	{
-		JPH::AABox bounds;
+		const JPH::BodyLockRead lock(System->GetBodyLockInterfaceNoLock(), id);
+		if (lock.Succeeded())
 		{
-			const JPH::BodyLockRead lock(System->GetBodyLockInterfaceNoLock(), id);
-			if (!lock.Succeeded())
-			{
-				return;
-			}
-			bounds = lock.GetBody().GetWorldSpaceBounds();
+			JPH::AABox bounds = lock.GetBody().GetWorldSpaceBounds();
+			bounds.ExpandBy(JPH::Vec3::sReplicate(0.1f));
+			Wakes.push_back(bounds);
 		}
-		bounds.ExpandBy(JPH::Vec3::sReplicate(0.1f));
-		Bodies_().ActivateBodiesInAABox(bounds, {}, {});
 	}
 
-	bool PhysicsWorld::Impl::MakeBody(
+	void PhysicsWorld::Impl::FlushWakes()
+	{
+		const std::vector<JPH::AABox> wakes = std::exchange(Wakes, {});
+		const bool anyAsleep = !wakes.empty() && std::ranges::any_of(Records, [this](const auto& entry) {
+			return entry.second.Params.Type != BodyType::Static && !Bodies_().IsActive(entry.second.Id);
+		});
+		if (!anyAsleep)
+		{
+			return; // a level that has just been loaded: thousands of new bodies and nobody to wake
+		}
+		std::vector<JPH::BodyID> woken;
+		for (const JPH::AABox& bounds : wakes)
+		{
+			JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
+			BroadPhaseView->CollideAABox(bounds, found, {}, {});
+			woken.insert(woken.end(), found.mHits.begin(), found.mHits.end());
+		}
+		std::ranges::sort(woken, {}, [](const JPH::BodyID& id) { return id.GetIndex(); });
+		woken.erase(std::unique(woken.begin(), woken.end()), woken.end());
+		Bodies_().ActivateBodies(woken.data(), static_cast<int>(woken.size()));
+	}
+
+	// All at once: the broad phase builds a balanced tree of them, instead of one that is as deep as they are many.
+	void PhysicsWorld::Impl::AddNewBodies()
+	{
+		std::vector<JPH::BodyID> added = std::exchange(NewBodies, {});
+		if (added.empty())
+		{
+			return;
+		}
+		std::vector<JPH::BodyID> sorted = added; // Jolt reorders them
+		const auto count = static_cast<int>(added.size());
+		const JPH::BodyInterface::AddState state = Bodies_().AddBodiesPrepare(sorted.data(), count);
+		Bodies_().AddBodiesFinalize(sorted.data(), count, state, JPH::EActivation::DontActivate);
+		Bodies_().ActivateBodies(added.data(), count); // passes over static ones
+	}
+
+	void PhysicsWorld::Impl::MakeBody(
 		UUID entity, BodyRecord& record, const Pose& pose, const glm::vec3& linearVelocity,
 		const glm::vec3& angularVelocity)
 	{
@@ -179,13 +215,9 @@ namespace Gambit
 		{
 			record.Id = AllocateBodyId();
 		}
-		if (record.Id.GetIndex() >= Setup.Settings.MaxBodies
-		    || Bodies_().CreateBodyWithID(record.Id, settings) == nullptr)
-		{
-			return false;
-		}
-		Bodies_().AddBody(record.Id, moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
-		return true;
+		const JPH::Body* body = Bodies_().CreateBodyWithID(record.Id, settings);
+		GB_CORE_VERIFY(body != nullptr, "a body id is in use or out of range");
+		NewBodies.push_back(record.Id);
 	}
 
 	void PhysicsWorld::Impl::RemoveBody(UUID entity)
@@ -204,190 +236,219 @@ namespace Gambit
 		Records.erase(found);
 	}
 
-	void PhysicsWorld::Impl::SyncBodies(World& world, Gathered& gathered, float deltaTime)
+	void PhysicsWorld::Impl::SyncBodies(World& world, bool rebuilt, float deltaTime)
 	{
-		// Removals first, so that their ids are free for what is new.
-		std::vector<UUID> gone;
-		for (const auto& [entity, record] : Records)
+		if (rebuilt)
 		{
-			const auto wanted = gathered.Bodies.find(entity);
-			if (wanted == gathered.Bodies.end() || wanted->second.Colliders.empty())
+			// Removals first, so that their ids are free for what is new; from the highest id down, because Jolt then
+			// finds the lowest free one at once.
+			std::vector<std::pair<uint32_t, UUID>> gone;
+			size_t source = 0;
+			for (const auto& [entity, record] : Records)
 			{
-				gone.push_back(entity);
+				while (source < Sources.GetCount() && Sources.GetEntity(source) < entity)
+				{
+					++source;
+				}
+				if (source == Sources.GetCount() || Sources.GetEntity(source) != entity)
+				{
+					gone.emplace_back(record.Id.GetIndex(), entity);
+				}
 			}
-		}
-		for (const UUID entity : gone)
-		{
-			RemoveBody(entity);
-		}
-		std::erase_if(Failed, [&gathered](const auto& failed) { return !gathered.Bodies.contains(failed.first); });
-
-		for (auto& [entity, wanted] : gathered.Bodies)
-		{
-			if (wanted.Colliders.empty())
-			{
-				continue;
-			}
-			const RigidBodyComponent& component = wanted.Settings;
-			BodyParams params = ParamsOf(component);
-			if (const std::optional<uint32_t> layer = FindLayerIndex(component.Layer))
-			{
-				params.Layer = *layer;
-			}
-			else
-			{
-				Report(world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
-			}
-			if (params.Type == BodyType::Dynamic && params.AllowedDofs == 0)
-			{
-				Report(world, entity, "every axis of a dynamic body is locked: it does not move");
-				params.AllowedDofs = static_cast<uint8_t>(JPH::EAllowedDOFs::All);
-				params.Type = BodyType::Kinematic;
-			}
-			const bool hasMesh = std::ranges::any_of(
-				wanted.Colliders, [](const ColliderInput& c) { return c.Kind == ColliderKind::Mesh; });
-			if (params.Type == BodyType::Dynamic && hasMesh)
-			{
-				Report(world, entity, "a mesh collider cannot be dynamic: the body is kinematic");
-				params.Type = BodyType::Kinematic;
-			}
-
-			const uint64_t shapeHash = HashColliders(wanted.Colliders);
-			auto found = Records.find(entity);
-			if (found != Records.end() && found->second.Params.Type != params.Type)
+			std::ranges::sort(gone, std::greater());
+			for (const auto& [index, entity] : gone)
 			{
 				RemoveBody(entity);
-				found = Records.end();
 			}
-
-			JPH::ShapeRefC shape;
-			if (found == Records.end() || found->second.ShapeHash != shapeHash)
+			std::erase_if(
+				Failed, [this](const auto& failed) { return Sources.Find(failed.first) == Sources.GetCount(); });
+		}
+		const std::set<UUID> unsettled = std::exchange(Unsettled, {});
+		for (size_t source = 0; source < Sources.GetCount(); ++source)
+		{
+			if (Sources.HasChanged(source) || unsettled.contains(Sources.GetEntity(source)))
 			{
-				if (const auto failed = Failed.find(entity); failed != Failed.end() && failed->second == shapeHash)
-				{
-					continue; // already tried, and reported
-				}
-				Result<JPH::ShapeRefC> built = BuildShape(wanted.Colliders, Setup.Assets);
-				if (!built)
-				{
-					Report(world, entity, built.GetError().Message);
-					Failed[entity] = shapeHash;
-					RemoveBody(entity);
-					continue;
-				}
-				Failed.erase(entity);
-				shape = *built;
+				SyncBody(world, source, deltaTime);
 			}
+		}
+		AddNewBodies();
+		FlushWakes();
+	}
 
-			Entity target = world.TryGetEntity(entity);
-			auto* settings = target.TryGetComponent<RigidBodyComponent>();
-			const glm::vec3 linear = component.LinearVelocity;
-			const glm::vec3 angular = component.AngularVelocity;
-			const bool velocityUsable = IsUsablePosition(linear) && IsUsablePosition(angular);
-			if (!velocityUsable)
+	void PhysicsWorld::Impl::SyncBody(World& world, size_t source, float deltaTime)
+	{
+		const UUID entity = Sources.GetEntity(source);
+		const BodyDescription wanted = Sources.Describe(source);
+		const Pose& pose = wanted.World;
+		const auto isUsableScale = [](const ColliderInput& collider) {
+			const glm::vec3 size = glm::abs(collider.Scale);
+			return IsFinite(size) && std::max({ size.x, size.y, size.z }) <= MaxScale;
+		};
+		if (!IsUsablePosition(pose.Position) || !std::ranges::all_of(wanted.Colliders, isUsableScale))
+		{
+			Report(world, entity, "its Transform is not finite or too large");
+			RemoveBody(entity);
+			return;
+		}
+		const RigidBodyComponent& component = wanted.Settings;
+		BodyParams params = ParamsOf(component);
+		if (const std::optional<uint32_t> layer = FindLayerIndex(component.Layer))
+		{
+			params.Layer = *layer;
+		}
+		else
+		{
+			Report(world, entity, std::format("unknown collision layer '{}': uses the first", component.Layer));
+		}
+		if (params.Type == BodyType::Dynamic && params.AllowedDofs == 0)
+		{
+			Report(world, entity, "every axis of a dynamic body is locked: it does not move");
+			params.AllowedDofs = static_cast<uint8_t>(JPH::EAllowedDOFs::All);
+			params.Type = BodyType::Kinematic;
+		}
+		const bool hasMesh =
+			std::ranges::any_of(wanted.Colliders, [](const ColliderInput& c) { return c.Kind == ColliderKind::Mesh; });
+		if (params.Type == BodyType::Dynamic && hasMesh)
+		{
+			Report(world, entity, "a mesh collider cannot be dynamic: the body is kinematic");
+			params.Type = BodyType::Kinematic;
+		}
+
+		const uint64_t shapeHash = HashColliders(wanted.Colliders);
+		auto found = Records.find(entity);
+		if (found != Records.end() && found->second.Params.Type != params.Type)
+		{
+			RemoveBody(entity);
+			found = Records.end();
+		}
+		if (found == Records.end() && BodyIds.GetNext() >= Setup.Settings.MaxBodies)
+		{
+			Report(world, entity, "no room for another body: raise Physics.MaxBodies");
+			Unsettled.insert(entity); // there may be room later
+			return;
+		}
+
+		JPH::ShapeRefC shape;
+		if (found == Records.end() || found->second.ShapeHash != shapeHash)
+		{
+			if (const auto failed = Failed.find(entity); failed != Failed.end() && failed->second == shapeHash)
 			{
-				Report(world, entity, "its velocity is not finite or too large");
+				return; // already tried, and reported
 			}
-
-			if (found == Records.end())
+			Result<JPH::ShapeRefC> built = BuildShape(wanted.Colliders, Setup.Assets);
+			if (!built)
 			{
-				BodyRecord record;
-				record.Params = params;
-				record.Shape = shape;
-				record.ShapeHash = shapeHash;
-				record.Components = wanted.Frame.World;
-				record.Body = wanted.Frame.World;
-				record.LinearVelocity = velocityUsable ? linear : glm::vec3(0.0f);
-				record.AngularVelocity = velocityUsable ? angular : glm::vec3(0.0f);
-				if (!MakeBody(entity, record, wanted.Frame.World, record.LinearVelocity, record.AngularVelocity))
-				{
-					Report(world, entity, "no room for another body: raise Physics.MaxBodies");
-					ReleaseBodyId(record.Id);
-					continue;
-				}
-				WakeAround(record.Id);
-				Records.emplace(entity, std::move(record));
-				continue;
+				Report(world, entity, built.GetError().Message);
+				Failed[entity] = shapeHash;
+				RemoveBody(entity);
+				return;
 			}
+			Failed.erase(entity);
+			shape = *built;
+		}
 
-			BodyRecord& record = found->second;
-			const bool moving = record.Params.Type != BodyType::Static;
+		Entity target = world.TryGetEntity(entity);
+		auto* settings = target.TryGetComponent<RigidBodyComponent>();
+		const glm::vec3 linear = component.LinearVelocity;
+		const glm::vec3 angular = component.AngularVelocity;
+		const bool velocityUsable = IsUsablePosition(linear) && IsUsablePosition(angular);
+		if (!velocityUsable)
+		{
+			Report(world, entity, "its velocity is not finite or too large");
+		}
+
+		if (found == Records.end())
+		{
+			BodyRecord record;
+			record.Params = params;
+			record.Shape = shape;
+			record.ShapeHash = shapeHash;
+			record.Components = pose;
+			record.Body = pose;
+			record.LinearVelocity = velocityUsable ? linear : glm::vec3(0.0f);
+			record.AngularVelocity = velocityUsable ? angular : glm::vec3(0.0f);
+			MakeBody(entity, record, pose, record.LinearVelocity, record.AngularVelocity);
+			WakeAround(record.Id);
+			Records.emplace(entity, std::move(record));
+			return;
+		}
+
+		BodyRecord& record = found->second;
+		const bool moving = record.Params.Type != BodyType::Static;
+		if (shape != nullptr)
+		{
+			WakeAround(record.Id);
+			record.Shape = shape;
+			record.ShapeHash = shapeHash;
+			Bodies_().SetShape(record.Id, shape.GetPtr(), false, JPH::EActivation::DontActivate);
+		}
+		if (shape != nullptr || !(record.Params == params))
+		{
+			record.Params = params;
+			ApplyParams(record);
+			if (moving)
+			{
+				Bodies_().ActivateBody(record.Id);
+			}
+			WakeAround(record.Id);
 			if (shape != nullptr)
 			{
-				WakeAround(record.Id);
-				record.Shape = shape;
-				record.ShapeHash = shapeHash;
-				Bodies_().SetShape(record.Id, shape.GetPtr(), false, JPH::EActivation::DontActivate);
+				RemoveJointsOf(entity); // their anchors are relative to the old centre of mass
 			}
-			if (shape != nullptr || !(record.Params == params))
-			{
-				record.Params = params;
-				ApplyParams(record);
-				if (moving)
-				{
-					Bodies_().ActivateBody(record.Id);
-				}
-				WakeAround(record.Id);
-				if (shape != nullptr)
-				{
-					RemoveJointsOf(entity); // their anchors are relative to the old centre of mass
-				}
-			}
+		}
 
-			// A kinematic body that was driven here by its Transform stops again.
-			const bool velocityChanged =
-				velocityUsable && (linear != record.LinearVelocity || angular != record.AngularVelocity);
-			if (record.Driven && !velocityChanged && settings != nullptr)
-			{
-				settings->LinearVelocity = record.AuthoredLinearVelocity;
-				settings->AngularVelocity = record.AuthoredAngularVelocity;
-				record.LinearVelocity = record.AuthoredLinearVelocity;
-				record.AngularVelocity = record.AuthoredAngularVelocity;
-				Bodies_().SetLinearAndAngularVelocity(
-					record.Id, ToJolt(record.LinearVelocity), ToJolt(record.AngularVelocity));
-			}
-			record.Driven = false;
-			if (!velocityUsable && settings != nullptr)
-			{
-				settings->LinearVelocity = record.LinearVelocity;
-				settings->AngularVelocity = record.AngularVelocity;
-			}
+		// A kinematic body that was driven here by its Transform stops again.
+		const bool velocityChanged =
+			velocityUsable && (linear != record.LinearVelocity || angular != record.AngularVelocity);
+		if (record.Driven && !velocityChanged && settings != nullptr)
+		{
+			settings->LinearVelocity = record.AuthoredLinearVelocity;
+			settings->AngularVelocity = record.AuthoredAngularVelocity;
+			record.LinearVelocity = record.AuthoredLinearVelocity;
+			record.AngularVelocity = record.AuthoredAngularVelocity;
+			Bodies_().SetLinearAndAngularVelocity(
+				record.Id, ToJolt(record.LinearVelocity), ToJolt(record.AngularVelocity));
+		}
+		record.Driven = false;
+		if (!velocityUsable && settings != nullptr)
+		{
+			settings->LinearVelocity = record.LinearVelocity;
+			settings->AngularVelocity = record.AngularVelocity;
+		}
 
-			const Pose& pose = wanted.Frame.World;
-			if (!(pose == record.Components))
+		if (!(pose == record.Components))
+		{
+			record.Components = pose;
+			const float distance = glm::distance(pose.Position, record.Body.Position);
+			if (record.Params.Type == BodyType::Kinematic && deltaTime > 0.0f && distance <= MaxDrivenSpeed * deltaTime)
 			{
-				record.Components = pose;
-				const float distance = glm::distance(pose.Position, record.Body.Position);
-				if (record.Params.Type == BodyType::Kinematic && deltaTime > 0.0f
-				    && distance <= MaxDrivenSpeed * deltaTime)
-				{
-					record.AuthoredLinearVelocity = velocityChanged ? linear : record.LinearVelocity;
-					record.AuthoredAngularVelocity = velocityChanged ? angular : record.AngularVelocity;
-					record.Driven = true;
-					Bodies_().MoveKinematic(record.Id, ToJolt(pose.Position), ToJolt(pose.Rotation), deltaTime);
-					record.Body = pose;
-					continue;
-				}
-				// Placed: a dynamic body keeps its velocity, whatever rests on a static one wakes.
-				if (!moving)
-				{
-					WakeAround(record.Id);
-				}
-				Bodies_().SetPositionAndRotation(
-					record.Id, ToJolt(pose.Position), ToJolt(pose.Rotation),
-					moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+				record.AuthoredLinearVelocity = velocityChanged ? linear : record.LinearVelocity;
+				record.AuthoredAngularVelocity = velocityChanged ? angular : record.AngularVelocity;
+				record.Driven = true;
+				Unsettled.insert(entity); // to stop it
+				Bodies_().MoveKinematic(record.Id, ToJolt(pose.Position), ToJolt(pose.Rotation), deltaTime);
 				record.Body = pose;
+				return;
+			}
+			// Placed: a dynamic body keeps its velocity, whatever rests on a static one wakes.
+			if (!moving)
+			{
 				WakeAround(record.Id);
 			}
-			if (velocityChanged && moving)
+			Bodies_().SetPositionAndRotation(
+				record.Id, ToJolt(pose.Position), ToJolt(pose.Rotation),
+				moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+			record.Body = pose;
+			WakeAround(record.Id);
+		}
+		if (velocityChanged && moving)
+		{
+			record.LinearVelocity = linear;
+			record.AngularVelocity = angular;
+			Bodies_().SetLinearAndAngularVelocity(record.Id, ToJolt(linear), ToJolt(angular));
+			if (linear != glm::vec3(0.0f) || angular != glm::vec3(0.0f))
 			{
-				record.LinearVelocity = linear;
-				record.AngularVelocity = angular;
-				Bodies_().SetLinearAndAngularVelocity(record.Id, ToJolt(linear), ToJolt(angular));
-				if (linear != glm::vec3(0.0f) || angular != glm::vec3(0.0f))
-				{
-					Bodies_().ActivateBody(record.Id);
-				}
+				Bodies_().ActivateBody(record.Id);
 			}
 		}
 	}
@@ -511,80 +572,96 @@ namespace Gambit
 		}
 	}
 
-	void PhysicsWorld::Impl::WriteBackBodies(World& world)
+	void PhysicsWorld::Impl::CollectActive(std::vector<UUID>& active) const
 	{
-		// Parents before their children, so that a child is placed relative to where its parent is now.
-		struct Entry
+		const JPH::BodyID* ids = System->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+		const uint32_t count = System->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		for (uint32_t index = 0; index < count; ++index)
 		{
-			uint32_t Depth;
-			UUID Entity;
-		};
-		std::vector<Entry> moving;
-		for (const auto& [entity, record] : Records)
-		{
-			if (record.Params.Type != BodyType::Static)
-			{
-				moving.push_back({ ComputeFrame(world, world.TryGetEntity(entity)).Depth, entity });
-			}
+			active.emplace_back(System->GetBodyInterfaceNoLock().GetUserData(ids[index]));
 		}
-		std::ranges::stable_sort(moving, {}, &Entry::Depth);
+	}
 
-		for (const Entry& entry : moving)
+	void PhysicsWorld::Impl::WriteBackBodies(World& world, const std::vector<UUID>& moved)
+	{
+		// What sleeps has not moved, except in relation to a body above it.
+		std::vector<size_t> sources;
+		for (const UUID entity : moved)
 		{
-			BodyRecord& record = Records.at(entry.Entity);
-			Entity entity = world.TryGetEntity(entry.Entity);
-			auto* settings = entity.TryGetComponent<RigidBodyComponent>();
-			auto* transform = entity.TryGetComponent<TransformComponent>();
-			JPH::RVec3 position;
-			JPH::Quat rotation;
-			Bodies_().GetPositionAndRotation(record.Id, position, rotation);
-			const Pose body{ ToGlm(position), ToGlm(rotation) };
-			const glm::vec3 linear = ToGlm(Bodies_().GetLinearVelocity(record.Id));
-			const glm::vec3 angular = ToGlm(Bodies_().GetAngularVelocity(record.Id));
-			if (settings != nullptr && (record.Params.Type == BodyType::Dynamic || record.Driven))
+			if (const size_t source = Sources.Find(entity); source != Sources.GetCount()) // not that of a character
 			{
-				settings->LinearVelocity = linear;
-				settings->AngularVelocity = angular;
-				record.LinearVelocity = linear;
-				record.AngularVelocity = angular;
+				sources.push_back(source);
 			}
-			if (transform == nullptr)
-			{
-				record.Body = body;
-				continue;
-			}
-			if (record.Params.Type == BodyType::Kinematic)
-			{
-				// A driven body is where its Transform asked; one that stands still follows its parent.
-				const bool stands = linear == glm::vec3(0.0f) && angular == glm::vec3(0.0f);
-				const bool driven = record.Driven;
-				record.Body = body;
-				if (driven || stands)
-				{
-					continue;
-				}
-			}
-			EntityFrame frame = ComputeFrame(world, entity);
-			if (body == record.Body && frame.World == record.Components && record.Params.Type == BodyType::Dynamic)
-			{
-				continue; // asleep, under a parent that did not move
-			}
-			if (!IsUsablePosition(body.Position))
-			{
-				Report(world, entry.Entity, "the simulation threw the body out of the world");
-				continue;
-			}
-			const glm::mat4 toParent = glm::inverse(frame.ParentMatrix);
-			const glm::vec3 local = glm::vec3(toParent * glm::vec4(body.Position, 1.0f));
-			if (!IsFinite(local))
-			{
-				Report(world, entry.Entity, "its parent's Transform cannot be inverted: it is not moved");
-				continue;
-			}
-			transform->Translation = local;
-			transform->Rotation = glm::normalize(glm::conjugate(frame.ParentRotation) * body.Rotation);
-			record.Body = body;
-			record.Components = ComputeFrame(world, entity).World;
 		}
+		for (size_t source = 0; source < Sources.GetCount(); ++source)
+		{
+			if (Sources.IsNested(source))
+			{
+				sources.push_back(source);
+			}
+		}
+		// Parents before their children, so that a child is placed relative to where its parent is now.
+		std::ranges::sort(sources, {}, [this](size_t source) { return Sources.GetRank(source); });
+		sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
+
+		for (const size_t source : sources)
+		{
+			const auto found = Records.find(Sources.GetEntity(source));
+			if (found == Records.end() || found->second.Params.Type == BodyType::Static)
+			{
+				continue;
+			}
+			WriteBackBody(world, source, found->second);
+		}
+	}
+
+	void PhysicsWorld::Impl::WriteBackBody(World& world, size_t source, BodyRecord& record)
+	{
+		Entity entity(Sources.GetHandle(source), &world);
+		auto* settings = entity.TryGetComponent<RigidBodyComponent>();
+		auto* transform = entity.TryGetComponent<TransformComponent>();
+		JPH::RVec3 position;
+		JPH::Quat rotation;
+		Bodies_().GetPositionAndRotation(record.Id, position, rotation);
+		const Pose body{ ToGlm(position), ToGlm(rotation) };
+		const glm::vec3 linear = ToGlm(Bodies_().GetLinearVelocity(record.Id));
+		const glm::vec3 angular = ToGlm(Bodies_().GetAngularVelocity(record.Id));
+		if (settings != nullptr && (record.Params.Type == BodyType::Dynamic || record.Driven))
+		{
+			settings->LinearVelocity = linear;
+			settings->AngularVelocity = angular;
+			record.LinearVelocity = linear;
+			record.AngularVelocity = angular;
+		}
+		// A driven kinematic body is where its Transform asked; one that stands still follows its parent.
+		const bool stands = linear == glm::vec3(0.0f) && angular == glm::vec3(0.0f);
+		if (transform == nullptr || (record.Params.Type == BodyType::Kinematic && (record.Driven || stands)))
+		{
+			record.Body = body;
+			return;
+		}
+		const SpaceToWorld parent = ComputeSpace(world, world.GetParent(entity));
+		if (body == record.Body && parent.Child(*transform).GetPose() == record.Components
+		    && record.Params.Type == BodyType::Dynamic)
+		{
+			Sources.Accept(world, source);
+			return; // asleep, under a parent that did not move
+		}
+		if (!IsUsablePosition(body.Position))
+		{
+			Report(world, entity.GetUUID(), "the simulation threw the body out of the world");
+			return;
+		}
+		const glm::vec3 local = glm::vec3(glm::inverse(parent.Matrix) * glm::vec4(body.Position, 1.0f));
+		if (!IsFinite(local))
+		{
+			Report(world, entity.GetUUID(), "its parent's Transform cannot be inverted: it is not moved");
+			return;
+		}
+		transform->Translation = local;
+		transform->Rotation = glm::normalize(glm::conjugate(parent.Rotation) * body.Rotation);
+		record.Body = body;
+		record.Components = parent.Child(*transform).GetPose();
+		Sources.Accept(world, source);
 	}
 }

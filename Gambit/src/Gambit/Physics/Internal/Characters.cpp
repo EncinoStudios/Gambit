@@ -98,12 +98,17 @@ namespace Gambit
 		ReleaseBodyId(inner);
 	}
 
-	void PhysicsWorld::Impl::SyncCharacters(World& world, Gathered& gathered)
+	void PhysicsWorld::Impl::SyncCharacters(World& world)
 	{
+		std::map<UUID, entt::entity> wanted; // ordered: characters are made and moved by UUID
+		for (const auto [handle, character, id] : world.View<CharacterControllerComponent, IDComponent>().each())
+		{
+			wanted.emplace(id.ID, handle);
+		}
 		std::vector<UUID> gone;
 		for (const auto& [entity, record] : Characters)
 		{
-			if (!gathered.Characters.contains(entity))
+			if (!wanted.contains(entity))
 			{
 				gone.push_back(entity);
 			}
@@ -113,12 +118,16 @@ namespace Gambit
 			RemoveCharacter(entity);
 		}
 
-		for (const auto& [entity, wanted] : gathered.Characters)
+		for (const auto& [entity, handle] : wanted)
 		{
-			const Entity target = world.TryGetEntity(entity);
+			const Entity target(handle, &world);
 			const auto& component = target.GetComponent<CharacterControllerComponent>();
+			if (target.HasComponent<RigidBodyComponent>())
+			{
+				Report(world, entity, "has a CharacterController and a RigidBody: the RigidBody is ignored");
+			}
 			// The capsule stands upright however the entity is turned: its rotation is gameplay's (where it looks).
-			const glm::vec3& position = wanted.Frame.World.Position;
+			const glm::vec3 position = ComputeSpace(world, target).GetPose().Position;
 			if (!IsUsablePosition(position))
 			{
 				Report(world, entity, "its Transform is not finite or too large");
@@ -244,13 +253,13 @@ namespace Gambit
 
 			if (auto* transform = entity.TryGetComponent<TransformComponent>())
 			{
-				const EntityFrame frame = ComputeFrame(world, entity);
+				const SpaceToWorld parent = ComputeSpace(world, world.GetParent(entity));
 				const glm::vec3 position = ToGlm(character.GetPosition());
-				const glm::vec3 local = glm::vec3(glm::inverse(frame.ParentMatrix) * glm::vec4(position, 1.0f));
+				const glm::vec3 local = glm::vec3(glm::inverse(parent.Matrix) * glm::vec4(position, 1.0f));
 				if (IsUsablePosition(local))
 				{
 					transform->Translation = local;
-					record.Position = ComputeFrame(world, entity).World.Position;
+					record.Position = parent.Child(*transform).GetPose().Position;
 				}
 			}
 		}

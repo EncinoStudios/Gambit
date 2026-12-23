@@ -20,8 +20,8 @@
 
 #include <tuple>
 
-// Ray casts, shape casts and overlaps (D-103). Jolt reports hits in an order that depends on its broad phase trees, so
-// every hit is collected and sorted by what it is.
+// Ray casts, shape casts and overlaps (D-103). Jolt reports the parts of a body in an order of its
+// own, so every hit is collected and sorted by what it is.
 
 namespace Gambit
 {
@@ -154,7 +154,7 @@ namespace Gambit
 		const JPH::PhysicsSystem& system = *m_Impl->System;
 		const JPH::RRayCast ray(ToJolt(origin), ToJolt(*unit * maxDistance));
 		JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
-		system.GetNarrowPhaseQueryNoLock().CastRay(
+		m_Impl->Queries.CastRay(
 			ray, JPH::RayCastSettings(), collector, {}, LayerMaskFilter(filter.LayerMask), SeenBodies(filter));
 
 		std::vector<SortableHit> hits;
@@ -210,7 +210,7 @@ namespace Gambit
 		settings.mReturnDeepestPoint = true;
 		JPH::AllHitCollisionCollector<JPH::CastShapeCollector> collector;
 		const JPH::RVec3 base = ToJolt(origin);
-		system.GetNarrowPhaseQueryNoLock().CastShape(
+		m_Impl->Queries.CastShape(
 			cast, settings, base, collector, {}, LayerMaskFilter(filter.LayerMask), SeenBodies(filter));
 
 		std::vector<SortableHit> hits;
@@ -251,7 +251,7 @@ namespace Gambit
 		const JPH::PhysicsSystem& system = *m_Impl->System;
 		const JPH::RVec3 base = ToJolt(position);
 		JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-		system.GetNarrowPhaseQueryNoLock().CollideShape(
+		m_Impl->Queries.CollideShape(
 			volume, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sRotationTranslation(ToJolt(*rotation), base),
 			JPH::CollideShapeSettings(), base, collector, {}, LayerMaskFilter(filter.LayerMask), SeenBodies(filter));
 

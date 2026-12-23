@@ -33,6 +33,8 @@ namespace Gambit
 		bool X = false;
 		bool Y = false;
 		bool Z = false;
+
+		[[nodiscard]] bool operator==(const AxisFlags&) const = default;
 	};
 
 	// Makes an entity a body. Its shape comes from its own colliders and those of descendants that have no RigidBody or
@@ -54,6 +56,8 @@ namespace Gambit
 		std::string Layer = "Default";
 		glm::vec3 LinearVelocity{ 0.0f };  // metres per second
 		glm::vec3 AngularVelocity{ 0.0f }; // radians per second
+
+		[[nodiscard]] bool operator==(const RigidBodyComponent&) const = default;
 	};
 
 	// Collider offsets and rotations are relative to the entity and, like sizes, scaled with it (D-100).
@@ -62,12 +66,16 @@ namespace Gambit
 		glm::vec3 HalfExtents{ 0.5f };
 		glm::vec3 Offset{ 0.0f };
 		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const BoxColliderComponent&) const = default;
 	};
 
 	struct SphereColliderComponent
 	{
 		float Radius = 0.5f;
 		glm::vec3 Offset{ 0.0f };
+
+		[[nodiscard]] bool operator==(const SphereColliderComponent&) const = default;
 	};
 
 	// Along the local Y axis; HalfHeight is half the length of the straight part.
@@ -77,6 +85,8 @@ namespace Gambit
 		float HalfHeight = 0.5f;
 		glm::vec3 Offset{ 0.0f };
 		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const CapsuleColliderComponent&) const = default;
 	};
 
 	// Along the local Y axis.
@@ -86,6 +96,8 @@ namespace Gambit
 		float HalfHeight = 0.5f;
 		glm::vec3 Offset{ 0.0f };
 		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const CylinderColliderComponent&) const = default;
 	};
 
 	// The convex hull of a mesh's vertices, or of the points when no mesh is set.
@@ -95,6 +107,8 @@ namespace Gambit
 		std::vector<glm::vec3> Points;
 		glm::vec3 Offset{ 0.0f };
 		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const ConvexHullColliderComponent&) const = default;
 	};
 
 	// The triangles of a mesh, for static and kinematic bodies only.
@@ -103,6 +117,8 @@ namespace Gambit
 		UUID Mesh; // a Mesh asset
 		glm::vec3 Offset{ 0.0f };
 		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+
+		[[nodiscard]] bool operator==(const MeshColliderComponent&) const = default;
 	};
 
 	// An upright capsule that walks (Jolt CharacterVirtual), centred on the entity. Scale does not apply.

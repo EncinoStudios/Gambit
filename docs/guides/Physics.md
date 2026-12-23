@@ -42,6 +42,12 @@ Content that physics cannot use (a collider of no size, a `RigidBody` without a 
 exist, a capacity that is too small) is an error in the log. `sim.run` lists it as warnings and `gambit test` fails the
 test (D-113). A joint whose other end is destroyed or disabled during play just ends.
 
+## What it costs
+
+Only what moves or changes costs time: a level of 10 000 static colliders takes about 0.4 ms per tick (they are compared
+with what they were), 1000 boxes that move about 3 ms on four cores and 0.4 ms once they sleep. Spawning or destroying an
+entity with a collider reads the level anew (5 ms at 10 000 colliders), once per tick however many there are.
+
 ## C++ and debugging
 
 `AttachPhysics(world, setup)` adds physics to a world; `PhysicsWorld::Find(world)` gives queries and the command queue;

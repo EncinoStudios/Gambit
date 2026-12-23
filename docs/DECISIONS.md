@@ -608,6 +608,10 @@ body, constraint priority and character IDs itself, by the lowest free index in 
 list or its global counters. Bodies that appear in the same tick are created in the order of their UUIDs. Capacities (bodies,
 pairs, contacts) are project settings; exceeding one is an error that names the setting, because what Jolt drops then
 depends on thread timing. The number of worker threads is a setting of the host and never changes a result.
+*T13 review:* Jolt's broad phase trees cannot be copied, and what they answer depends on their history (the order of the
+hits, and boxes that still hold the way of the last step). What decides something, which is whom a change wakes and what a
+character or a query meets, therefore asks `ExactBroadPhase`, which goes by the bodies' own bounds and their index. What
+physics remembers of the components it read (`BodySources`) is a cache and is not copied.
 
 **D-102 Contact events speak of entities.** `CollisionEnter`, `CollisionStay`, `CollisionExit`, `TriggerEnter` and
 `TriggerExit` are per pair of body entities, however many sub-shapes touch: Enter with the first contact, Exit after the

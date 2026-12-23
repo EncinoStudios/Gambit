@@ -125,6 +125,14 @@ namespace
 			{
 				return true;
 			}
+#ifdef GB_DIST
+			// The binding library checks the precision of numbers in Debug and Release only: a float passes for an
+			// integer in Dist, as it did before.
+			if (member == "integer" && given == "number")
+			{
+				return true;
+			}
+#endif
 		}
 		return false;
 	}
@@ -500,9 +508,11 @@ TEST_CASE("Scripting: argument errors read as the documentation does")
 	check(
 		"return Input.IsKeyDown('a')",
 		"Input.IsKeyDown: argument 1 ('key') must be a Key constant (Key.<name>), got a string");
-	// What a function converts stays: integer parameters of the binding library take no float, not even a whole one,
-	// and Lua's own math functions take numeric strings.
+	// What a function converts stays: integer parameters of the binding library take no float, not even a whole one
+	// (except in Dist, without its precision checks), and Lua's own math functions take numeric strings.
+#ifndef GB_DIST
 	check("return Mat4():Get(2.0, 1)", "Mat4:Get: argument 1 ('row') must be an integer, got the float 2.0");
+#endif
 	CHECK_NOTHROW(static_cast<void>(fixture.Eval("return math.random('3')")));
 	check("return math.random('a')", "math.random: argument 1 ('m') must be an integer, got a string");
 	// Messages that say more stay.

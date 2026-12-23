@@ -108,6 +108,27 @@ namespace Gambit
 			return lua_error(lua);
 		}
 
+		// The same for the metamethod of an operator or an assignment. Those run no Lua, so that an error is their own,
+		// and the arguments are not counted: a successful assignment pays for one more C call only.
+		template<int UpvalueCount>
+		int CallMetamethodChecked(lua_State* lua)
+		{
+			const auto& checked =
+				*static_cast<const CheckedFunction*>(lua_touserdata(lua, lua_upvalueindex(UpvalueCount + 1)));
+			try
+			{
+				return checked.Function(lua);
+			}
+			catch (...)
+			{
+				if (!PushArgumentError(lua, checked, 0))
+				{
+					throw;
+				}
+			}
+			return lua_error(lua);
+		}
+
 		// `__index` of a type with properties. sol2's own function would make a new closure of the unchecked method; it
 		// still answers for everything that is not in the table of checked ones.
 		template<int UpvalueCount>
@@ -136,11 +157,17 @@ namespace Gambit
 			return { &CallChecked<Count>... };
 		}
 		template<int... Count>
+		constexpr Wrappers MakeMetamethodCallers(std::integer_sequence<int, Count...>)
+		{
+			return { &CallMetamethodChecked<Count>... };
+		}
+		template<int... Count>
 		constexpr Wrappers MakeIndexers(std::integer_sequence<int, Count...>)
 		{
 			return { &IndexChecked<Count>... };
 		}
 		constexpr Wrappers Callers = MakeCallers(Counts);
+		constexpr Wrappers MetamethodCallers = MakeMetamethodCallers(Counts);
 		constexpr Wrappers Indexers = MakeIndexers(Counts);
 
 		// Pushes the upvalues of the C function at `function` and returns their number.
@@ -162,7 +189,8 @@ namespace Gambit
 			const size_t upvalues = PushUpvalues(lua, function);
 			checked.Function = lua_tocfunction(lua, function);
 			new (lua_newuserdatauv(lua, sizeof(CheckedFunction), 0)) CheckedFunction(checked);
-			lua_pushcclosure(lua, Callers[upvalues], static_cast<int>(upvalues) + 1);
+			const Wrappers& wrappers = checked.Kind == CheckedKind::Call ? Callers : MetamethodCallers;
+			lua_pushcclosure(lua, wrappers[upvalues], static_cast<int>(upvalues) + 1);
 			lua_replace(lua, function);
 		}
 

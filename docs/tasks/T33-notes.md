@@ -4,7 +4,22 @@
 - Checkpoint a) done: arguments are compared with the documented signature once a call has failed
   (`Scripting/Bindings/ArgumentTypes.cpp`, the wrappers in `ArgumentChecks.cpp`, `Gambit/Lua/Arguments.lua` for the
   engine's Lua library); `GambitTests/src/Scripting/ArgumentTypeTests.cpp` walks the whole registry.
-- Open (b): docs, skill, address sanitizer, cost.
+- Dist: without sol2's precision check, `Random:Int(7.5)` and the like are accepted as before; the tests allow it.
+- Checkpoint b) done: `docs/guides/Scripting.md` and the add-script-api skill; the `Scripting:`, `Physics:` and
+  `Animation:` tests and the FeatureTest project under the address sanitizer (no error; the only leak reported is 112
+  bytes inside the Vulkan driver); cost below.
+
+## Cost (Release, GCC 13, ns per iteration of a Lua loop, typical values of repeated runs on a noisy machine)
+| Call | Before | After |
+|---|---|---|
+| `Math.Clamp(i, 0, 10)` | 68 | 70 |
+| `Vec3 + Vec3` | 217 | 214 |
+| `Vec3(1, 2, 3)` | 181 | 184 |
+| `entity:Get("Transform")` | 186 | 188 |
+| `v.x = i` | 120 | 125 |
+
+A call that succeeds pays a `try` block and a query of the running frame; an assignment of a property of a value type
+pays one more C call, which it did not have before.
 
 ## Messages before
 - `World:Destroy("a")`: "stack index 2, expected userdata, received string: value is not a valid userdata (bad argument

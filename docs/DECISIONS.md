@@ -733,7 +733,7 @@ one tick later.
 **D-120 Skinned bounds and root motion.** Import stores for each joint the box of the vertices it moves; the bounds of a
 skinned draw are the union of these boxes under the pose: tight enough, never too small, and cheap. Normals are skinned with
 the cofactor matrix, so non-uniform scale is right. Root motion: `Ignore` keeps it in the pose, `Extract` takes it out of the
-pose and gives it as `RootMotionDelta` for gameplay (a character controller must stay in charge of its own movement), and
+pose and gives it to gameplay (D-124 names the fields) (a character controller must stay in charge of its own movement), and
 `ApplyToTransform` moves the entity with it.
 
 **D-121 Anti-aliasing is SMAA 1x.** Edges are smoothed in one pass over the tonemapped image, before UI and text. It needs no
@@ -741,7 +741,7 @@ history and no motion vectors, so a frame depends on nothing but its scene (gold
 works with the depth prepass and ambient occlusion as they are. MSAA would multiply the cost of both, TAA would blur
 and depend on earlier frames. Pixel-perfect 2D views switch it off. Task T32.
 
-**D-122 How glTF skins become skeletons (T14).** A skeleton holds the joints of one or more skins (skins that share joints
+**D-122 How glTF skins become skeletons (T14; confirmed).** A skeleton holds the joints of one or more skins (skins that share joints
 or an anchor are one), closed over the nodes between a joint and the anchor, parents first. The anchor is the lowest node
 above all of them that is neither a joint nor animated: the imported animator entity. Because skins of one skeleton may
 bind the same joint differently, the inverse bind matrices are stored with each skinned mesh (the skeleton keeps those of
@@ -749,31 +749,31 @@ its first skin), and a mesh drawn with two skins is imported once per skin. Node
 under a generated entity that follows the joint with `BoneAttachment`. Clip events come from the animation's
 `extras.Events` and from the sidecar `<model>.ganim`.
 
-**D-123 How layers blend (T14).** A clip only says something about what it has curves for (its coverage). Override layers
+**D-123 How layers blend (T14; confirmed).** A clip only says something about what it has curves for (its coverage). Override layers
 move the pose below towards their values by weight × mask × coverage; additive layers add the difference from the clip's
 first frame. A crossfade interpolates coverage and weights values by it, so a joint that only one of the two clips moves
 keeps that clip's value. Rotations take the shorter arc from a canonical sign, so `q` and `-q` give the same pose. A bone
 mask is part of its layer (`Include`, `Exclude`, `Weights` of joint names, inherited down the hierarchy); there is no
 separate mask asset. Clips bind to joints by name, so one rig's clips play on another with the same names.
 
-**D-124 Root motion (T14).** Root motion is what the root motion joint does over the ground: its horizontal position and
+**D-124 Root motion (T14; confirmed).** Root motion is what the root motion joint does over the ground: its horizontal position and
 turn about the vertical, in the animator's space against the rest pose (joints above it count with their rest pose).
 Height and tilt stay in the pose. `Extract` puts the tick's movement in `Pose.RootMotionTranslation` and
 `RootMotionRotation`; `ApplyToTransform` adds it to the animator's `Transform`. Layers blend their movement like their
 poses; additive layers move nothing, and the frozen side of an interrupted crossfade stands still.
 
-**D-125 The animator in the simulation (T14).** What no component shows (what a layer played in the last tick, the frozen
+**D-125 The animator in the simulation (T14; confirmed).** What no component shows (what a layer played in the last tick, the frozen
 pose of an interrupted crossfade, pending overrides, the transforms of clip-moved entities before the first clip moved
 them) is the `AnimationWorld` resource, copied with the world. Changing `Layers[i].Clip` starts the clip, so its event at
 the start fires; setting `Time` jumps and fires nothing. In edit mode poses are previewed from the components alone:
 times stand still and no entity is moved.
 
-**D-126 Skinned draws (T14).** Skinned meshes have their own vertex shader variants and input layouts, so unskinned
+**D-126 Skinned draws (T14; confirmed).** Skinned meshes have their own vertex shader variants and input layouts, so unskinned
 drawing is as it was. All joint matrices of a frame are one structured buffer that grows by doubling; a draw carries its
 offset in the push constants and meshes of one animator share their matrices. A skinned mesh without a pose (a model drawn
 whole by a `MeshRenderer`, or an animator of another skeleton) is drawn in its skeleton's rest pose.
 
-**D-127 What tweens accept (T14).** A track's path is `Component.Field`, further into structs, array elements (numbered
+**D-127 What tweens accept (T14; confirmed).** A track's path is `Component.Field`, further into structs, array elements (numbered
 from 1) and one part of a vector or color; the value is a number, integer (rounded), vector, color or rotation. Internal
 components, read-only fields and the `Tween` component itself are refused. A tween that cannot be is an error where it
 is made; one edited into that state is reported like other animation problems (D-113) and dropped. A `Loop` or

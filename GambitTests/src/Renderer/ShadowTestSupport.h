@@ -41,6 +41,15 @@ namespace Gambit::Tests
 				MakeDraw(MeshFactory::GetHandle(PrimitiveMesh::Plane), Place(glm::vec3(0.0f), 40.0f), { White }));
 		}
 
+		// Back to the ground alone, without lights. A renderer takes a tenth of a second to make, so cases share one.
+		void Clear()
+		{
+			Scene.DrawItems.resize(1);
+			Scene.DirectionalLights.clear();
+			Scene.PointLights.clear();
+			Scene.SpotLights.clear();
+		}
+
 		void Add(PrimitiveMesh mesh, const glm::mat4& transform)
 		{
 			Scene.DrawItems.push_back(MakeDraw(MeshFactory::GetHandle(mesh), transform, { White }));

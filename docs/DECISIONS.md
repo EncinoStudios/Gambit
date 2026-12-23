@@ -534,4 +534,13 @@ point or spot light is as wide as the penumbra of its nearest caster (from the b
 way), so penumbrae of casters near the light are not cut off. Local maps start 1 mm from the light at any range. (d) A
 light's rank in the budget also counts how far its sphere reaches into the view, and its shadow shows by how much it
 leads the best light left out: none when level, all of it from 1.2 times on. So no shadow appears or vanishes at once,
-without any state from frame to frame; the price is that lights that tie for the last place all go without.
+without any state from frame to frame; the price is that lights that tie for the last place all go without. The maps of
+a point light that no place in the view looks up are not drawn. (e) Maps are kept per size and format, so that scenes
+with other settings that take turns (an editor's viewport and its previews) do not make them again each time, and are
+released after 120 renders without use.
+
+**D-093 Occlusion at any scale (T10 review, extends D-069).** The occlusion radius is in world units at any distance: it
+has no limit in pixels (a limit of 256 made corners fade as the camera came near, sooner at higher resolutions). In an
+orthographic view the filters tell surfaces apart by a share of the height it shows, not of the distance to the camera,
+which means nothing there. The occlusion targets hold half floats, so in a perspective view depths beyond 65 km count as
+that.

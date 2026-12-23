@@ -207,6 +207,17 @@ namespace Gambit
 		return "other";
 	}
 
+	nvrhi::TextureHandle GraphicsDevice::FindSharedTexture(std::string_view name) const
+	{
+		const auto found = m_SharedTextures.find(name);
+		return found != m_SharedTextures.end() ? found->second : nullptr;
+	}
+
+	void GraphicsDevice::ShareTexture(std::string_view name, nvrhi::TextureHandle texture)
+	{
+		m_SharedTextures.insert_or_assign(std::string(name), std::move(texture));
+	}
+
 	Result<Image> GraphicsDevice::ReadbackTexture(nvrhi::ITexture* texture, uint32_t mipLevel, uint32_t arraySlice)
 	{
 		if (texture == nullptr)

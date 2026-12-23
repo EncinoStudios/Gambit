@@ -261,17 +261,20 @@ LocalSample ProjectLocal(uint base, bool spot, vec3 lightPosition, vec3 position
 	return result;
 }
 
-// The point where the ray from the light through `through` meets the receiver's plane: where a sample of the filter
-// lies on the surface itself.
-vec3 OnReceiver(vec3 lightPosition, vec3 receiver, vec3 normal, vec3 through)
+// Moves a sample of the filter along its ray from the light to the receiver's plane, so that it lies on the surface
+// itself. False when the ray misses the plane or meets it far behind the receiver: such a sample would compare the
+// surface with itself at a place where it is seen at too flat an angle for the bias. That happens where the filter is
+// wider than the light is high above the surface.
+bool MoveToReceiver(vec3 lightPosition, vec3 receiver, vec3 normal, inout vec3 point)
 {
-	float denominator = dot(through - lightPosition, normal);
-	if (abs(denominator) < 1e-6)
+	float height = dot(lightPosition - receiver, normal);
+	float descent = dot(lightPosition - point, normal);
+	if (height <= 0.0 || descent < 0.5 * height)
 	{
-		return through;
+		return false;
 	}
-	float t = dot(receiver - lightPosition, normal) / denominator;
-	return t > 0.5 && t < 2.0 ? lightPosition + (through - lightPosition) * t : through;
+	point = lightPosition + (point - lightPosition) * (height / descent);
+	return true;
 }
 
 // The share of a point or spot light that reaches `position`. `shadow` is the light's Shadow member.
@@ -290,7 +293,9 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 		return 1.0;
 	}
 	float texel = u_Slices.Slices[centre.Slice].Params.x * centre.Along;
-	vec3 origin = position + normal * (u_Shadow.Bias.z * texel * sine);
+	// Not past a light that hangs right above the surface, from where it would not be seen.
+	float height = max(dot(lightPosition - position, normal), 0.0);
+	vec3 origin = position + normal * min(u_Shadow.Bias.z * texel * sine, 0.5 * height);
 
 	vec3 tangent;
 	vec3 bitangent;
@@ -313,9 +318,12 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 		for (uint i = 0u; i < searches; ++i)
 		{
 			vec2 disk = VogelDisk(i, searches, rotation) * search;
-			vec3 through = origin + tangent * disk.x + bitangent * disk.y;
-			LocalSample tap = ProjectLocal(
-				base, spot, lightPosition, OnReceiver(lightPosition, origin, normal, through), biasInTexels);
+			vec3 point = origin + tangent * disk.x + bitangent * disk.y;
+			if (!MoveToReceiver(lightPosition, origin, normal, point))
+			{
+				continue;
+			}
+			LocalSample tap = ProjectLocal(base, spot, lightPosition, point, biasInTexels);
 			if (tap.Along <= tap.Near || !InsideMap(tap.At.xy))
 			{
 				continue;
@@ -343,9 +351,12 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 	for (uint i = 0u; i < count; ++i)
 	{
 		vec2 disk = VogelDisk(i, count, rotation) * radius;
-		vec3 through = origin + tangent * disk.x + bitangent * disk.y;
-		LocalSample tap =
-			ProjectLocal(base, spot, lightPosition, OnReceiver(lightPosition, origin, normal, through), biasInTexels);
+		vec3 point = origin + tangent * disk.x + bitangent * disk.y;
+		if (!MoveToReceiver(lightPosition, origin, normal, point))
+		{
+			continue;
+		}
+		LocalSample tap = ProjectLocal(base, spot, lightPosition, point, biasInTexels);
 		if (tap.Along > tap.Near && InsideMap(tap.At.xy))
 		{
 			lit += GatherLit(u_LocalMaps, tap.At.xy, float(tap.Slice - MaxCascadeSlices), tap.At.z);

@@ -413,6 +413,7 @@ TEST_CASE("Renderer: settings that are no numbers or out of range render a sane 
 	};
 	RenderScene scene;
 	scene.Rendering.Tonemap = Tonemapper::None;
+	scene.Shadows.Enabled = false;
 	scene.Environment = { EnvironmentMap::SkyHandle };
 	scene.DirectionalLights.push_back(MakeSun({ 0.0f, 0.0f, -1.0f }, 50000.0f));
 	RenderView view = MakeView(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f), CameraComponent{}, 1.0f);

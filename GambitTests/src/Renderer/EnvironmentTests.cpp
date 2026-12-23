@@ -512,6 +512,9 @@ TEST_CASE("Renderer: the BRDF table matches the integral it stands for" * doctes
 	REQUIRE(read.HasValue());
 	const Image lut = std::move(*read);
 	REQUIRE(lut.GetWidth() == EnvironmentBaker::BrdfLutSize);
+	// Every renderer on the device uses the same one.
+	RenderResources others(device, project.Assets);
+	CHECK(others.GetBrdfLut() == resources.GetBrdfLut());
 	const auto center = [](uint32_t texel) { return (texel + 0.5) / EnvironmentBaker::BrdfLutSize; };
 
 	// A mirror (the first row) splits the reflection by Schlick's term alone.

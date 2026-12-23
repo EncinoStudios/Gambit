@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Gambit/Math/Bounds.h"
 #include "Gambit/Math/Math.h"
 #include "Gambit/Renderer/GpuTypes.h"
 #include "Gambit/Renderer/RenderResources.h"
@@ -20,6 +21,7 @@ namespace Gambit
 		AssetHandle MeshHandle; // sort keys: the assets behind Mesh and Material
 		AssetHandle MaterialHandle;
 		Gpu::DrawConstants Constants;
+		AABB Bounds;           // in world space
 		bool Mirrored = false; // the transform flips the winding (negative determinant)
 		float Distance = 0.0f; // from the eye to the center of the world bounds
 		uint32_t Order = 0;    // position in the scene, the last tie breaker of sorting

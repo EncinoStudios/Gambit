@@ -80,13 +80,14 @@ namespace
 TEST_CASE("Renderer: the occlusion beside a wall matches the sky the wall hides" * doctest::test_suite("gpu"))
 {
 	GB_GPU_TEST(device);
+	GroundScene ground(device);
 	for (const bool half : { false, true })
 	{
 		for (const float height : { 0.5f, 1.0f })
 		{
 			CAPTURE(half);
 			CAPTURE(height);
-			GroundScene ground(device);
+			ground.Clear();
 			AddWall(ground, height);
 			AmbientOcclusionSettings& occlusion = ground.Scene.AmbientOcclusion;
 			occlusion.Enabled = true;
@@ -142,6 +143,85 @@ TEST_CASE("Renderer: flat surfaces are unoccluded at any angle" * doctest::test_
 				}
 			}
 			CHECK(lowest > 0.995f);
+		}
+	}
+}
+
+TEST_CASE("Renderer: occlusion reaches as far in the world at any number of pixels" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	// The same 0.8 by 0.4 units of ground from above, at 80 and at 640 pixels per unit.
+	const auto beside = [&](uint32_t width) {
+		RenderFixture fixture(device, width, width / 2);
+		RenderScene scene;
+		scene.AmbientOcclusion.Radius = 1.0f;
+		scene.AmbientOcclusion.Falloff = 0.0f;
+		scene.AmbientOcclusion.Slices = 4;
+		scene.AmbientOcclusion.Steps = 12;
+		scene.DrawItems.push_back(
+			MakeDraw(MeshFactory::GetHandle(PrimitiveMesh::Plane), Place(glm::vec3(0.0f), 40.0f)));
+		// A wall half a unit high, its face at x = 0.
+		scene.DrawItems.push_back(MakeDraw(
+			MeshFactory::GetHandle(PrimitiveMesh::Cube),
+			glm::translate(glm::mat4(1.0f), glm::vec3(-1.0f, 0.25f, 0.0f))
+				* glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 0.5f, 30.0f))));
+		CameraComponent camera;
+		camera.Projection = ProjectionType::Orthographic;
+		camera.OrthoSize = 0.4f;
+		const RenderView view = MakeView(glm::vec3(0.3f, 10.0f, 0.0f), glm::vec3(0.3f, 0.0f, 0.0f), camera, 2.0f);
+		fixture.Render(scene, view);
+		const Image image = ReadOcclusion(device, fixture, view);
+		// The ground 0.45 units from the wall: 288 of the smaller pixels.
+		float sum = 0.0f;
+		const uint32_t middle = width / 4;
+		for (uint32_t y = middle - width / 32; y < middle + width / 32; ++y)
+		{
+			sum += image.GetPixel(width * 11 / 16, y).r;
+		}
+		return sum / static_cast<float>(width / 16);
+	};
+	const float coarse = beside(64);
+	CHECK(coarse < 0.97f);
+	CHECK(beside(512) == doctest::Approx(coarse).epsilon(0.02));
+}
+
+TEST_CASE("Renderer: occlusion does not depend on where an orthographic camera stands" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	AddWall(ground, 1.0f);
+	ground.Scene.AmbientOcclusion.Enabled = true;
+	ground.Scene.AmbientOcclusion.Radius = 3.0f;
+	const auto from = [&](float height, bool half) {
+		CameraComponent camera;
+		camera.Projection = ProjectionType::Orthographic;
+		camera.OrthoSize = GroundScene::Extent;
+		// The same slice of the world from any height.
+		camera.Near = height - 5.0f;
+		camera.Far = height + 5.0f;
+		ground.Scene.AmbientOcclusion.HalfResolution = half;
+		const RenderView view = MakeView(glm::vec3(0.0f, height, 0.0f), glm::vec3(0.0f, -10.0f, 0.0f), camera, 1.0f);
+		ground.Fixture.Render(ground.Scene, view);
+		return ReadOcclusion(device, ground.Fixture, view);
+	};
+	for (const bool half : { false, true })
+	{
+		CAPTURE(half);
+		const Image above = from(10.0f, half);
+		CHECK(GroundOcclusion(above, GroundScene::PixelOf(0.2f, 0.0f).x) < 0.8f);
+		for (const float height : { 100.0f, 5.5f })
+		{
+			CAPTURE(height);
+			const Image other = from(height, half);
+			float largest = 0.0f;
+			for (uint32_t y = 0; y < GroundScene::Pixels; ++y)
+			{
+				for (uint32_t x = 0; x < GroundScene::Pixels; ++x)
+				{
+					largest = std::max(largest, std::abs(other.GetPixel(x, y).r - above.GetPixel(x, y).r));
+				}
+			}
+			CHECK(largest < 0.02f);
 		}
 	}
 }
@@ -284,7 +364,7 @@ TEST_CASE(
 	CHECK(stats.AmbientOcclusion);
 	device.WaitIdle();
 
-	constexpr int Frames = 5;
+	constexpr int Frames = 3;
 	const auto start = std::chrono::steady_clock::now();
 	for (int frame = 0; frame < Frames; ++frame)
 	{

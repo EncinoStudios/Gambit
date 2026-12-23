@@ -53,80 +53,101 @@ namespace Gambit
 		m_OpaqueInputLayout = createInputLayout(1, "ShadowDepth.vert");
 		m_MaskedInputLayout = createInputLayout(3, "ShadowDepthMasked.vert");
 
-		// Something to bind before any shadow is drawn (the shaders do not sample it then).
-		const Result<void> cascades = CreateMaps(m_Cascades, 1, 1, nvrhi::Format::D32, "Cascade shadow maps");
-		const Result<void> local = CreateMaps(m_Local, 1, 1, nvrhi::Format::D32, "Local shadow maps");
-		GB_CORE_VERIFY(cascades.HasValue() && local.HasValue(), "NVRHI could not create the empty shadow maps");
+		// Something to bind where no shadow is drawn (the shaders do not sample it then).
+		Result<Ref<Maps>> none = CreateMaps(false, 1, 1, nvrhi::Format::D32);
+		GB_CORE_VERIFY(none.HasValue(), "{}", none.GetError().Message);
+		m_NoMaps = *none;
+		m_Cascades = m_NoMaps;
+		m_Local = m_NoMaps;
 	}
 
-	Result<void>
-	ShadowPass::CreateMaps(Maps& maps, uint32_t resolution, uint32_t layers, nvrhi::Format format, const char* name)
+	Result<Ref<ShadowPass::Maps>>
+	ShadowPass::CreateMaps(bool local, uint32_t resolution, uint32_t layers, nvrhi::Format format) const
 	{
+		const char* name = local ? "Local shadow maps" : "Cascade shadow maps";
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
-		Maps created;
-		created.Resolution = resolution;
-		created.Format = format;
-		created.Texture = device.createTexture(nvrhi::TextureDesc()
-		                                           .setDimension(nvrhi::TextureDimension::Texture2DArray)
-		                                           .setWidth(resolution)
-		                                           .setHeight(resolution)
-		                                           .setArraySize(layers)
-		                                           .setFormat(format)
-		                                           .setIsRenderTarget(true)
-		                                           .setInitialState(nvrhi::ResourceStates::ShaderResource)
-		                                           .setKeepInitialState(true)
-		                                           .setDebugName(name));
-		if (!created.Texture)
+		Ref<Maps> maps = CreateRef<Maps>();
+		maps->Local = local;
+		maps->Resolution = resolution;
+		maps->Format = format;
+		maps->Texture = device.createTexture(nvrhi::TextureDesc()
+		                                         .setDimension(nvrhi::TextureDimension::Texture2DArray)
+		                                         .setWidth(resolution)
+		                                         .setHeight(resolution)
+		                                         .setArraySize(layers)
+		                                         .setFormat(format)
+		                                         .setIsRenderTarget(true)
+		                                         .setInitialState(nvrhi::ResourceStates::ShaderResource)
+		                                         .setKeepInitialState(true)
+		                                         .setDebugName(name));
+		if (!maps->Texture)
 		{
 			return Error::Format(
 				"NVRHI could not create {} of {} x {}x{} texels (see the log)", name, layers, resolution, resolution);
 		}
 		for (uint32_t layer = 0; layer < layers; ++layer)
 		{
-			created.Layers.push_back(device.createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(
-				nvrhi::FramebufferAttachment().setTexture(created.Texture).setArraySlice(layer))));
-			if (!created.Layers.back())
+			maps->Layers.push_back(device.createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(
+				nvrhi::FramebufferAttachment().setTexture(maps->Texture).setArraySlice(layer))));
+			if (!maps->Layers.back())
 			{
 				return Error::Format("NVRHI could not create a framebuffer of {} (see the log)", name);
 			}
 		}
-		maps = std::move(created);
-		++m_Generation;
-		return {};
+		return maps;
+	}
+
+	Result<Ref<ShadowPass::Maps>>
+	ShadowPass::AcquireMaps(bool local, uint32_t resolution, uint32_t layers, nvrhi::Format format)
+	{
+		resolution = std::min(resolution, m_Device.GetInfo().Limits.MaxTextureDimension2D);
+		const auto found = std::ranges::find_if(m_Maps, [&](const Ref<Maps>& maps) {
+			return maps->Local == local && maps->Resolution == resolution && maps->Format == format;
+		});
+		if (found != m_Maps.end())
+		{
+			if ((*found)->Layers.size() >= layers)
+			{
+				(*found)->LastUse = m_PrepareCount;
+				return *found;
+			}
+			m_Maps.erase(found);
+		}
+		Result<Ref<Maps>> created = CreateMaps(local, resolution, layers, format);
+		if (created)
+		{
+			(*created)->LastUse = m_PrepareCount;
+			m_Maps.push_back(*created);
+		}
+		return created;
 	}
 
 	Result<void> ShadowPass::Prepare(const ShadowMapRequirements& requirements)
 	{
-		const uint32_t limit = m_Device.GetInfo().Limits.MaxTextureDimension2D;
+		++m_PrepareCount;
+		m_Cascades = m_NoMaps;
+		m_Local = m_NoMaps;
 		if (requirements.Cascades > 0)
 		{
-			const uint32_t resolution = std::min(requirements.CascadeResolution, limit);
-			if (m_Cascades.Resolution != resolution || m_Cascades.Format != requirements.CascadeFormat
-			    || m_Cascades.Layers.size() != requirements.Cascades)
+			Result<Ref<Maps>> maps =
+				AcquireMaps(false, requirements.CascadeResolution, requirements.Cascades, requirements.CascadeFormat);
+			if (!maps)
 			{
-				if (Result<void> made = CreateMaps(
-						m_Cascades, resolution, requirements.Cascades, requirements.CascadeFormat,
-						"Cascade shadow maps");
-				    !made)
-				{
-					return made.GetError();
-				}
+				return maps.GetError();
 			}
+			m_Cascades = *maps;
 		}
 		if (requirements.LocalLayers > 0)
 		{
-			const uint32_t resolution = std::min(requirements.LocalResolution, limit);
-			const bool sameSize = m_Local.Resolution == resolution;
-			if (!sameSize || m_Local.Layers.size() < requirements.LocalLayers)
+			Result<Ref<Maps>> maps =
+				AcquireMaps(true, requirements.LocalResolution, requirements.LocalLayers, nvrhi::Format::D32);
+			if (!maps)
 			{
-				if (Result<void> made = CreateMaps(
-						m_Local, resolution, requirements.LocalLayers, nvrhi::Format::D32, "Local shadow maps");
-				    !made)
-				{
-					return made.GetError();
-				}
+				return maps.GetError();
 			}
+			m_Local = *maps;
 		}
+		std::erase_if(m_Maps, [&](const Ref<Maps>& maps) { return m_PrepareCount - maps->LastUse > KeepUnused; });
 		return {};
 	}
 
@@ -178,8 +199,8 @@ namespace Gambit
 		uint32_t drawCalls = 0;
 		for (const ShadowMapDraw& map : maps)
 		{
-			const Maps& target = map.Local ? m_Local : m_Cascades;
-			if (map.Layer >= target.Layers.size())
+			const Maps& target = map.Local ? *m_Local : *m_Cascades;
+			if (&target == m_NoMaps.get() || map.Layer >= target.Layers.size())
 			{
 				return Error("a shadow map was drawn that was not prepared");
 			}
@@ -187,35 +208,42 @@ namespace Gambit
 			commandList.clearDepthStencilTexture(
 				target.Texture, nvrhi::TextureSubresourceSet(0, 1, map.Layer, 1), true, 0.0f, false, 0);
 			const nvrhi::FramebufferInfoEx& info = framebuffer->getFramebufferInfo();
+			// The state only changes with the mesh and, for masked casters, the material.
+			std::optional<std::pair<const GpuMesh*, const GpuMaterial*>> current;
 			for (const uint32_t index : map.Casters)
 			{
 				const DrawCommand& draw = casters[index];
 				const bool masked = draw.Material->Alpha == AlphaMode::Mask;
-				Result<nvrhi::IGraphicsPipeline*> pipeline = GetPipeline(masked, info);
-				if (!pipeline)
+				const auto key = std::make_pair(draw.Mesh, masked ? draw.Material : nullptr);
+				if (current != key)
 				{
-					return pipeline.GetError();
+					Result<nvrhi::IGraphicsPipeline*> pipeline = GetPipeline(masked, info);
+					if (!pipeline)
+					{
+						return pipeline.GetError();
+					}
+					nvrhi::GraphicsState state =
+						nvrhi::GraphicsState()
+							.setPipeline(*pipeline)
+							.setFramebuffer(framebuffer)
+							.setViewport(nvrhi::ViewportState().addViewportAndScissorRect(
+								nvrhi::Viewport(static_cast<float>(info.width), static_cast<float>(info.height))))
+							.addBindingSet(m_PushBindings)
+							.addVertexBuffer(
+								nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Positions).setSlot(0).setOffset(0))
+							.setIndexBuffer(nvrhi::IndexBufferBinding()
+					                            .setBuffer(draw.Mesh->Indices)
+					                            .setFormat(nvrhi::Format::R32_UINT)
+					                            .setOffset(0));
+					if (masked)
+					{
+						state.addBindingSet(draw.Material->BindingSet)
+							.addVertexBuffer(
+								nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Attributes).setSlot(1).setOffset(0));
+					}
+					commandList.setGraphicsState(state);
+					current = key;
 				}
-				nvrhi::GraphicsState state =
-					nvrhi::GraphicsState()
-						.setPipeline(*pipeline)
-						.setFramebuffer(framebuffer)
-						.setViewport(nvrhi::ViewportState().addViewportAndScissorRect(
-							nvrhi::Viewport(static_cast<float>(info.width), static_cast<float>(info.height))))
-						.addBindingSet(m_PushBindings)
-						.addVertexBuffer(
-							nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Positions).setSlot(0).setOffset(0))
-						.setIndexBuffer(nvrhi::IndexBufferBinding()
-				                            .setBuffer(draw.Mesh->Indices)
-				                            .setFormat(nvrhi::Format::R32_UINT)
-				                            .setOffset(0));
-				if (masked)
-				{
-					state.addBindingSet(draw.Material->BindingSet)
-						.addVertexBuffer(
-							nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Attributes).setSlot(1).setOffset(0));
-				}
-				commandList.setGraphicsState(state);
 				const glm::mat4 clipFromModel = map.WorldToShadow * draw.Constants.Model;
 				commandList.setPushConstants(&clipFromModel, sizeof(clipFromModel));
 				const Submesh& submesh = draw.Mesh->Submeshes[draw.SubmeshIndex];

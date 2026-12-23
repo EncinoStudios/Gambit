@@ -9,6 +9,8 @@
 #include <nvrhi/nvrhi.h>
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -190,6 +192,11 @@ namespace Gambit
 		// The shader cache of this device (ShaderLibrary shaders turned into NVRHI shader objects once).
 		[[nodiscard]] virtual ShaderCache& GetShaderCache() = 0;
 
+		// Textures that look the same to every user of the device, such as look-up tables: the first that needs one
+		// makes it and shares it under a name, and the device keeps it to its end. Null when nobody has shared it yet.
+		[[nodiscard]] nvrhi::TextureHandle FindSharedTexture(std::string_view name) const;
+		void ShareTexture(std::string_view name, nvrhi::TextureHandle texture);
+
 		// Copies one mip level of one array slice (a cube face is a slice) of a 2D texture to the CPU, waiting for the
 		// GPU. The texture's state between command lists must be known to NVRHI (keepInitialState or a permanent state,
 		// as for back buffers). Formats: R8/RG8/RGBA8/BGRA8 UNORM or sRGB (bytes copied as stored) -> RGBA8,
@@ -201,5 +208,11 @@ namespace Gambit
 
 	protected:
 		GraphicsDevice() = default;
+
+		// For the destructors of the implementations, before the NVRHI device goes.
+		void ReleaseSharedTextures() { m_SharedTextures.clear(); }
+
+	private:
+		std::map<std::string, nvrhi::TextureHandle, std::less<>> m_SharedTextures;
 	};
 }

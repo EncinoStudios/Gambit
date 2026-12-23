@@ -5,9 +5,10 @@
 // Ground-truth ambient occlusion (Jimenez et al. 2016, D-069): for a few slices through the view direction, the
 // horizons that the depth buffer shows on both sides, and the cosine-weighted arc between them that stays open. No
 // history: the noise is a function of the pixel, and AOBlur takes it out. Output: r the visibility (1 open), g the
-// view depth (0 where there is no surface), for the depth-aware filters.
+// depth for the depth-aware filters (OcclusionDepth.glsl).
 
 #include "Normals.glsl"
+#include "OcclusionDepth.glsl"
 
 layout(set = 0, binding = 0) uniform texture2D u_Depth;
 layout(set = 0, binding = 1) uniform texture2D u_Normals;
@@ -22,7 +23,6 @@ layout(push_constant) uniform OcclusionConstants
 layout(location = 0) out vec2 o_Occlusion;
 
 const float Pi = 3.14159265;
-const float MaxRadiusPixels = 256.0;
 // The sine of the elevation above the surface's tangent plane below which a sample does not occlude. Samples sit on
 // pixel centres, up to half a pixel beside their slice, where the surface itself can look like a horizon.
 const float TangentBias = 0.05;
@@ -57,8 +57,9 @@ void main()
 
 	float radius = u_Occlusion.Params.x;
 	float fadeStart = radius * u_Occlusion.Params.z;
+	// No less near the camera, where it covers much of the screen: the same corner is as dark from anywhere.
 	float radiusPixels =
-		min(radius * u_Occlusion.Params.w / (perspective ? max(-position.z, 1e-4) : 1.0), MaxRadiusPixels);
+		min(radius * u_Occlusion.Params.w / (perspective ? max(-position.z, 1e-4) : 1.0), float(size.x + size.y));
 
 	uint slices = u_Occlusion.Counts.x;
 	uint steps = u_Occlusion.Counts.y;
@@ -123,5 +124,6 @@ void main()
 		open += projected * (cosNormal + gamma * sine);
 	}
 	float result = open > 1e-4 ? clamp(visibility / open, 0.0, 1.0) : 1.0;
-	o_Occlusion = vec2(pow(result, u_Occlusion.Params.y), -position.z);
+	o_Occlusion = vec2(
+		pow(result, u_Occlusion.Params.y), OcclusionDepth(u_Occlusion.ViewFromClip, position.z));
 }

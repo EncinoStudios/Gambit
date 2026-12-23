@@ -107,7 +107,7 @@ namespace Gambit
 		// The baked cubemap and irradiance of an Environment asset (baked on first use); null when the handle names no
 		// loadable environment (reported once).
 		[[nodiscard]] const GpuEnvironment* GetEnvironment(AssetHandle handle);
-		// The split-sum BRDF table every environment is shaded with (made on first use and kept).
+		// The split-sum BRDF table every environment is shaded with (made on first use, one for all of the device).
 		[[nodiscard]] nvrhi::ITexture* GetBrdfLut();
 		// Bakes an environment that is not managed.
 		[[nodiscard]] Result<GpuEnvironment>

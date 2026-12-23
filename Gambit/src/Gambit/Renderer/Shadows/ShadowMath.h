@@ -66,6 +66,8 @@ namespace Gambit
 		// No caster of the map is nearer than this along the face's axis, but for those whose bounds hold the light (a
 		// room, a lamp's shade): bounds say nothing about those. The largest float when no other is left.
 		float NearestCaster = 0.0f;
+		// The directions of its corners, one unit along the axis, with room for the filters of places near its edges.
+		std::array<glm::vec3, 4> Corners{};
 	};
 
 	struct LocalShadow
@@ -81,6 +83,11 @@ namespace Gambit
 		std::span<const AABB> casters);
 	[[nodiscard]] LocalShadow
 	ComputePointShadow(const glm::vec3& position, float range, uint32_t resolution, std::span<const AABB> casters);
+
+	// Whether the map can shade anything within the view: false only when all that it covers, up to the light's range,
+	// lies outside one plane of the view.
+	[[nodiscard]] bool
+	LightsView(const LocalShadowFace& face, const glm::vec3& position, float range, const Frustum& view) noexcept;
 
 	// How much of a point or spot light's shadow shows (0..1) when the budget has no room for a light that matters
 	// `leftOut` (0: every light has room) while this one matters `score`. Shadows fade out as the two draw level, so

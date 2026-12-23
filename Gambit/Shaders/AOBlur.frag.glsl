@@ -2,16 +2,19 @@
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_samplerless_texture_functions : require
 
-// One direction of the separable, depth-aware blur of the ambient occlusion: neighbours on another surface (their view
-// depth differs by more than the tolerance, relative to this one's) do not take part, so edges stay.
+// One direction of the separable, depth-aware blur of the ambient occlusion: neighbours on another surface (their
+// depth differs by more than the tolerance) do not take part, so edges stay.
 
-layout(set = 0, binding = 0) uniform texture2D u_Source; // r: visibility, g: view depth
+#include "OcclusionDepth.glsl"
+
+layout(set = 0, binding = 0) uniform texture2D u_Source; // r: visibility, g: depth (OcclusionDepth.glsl)
 
 layout(push_constant) uniform BlurConstants
 {
 	ivec2 Direction;
 	int Radius;
 	float Tolerance;
+	float ViewHeight;
 } u_Blur;
 
 layout(location = 0) out vec2 o_Occlusion;
@@ -27,7 +30,7 @@ void main()
 		return;
 	}
 	float sigma = max(0.5 * float(u_Blur.Radius), 0.5);
-	float spread = u_Blur.Tolerance * center.g;
+	float spread = OcclusionDepthSpread(center.g, u_Blur.Tolerance, u_Blur.ViewHeight);
 	float sum = center.r;
 	float weights = 1.0;
 	for (int side = -1; side <= 1; side += 2)

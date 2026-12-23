@@ -378,6 +378,11 @@ namespace Gambit
 
 	nvrhi::ITexture* RenderResources::GetBrdfLut()
 	{
+		constexpr std::string_view SharedName = "BRDF table";
+		if (!m_BrdfLut)
+		{
+			m_BrdfLut = m_Device.FindSharedTexture(SharedName);
+		}
 		if (!m_BrdfLut)
 		{
 			if (!m_Baker)
@@ -392,6 +397,7 @@ namespace Gambit
 			// Engine shaders into an engine format: a failure is a broken build or a lost device.
 			GB_CORE_VERIFY(uploaded && lut, "{}", uploaded ? lut.GetError().Message : uploaded.GetError().Message);
 			m_BrdfLut = *lut;
+			m_Device.ShareTexture(SharedName, m_BrdfLut);
 		}
 		return m_BrdfLut;
 	}

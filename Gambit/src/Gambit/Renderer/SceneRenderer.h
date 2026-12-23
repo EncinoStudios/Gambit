@@ -151,9 +151,10 @@ namespace Gambit
 			nvrhi::BindingSetHandle ExposureBindings;
 			nvrhi::BindingSetHandle BackgroundBindings;
 			nvrhi::BindingSetHandle DebugViewBindings;
-			// Set 2 of this view, made again when the shadow maps were replaced.
+			// Set 2 of this view and the shadow maps it names (which it keeps alive); made again for other maps.
 			nvrhi::BindingSetHandle LightingBindings;
-			uint64_t ShadowGeneration = 0;
+			nvrhi::ITexture* CascadeMaps = nullptr;
+			nvrhi::ITexture* LocalMaps = nullptr;
 			OcclusionChain Occlusion; // empty until the view first uses ambient occlusion
 		};
 		struct TargetSlot

@@ -765,7 +765,8 @@ TEST_CASE("Renderer: views of several sizes and formats render in one frame" * d
 {
 	GB_GPU_TEST(device);
 	RenderFixture fixture(device, 64, 48);
-	const RenderScene scene = MakeSphereGrid(fixture);
+	RenderScene scene = MakeSphereGrid(fixture);
+	scene.Shadows.Resolution = 1024;
 	const auto makeFramebuffer = [&](const nvrhi::TextureHandle& texture) {
 		const nvrhi::FramebufferHandle framebuffer =
 			device.GetNvrhiDevice()->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(texture));

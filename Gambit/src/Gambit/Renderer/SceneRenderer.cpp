@@ -725,8 +725,8 @@ namespace Gambit
 			// Asked for before culling: what the scene uses stays on the GPU while it is out of view (RenderResources
 			// releases what nobody asks for).
 			const GpuMaterial& material = m_Resources->GetMaterial(materialHandle);
-			const AABB bounds = submesh.Bounds.Transformed(world);
 			DrawCommand draw;
+			draw.Bounds = submesh.Bounds.Transformed(world);
 			draw.Mesh = mesh;
 			draw.SubmeshIndex = index;
 			draw.Material = &material;
@@ -736,14 +736,14 @@ namespace Gambit
 			draw.Constants.NormalMatrix[2].w = material.Alpha != AlphaMode::Blend ? 1.0f : 0.0f;
 			draw.Mirrored = determinant < 0.0f;
 			// The view-space depth of the bounds' center: the sort distance of perspective and orthographic views.
-			draw.Distance = -(view.View * glm::vec4(bounds.GetCenter(), 1.0f)).z;
+			draw.Distance = -(view.View * glm::vec4(draw.Bounds.GetCenter(), 1.0f)).z;
 			draw.Order = m_NextOrder++;
 			// What is out of view can still throw a shadow into it. Blended surfaces cast none.
 			if (castShadows && material.Alpha != AlphaMode::Blend)
 			{
 				m_Casters.push_back(draw);
 			}
-			if (!frustum.Intersects(bounds))
+			if (!frustum.Intersects(draw.Bounds))
 			{
 				++stats.CulledDraws;
 				continue;
@@ -751,7 +751,7 @@ namespace Gambit
 			(material.Alpha == AlphaMode::Blend ? m_Draws.Transparent : m_Draws.Opaque).push_back(draw);
 			if (collectBounds)
 			{
-				m_Bounds.push_back(bounds);
+				m_Bounds.push_back(draw.Bounds);
 			}
 		}
 	}
@@ -806,8 +806,7 @@ namespace Gambit
 		std::ranges::sort(m_Casters, OpaqueBefore);
 		for (const DrawCommand& caster : m_Casters)
 		{
-			m_CasterBounds.push_back(
-				caster.Mesh->Submeshes[caster.SubmeshIndex].Bounds.Transformed(caster.Constants.Model));
+			m_CasterBounds.push_back(caster.Bounds);
 		}
 		stats.DrawCalls = static_cast<uint32_t>(m_Draws.Opaque.size() + m_Draws.Transparent.size());
 	}
@@ -903,6 +902,7 @@ namespace Gambit
 			kept.emplace_back(score, light, std::move(shadow));
 		}
 
+		const Frustum seen = Frustum::FromViewProjection(view.Projection * view.View);
 		uint32_t layers = 0;
 		frame.Slices.resize(MaxCascades);
 		for (auto& [score, light, shadow] : kept)
@@ -925,7 +925,12 @@ namespace Gambit
 			{
 				frame.Slices.push_back(
 					{ face.WorldToShadow, glm::vec4(drawn.TexelPerDistance, face.NearestCaster, 0.0f, 0.0f) });
-				frame.Maps.push_back({ true, layers++, face.WorldToShadow, face.Casters });
+				// Most of a point light's maps are out of view most of the time: nothing looks them up.
+				if (LightsView(face, light->Position, light->Range, seen))
+				{
+					frame.Maps.push_back({ true, layers, face.WorldToShadow, face.Casters });
+				}
+				++layers;
 			}
 		}
 		frame.Requirements.LocalLayers = layers;
@@ -956,7 +961,9 @@ namespace Gambit
 
 	Result<void> SceneRenderer::BindLighting(TargetSlot& slot)
 	{
-		if (slot.Post.LightingBindings && slot.Post.ShadowGeneration == m_ShadowPass->GetGeneration())
+		nvrhi::ITexture* cascadeMaps = m_ShadowPass->GetCascadeMaps();
+		nvrhi::ITexture* localMaps = m_ShadowPass->GetLocalMaps();
+		if (slot.Post.LightingBindings && slot.Post.CascadeMaps == cascadeMaps && slot.Post.LocalMaps == localMaps)
 		{
 			return {};
 		}
@@ -964,8 +971,8 @@ namespace Gambit
 			m_Device, m_LightingLayout,
 			{ nvrhi::BindingSetItem::ConstantBuffer(Gpu::ShadowConstantsSlot, m_ShadowConstants),
 		      nvrhi::BindingSetItem::StructuredBuffer_SRV(Gpu::ShadowSlicesSlot, m_ShadowSlices),
-		      nvrhi::BindingSetItem::Texture_SRV(Gpu::CascadeMapsSlot, m_ShadowPass->GetCascadeMaps()),
-		      nvrhi::BindingSetItem::Texture_SRV(Gpu::LocalMapsSlot, m_ShadowPass->GetLocalMaps()),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::CascadeMapsSlot, cascadeMaps),
+		      nvrhi::BindingSetItem::Texture_SRV(Gpu::LocalMapsSlot, localMaps),
 		      nvrhi::BindingSetItem::Sampler(Gpu::ShadowSamplerSlot, m_ShadowSampler),
 		      nvrhi::BindingSetItem::Texture_SRV(
 				  Gpu::OcclusionSlot,
@@ -975,7 +982,8 @@ namespace Gambit
 			return set.GetError();
 		}
 		slot.Post.LightingBindings = *set;
-		slot.Post.ShadowGeneration = m_ShadowPass->GetGeneration();
+		slot.Post.CascadeMaps = cascadeMaps;
+		slot.Post.LocalMaps = localMaps;
 		return {};
 	}
 

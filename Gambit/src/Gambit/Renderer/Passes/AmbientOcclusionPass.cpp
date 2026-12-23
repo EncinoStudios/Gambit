@@ -22,11 +22,13 @@ namespace Gambit
 			glm::ivec2 Direction{ 0 };
 			int32_t Radius = 0;
 			float Tolerance = 0.0f;
+			float ViewHeight = 0.0f;
 		};
 		struct UpsampleConstants
 		{
 			glm::mat4 ViewFromClip{ 1.0f };
 			float Tolerance = 0.0f;
+			float ViewHeight = 0.0f;
 		};
 		static_assert(sizeof(GtaoConstants) <= 128);
 
@@ -153,14 +155,17 @@ namespace Gambit
 		// Pixels of the depth buffer per world unit, at distance 1 for a perspective view.
 		const float pixelsPerUnit = 0.5f * std::abs(projection[1][1]) * static_cast<float>(chain.Size.y);
 		gtao.Params = glm::vec4(settings.Radius, settings.Intensity, settings.Falloff, pixelsPerUnit);
-		gtao.Counts = glm::uvec4(
-			settings.Slices, settings.Steps, chain.HalfResolution ? 2u : 1u, projection[2][3] != 0.0f ? 1u : 0u);
+		const bool perspective = projection[2][3] != 0.0f;
+		gtao.Counts =
+			glm::uvec4(settings.Slices, settings.Steps, chain.HalfResolution ? 2u : 1u, perspective ? 1u : 0u);
+		const float viewHeight = perspective ? 0.0f : 2.0f / std::max(std::abs(projection[1][1]), 1e-9f);
 		Result<void> result =
 			draw(m_Gtao, "GTAO.frag", m_GtaoLayout, chain.Raw, chain.GtaoBindings, std::as_bytes(std::span(&gtao, 1)));
 
 		BlurConstants blur;
 		blur.Radius = static_cast<int32_t>(settings.BlurRadius);
 		blur.Tolerance = settings.BlurTolerance;
+		blur.ViewHeight = viewHeight;
 		blur.Direction = { 1, 0 };
 		if (result)
 		{
@@ -177,7 +182,7 @@ namespace Gambit
 		}
 		if (result && chain.HalfResolution)
 		{
-			const UpsampleConstants upsample{ viewFromClip, settings.BlurTolerance };
+			const UpsampleConstants upsample{ viewFromClip, settings.BlurTolerance, viewHeight };
 			result = draw(
 				m_Upsample, "AOUpsample.frag", m_UpsampleLayout, chain.Upsampled, chain.UpsampleBindings,
 				std::as_bytes(std::span(&upsample, 1)));

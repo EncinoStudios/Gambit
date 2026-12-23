@@ -261,6 +261,7 @@ namespace Gambit
 		}
 		ReleaseBackBuffers();
 		m_ShaderCache.reset();
+		ReleaseSharedTextures();
 		m_NvrhiDevice = nullptr;
 		m_VulkanNvrhiDevice = nullptr;
 		m_Swapchain.reset();

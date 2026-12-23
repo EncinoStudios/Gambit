@@ -258,6 +258,33 @@ TEST_CASE("Renderer: a local light's shadow fades as another light draws level w
 	CHECK(LocalShadowStrength(1.0001f, 1.0f) < 0.001f);
 }
 
+TEST_CASE("Renderer: a point light only needs the maps that can shade the view")
+{
+	const glm::mat4 view = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+	CameraComponent camera;
+	camera.VerticalFOV = 60.0f;
+	const Frustum seen = Frustum::FromViewProjection(MakeProjection(camera, 1.0f) * view);
+	const auto needed = [&](const glm::vec3& light, float range) {
+		std::vector<bool> faces;
+		for (const LocalShadowFace& face : ComputePointShadow(light, range, 512, {}).Faces)
+		{
+			faces.push_back(LightsView(face, light, range, seen));
+		}
+		return faces; // +X, -X, +Y, -Y, +Z, -Z
+	};
+	// In the middle of the view, all of them.
+	CHECK(needed(glm::vec3(0.0f, 0.0f, -10.0f), 5.0f) == std::vector<bool>(6, true));
+	// Behind the camera, only the one that looks ahead like it: the others are wider than the view. So too without a
+	// range; a short one does not reach the view at all.
+	CHECK(needed(glm::vec3(0.0f, 0.0f, 2.0f), 10.0f) == std::vector<bool>{ false, false, false, false, false, true });
+	CHECK(needed(glm::vec3(0.0f, 0.0f, 2.0f), 0.0f) == std::vector<bool>{ false, false, false, false, false, true });
+	CHECK(needed(glm::vec3(0.0f, 0.0f, 2.0f), 1.0f) == std::vector<bool>(6, false));
+	// Far to the left of the view, those that look left or straight ahead cannot shade it.
+	const std::vector<bool> left = needed(glm::vec3(-40.0f, 0.0f, -10.0f), 60.0f);
+	CHECK(left[0]);
+	CHECK_FALSE(left[1]);
+}
+
 TEST_CASE("Renderer: a spot light's map covers its cone")
 {
 	const glm::vec3 light(0.0f, 5.0f, 0.0f);

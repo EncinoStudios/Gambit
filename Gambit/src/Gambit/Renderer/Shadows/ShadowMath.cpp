@@ -39,6 +39,14 @@ namespace Gambit
 			projection[3][2] = nearDistance;
 			LocalShadowFace face;
 			face.WorldToShadow = projection * view;
+			// A filter reaches at most an eighth of the map's width per distance to the side, a little more at an
+			// angle.
+			const float spread = 1.25f * tangent;
+			const glm::mat3 worldFromFace = glm::transpose(glm::mat3(view));
+			face.Corners = { worldFromFace * glm::vec3(-spread, -spread, -1.0f),
+				             worldFromFace * glm::vec3(spread, -spread, -1.0f),
+				             worldFromFace * glm::vec3(-spread, spread, -1.0f),
+				             worldFromFace * glm::vec3(spread, spread, -1.0f) };
 			const Frustum frustum = Frustum::FromViewProjection(face.WorldToShadow);
 			// The longest a ray of the map is per unit of distance along the axis: to its corners.
 			const float cornerLength = std::sqrt(1.0f + 2.0f * tangent * tangent);
@@ -342,6 +350,18 @@ namespace Gambit
 			shadow.Faces.push_back(MakeFace(position, axis, tangent, shadow.Near, range, casters));
 		}
 		return shadow;
+	}
+
+	bool LightsView(const LocalShadowFace& face, const glm::vec3& position, float range, const Frustum& view) noexcept
+	{
+		// The pyramid from the light to its range, or without end.
+		return std::ranges::none_of(view.Planes, [&](const glm::vec4& plane) {
+			const float light = glm::dot(glm::vec3(plane), position) + plane.w;
+			return light < 0.0f && std::ranges::all_of(face.Corners, [&](const glm::vec3& corner) {
+					   const float slope = glm::dot(glm::vec3(plane), corner);
+					   return range > 0.0f ? light + slope * range < 0.0f : slope <= 0.0f;
+				   });
+		});
 	}
 
 	float LocalShadowStrength(float score, float leftOut) noexcept

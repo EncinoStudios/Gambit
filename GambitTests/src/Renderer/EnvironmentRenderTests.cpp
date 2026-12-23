@@ -165,6 +165,10 @@ TEST_CASE("Renderer: lights and a sky of the same energy light a surface the sam
 	// The sum of thousands of renders of tiny values would be lost in half floats.
 	constexpr float Scale = 100.0f;
 	std::vector<RenderScene> skies(Renders);
+	for (RenderScene& sky : skies)
+	{
+		sky.Shadows.Enabled = false; // a lone quad: hundreds of renders of empty maps
+	}
 	for (uint32_t index = 0; index < LightCount; ++index)
 	{
 		const float height = (static_cast<float>(index) + 0.5f) / static_cast<float>(LightCount);

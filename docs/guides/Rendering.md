@@ -121,7 +121,7 @@ what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided m
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
 
-## Shadows and ambient occlusion (D-058, D-059, D-069, D-092)
+## Shadows and ambient occlusion (D-058, D-059, D-069, D-092, D-093)
 
 - **Settings.** The project's `Rendering.Shadows` / `Rendering.AmbientOcclusion`, or a `RenderSettings` component that
   replaces both and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
@@ -142,7 +142,12 @@ zero at `Range`; spot cones fade between the inner and outer angle.
   `ShadowSoftness` of the corner; PCSS does not.
 - **Limits.** One sun casts; occlusion is screen-space (what is off screen or hidden behind something does not
   occlude). World positions are floats: more than about 10 km from the origin they are coarser than the texels of the
-  nearest cascade, and shadow edges crawl again when the camera moves.
+  nearest cascade, and shadow edges crawl again when the camera moves. A spot light has one map, whose texels grow with
+  the tangent of its cone: above about 70 degrees a point light's shadows are finer. Surfaces that are seen at a grazing
+  angle take few occlusion `Steps` across their occluders and come out lighter; more steps help.
+- **Memory.** Cascades: `CascadeCount` × `Resolution`² × 4 bytes (`D16`: 2), 67 MB by default, 268 MB at most. Local
+  lights: one map per spot and six per point light of `LocalResolution`² × 4 bytes: 6 MB per point light by default,
+  201 MB at most. Occlusion: three targets of 4 bytes per pixel and view (at half resolution 7 bytes in all).
 - **Cost** (lavapipe, software, 1280×720): the sphere grid takes 23 ms per frame without shadows and occlusion, 64 ms
   with occlusion alone (40 ms at half resolution), 122 ms with shadows alone; the slow test "every shadow and
   occlusion" (PCSS sun, four cascades, two point and two spot lights, sky, bloom) about 0.4 s per frame.
@@ -186,7 +191,8 @@ white balance, saturation, contrast (around 0.18), tone curve, sRGB encoding for
 - **Loading** projects the diffuse irradiance onto 9 spherical harmonics (CPU) and fades them where a small bright sun
   makes them ring (`RemoveRinging`, D-066). The first use bakes on the GPU
   (`EnvironmentBaker`, compute): the cubemap and its mips, then up to 6 levels prefiltered with GGX for roughness
-  0, 0.2, ... 1. One BRDF table (256², `RG16F`) serves every environment.
+  0, 0.2, ... 1. One BRDF table (256², `RG16F`) serves every environment and every
+  renderer of a device (`GraphicsDevice::ShareTexture`).
 - **Shading** (`Include/Environment.glsl`): split sum, with the energy that bounces between microfacets given back
   as for all lights (`BalanceEnergy`, D-065: a white surface in a white sky returns it all); material occlusion dims the diffuse part, and a specular occlusion
   term derived from it the reflection. Screen-space occlusion (D-069) multiplies into the same `ambientOcclusion`.

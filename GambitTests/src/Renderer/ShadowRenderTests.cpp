@@ -411,32 +411,48 @@ TEST_CASE("Renderer: point and spot lights throw the shadow their position gives
 {
 	GB_GPU_TEST(device);
 	GroundScene ground(device);
-	for (const bool spot : { false, true })
+	// The same scene in the size of a room and of a coin: the light is one centimetre above the plate then.
+	for (const float scale : { 1.0f, 0.005f })
 	{
-		CAPTURE(spot);
-		ground.Clear();
-		// The light at (-2, 4, 0), a plate of side 1 halfway down: its shadow is twice its size, |x|, |z| < 1.
-		ground.Add(PrimitiveMesh::Plane, Place(glm::vec3(-1.0f, 2.0f, 0.0f)));
-		if (spot)
+		CameraComponent camera;
+		camera.Projection = ProjectionType::Orthographic;
+		camera.OrthoSize = GroundScene::Extent * scale;
+		camera.Far = 30.0f;
+		camera.ClearColor = glm::vec4(0.0f);
+		ground.View = MakeView(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f), camera, 1.0f);
+		for (const bool spot : { false, true })
 		{
-			ground.Scene.SpotLights.push_back(MakeSpot(glm::vec3(-2.0f, 4.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)));
+			CAPTURE(scale);
+			CAPTURE(spot);
+			ground.Clear();
+			// The light at (-2, 4, 0), a plate of side 1 halfway down: its shadow is twice its size, |x|, |z| < 1.
+			ground.Add(PrimitiveMesh::Plane, Place(glm::vec3(-1.0f, 2.0f, 0.0f) * scale, scale));
+			const glm::vec3 position = glm::vec3(-2.0f, 4.0f, 0.0f) * scale;
+			if (spot)
+			{
+				ground.Scene.SpotLights.push_back(MakeSpot(position, glm::vec3(0.0f, -1.0f, 0.0f)));
+				ground.Scene.SpotLights[0].Light.Intensity *= scale * scale;
+				ground.Scene.SpotLights[0].Light.ShadowSoftness *= scale;
+			}
+			else
+			{
+				ground.Scene.PointLights.push_back(MakeBulb(position));
+				ground.Scene.PointLights[0].Light.Intensity *= scale * scale;
+				ground.Scene.PointLights[0].Light.ShadowSoftness *= scale;
+			}
+			const Image shadowed = ground.Render();
+			const Image open = ground.RenderUnshadowed();
+			CHECK(GroundScene::ValueAt(open, 0.0f, 0.0f) > 0.2f);
+			// (The plate itself hides the shadow left of x = -0.5.)
+			for (const float x : { -0.35f, 0.0f, 0.85f })
+			{
+				CHECK(Visibility(shadowed, open, x, 0.0f) == 0.0f);
+				CHECK(Visibility(shadowed, open, x, 1.2f) == 1.0f);
+				CHECK(Visibility(shadowed, open, x, -1.2f) == 1.0f);
+				CHECK(Visibility(shadowed, open, x, 0.85f) == 0.0f);
+			}
+			CHECK(Visibility(shadowed, open, 1.2f, 0.0f) == 1.0f);
 		}
-		else
-		{
-			ground.Scene.PointLights.push_back(MakeBulb(glm::vec3(-2.0f, 4.0f, 0.0f)));
-		}
-		const Image shadowed = ground.Render();
-		const Image open = ground.RenderUnshadowed();
-		CHECK(GroundScene::ValueAt(open, 0.0f, 0.0f) > 0.2f);
-		// (The plate itself hides the shadow left of x = -0.5.)
-		for (const float x : { -0.35f, 0.0f, 0.85f })
-		{
-			CHECK(Visibility(shadowed, open, x, 0.0f) == 0.0f);
-			CHECK(Visibility(shadowed, open, x, 1.2f) == 1.0f);
-			CHECK(Visibility(shadowed, open, x, -1.2f) == 1.0f);
-			CHECK(Visibility(shadowed, open, x, 0.85f) == 0.0f);
-		}
-		CHECK(Visibility(shadowed, open, 1.2f, 0.0f) == 1.0f);
 	}
 }
 

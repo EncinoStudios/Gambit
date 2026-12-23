@@ -150,7 +150,9 @@ zero at `Range`; spot cones fade between the inner and outer angle.
   201 MB at most. Occlusion: three targets of 4 bytes per pixel and view (at half resolution 7 bytes in all).
 - **Cost** (lavapipe, software, 1280×720): the sphere grid takes 23 ms per frame without shadows and occlusion, 64 ms
   with occlusion alone (40 ms at half resolution), 122 ms with shadows alone; the slow test "every shadow and
-  occlusion" (PCSS sun, four cascades, two point and two spot lights, sky, bloom) about 0.4 s per frame.
+  occlusion" (PCSS sun, four cascades, two point and two spot lights, sky, bloom) about 0.4 s per frame. Where surfaces
+  fill the picture, occlusion takes 90 ms (30 ms at half resolution), the sun's shadows 35 to 55 ms and those of each
+  lamp 40 ms, nearly all of it texture lookups: `FilterSamples` per light, `Slices` × 2 × `Steps` for occlusion.
 
 ## Post-processing (D-049)
 

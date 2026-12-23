@@ -2,8 +2,8 @@
 #define GAMBIT_OCCLUSION_DEPTH_GLSL
 
 // The depth beside the visibility in the ambient occlusion targets, by which the filters tell surfaces apart: in world
-// units, 0 where there is no surface. The view depth of a perspective view. In an orthographic view distance from the
-// camera means nothing (the camera may even be in front of what it sees): one more than the distance to the near plane.
+// units, 0 where there is no surface. The view depth of a perspective view. In an orthographic view the distance to the
+// camera means nothing (the near plane may even be behind it): one more than the distance to the near plane.
 float OcclusionDepth(mat4 viewFromClip, float viewZ)
 {
 	const float LargestHalf = 65504.0;

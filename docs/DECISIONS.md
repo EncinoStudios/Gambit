@@ -576,7 +576,7 @@ nothing. `sim.run` reports the same loss as warnings. The `ScriptEngine` collect
 (`ReportDataLoss`), and assets keep their load warnings, so a cached prefab reports them again. The asset cache reads
 scenes and prefabs again when component types were added or removed since, because what is unreadable depends on them.
 
-**D-098 What a test runs and what it proves (T12 review, changes D-095).** Systems that a file below `Tests/` declares run
+**D-098 What a test runs and what it proves (T12 review, changes D-095; confirmed).** Systems that a file below `Tests/` declares run
 only in the tests of that file; all files are loaded into every test, and a system of one would change the others. Asking
 for a tick where none can run (in a system, a coroutine or `OnDestroy`) is an error that `pcall` cannot catch. `OnDestroy`
 belongs to the test: its errors and expectations count. The replay check compares the outcome and the log too, which
@@ -586,8 +586,39 @@ A tick costs a test work of its own, by the number of entities, and so do the fu
 check costs none, so that the check cannot make a test run out of work. The human summary shows the first 10 messages and
 20 log lines of a test, errors first; the JSON and JUnit forms have all that was recorded.
 
-**D-099 Modules describe themselves to the stubs (T12 review, extends D-096).** An `ApiEntry` carries what its signature
+**D-099 Modules describe themselves to the stubs (T12 review, extends D-096; confirmed).** An `ApiEntry` carries what its signature
 cannot say to the editor: annotations of its class, the values of a table of codes, or a declaration with generics. The
 generator knows no module by name. The tables that scripts write (`TestDefinition`, `SystemDefinition`) are documented
 types, which gives `t`, `world` and `dt` their types. A module adds helpers to `t` with `AddTestMethod` from its own
 binder.
+
+**D-100 The components are the truth of physics (extends D-040).** A `RigidBodyComponent` has one `LinearVelocity` and one
+`AngularVelocity`: the authored value is the starting value and the simulation keeps it current; there are no separate
+`Initial...` fields. `PhysicsSystem` remembers what it last wrote. A `Transform`, a velocity or any other field that differs
+from that was edited by gameplay and is applied before the step: a dynamic body is teleported, a kinematic one is moved
+with the velocity that takes it there in one tick, a static one is placed. Shape changes rebuild the body, all other
+fields change it in place. Lua and C++ helpers such as `Physics.SetVelocity` write the component; only forces and impulses,
+which are not state, go through the `PhysicsCommands` queue. Scale is baked into the shapes: boxes, hulls and meshes per
+axis, spheres by the largest axis, capsules and cylinders by the larger of X and Z and by Y.
+
+**D-101 Physics state belongs to the World's copy (extends D-011).** A copied world continues bit-identically, so the state
+that components do not show (contact cache with its warm-start impulses, sleep timers, character contacts, the touching pairs
+behind Enter and Exit) is copied with it. Jolt restores a state only onto the same body IDs, therefore the engine assigns
+body, constraint priority and character IDs itself, by the lowest free index in a deterministic order, never from Jolt's free
+list or its global counters. Bodies that appear in the same tick are created in the order of their UUIDs. Capacities (bodies,
+pairs, contacts) are project settings; exceeding one is an error that names the setting, because what Jolt drops then
+depends on thread timing. The number of worker threads is a setting of the host and never changes a result.
+
+**D-102 Contact events speak of entities.** `CollisionEnter`, `CollisionStay`, `CollisionExit`, `TriggerEnter` and
+`TriggerExit` are per pair of body entities, however many sub-shapes touch: Enter with the first contact, Exit after the
+last. Jolt also reports contacts as removed when a body falls asleep; that is no Exit, and waking up is no Enter. Destroying
+or disabling an entity, or removing its body or colliders, ends its contacts with an Exit that carries its UUID. The listener
+runs on worker threads and only collects; the system sorts by the UUIDs and emits after the step.
+
+**D-103 Queries and characters.** Queries see the bodies as the last Physics phase left them; the bodies of a world exist
+before its first system runs, so the first tick's ray hits the authored level. Results are sorted by distance, then UUID;
+a query hits a body once unless it asks for all. A `CharacterVirtual` is no body, so characters get an inner kinematic body:
+rays, sensors, other bodies and other characters notice them.
+
+**D-104 Jolt is built for SSE4.2 on x86-64.** Every CPU that current systems support has it, while an AVX2 build crashes on
+others. `JPH_CROSS_PLATFORM_DETERMINISTIC` makes the results independent of the instruction set, so this only costs speed.

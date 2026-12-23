@@ -59,3 +59,5 @@ test cases in `LuaTestRunnerTests`, `TestInputTests`, `ScriptProjectTests`, `Api
 ## Open decisions
 
 None.
+
+Settled by the orchestrator: D-098 and D-099 are confirmed as written.

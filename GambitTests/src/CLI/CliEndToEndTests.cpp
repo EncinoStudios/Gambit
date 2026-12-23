@@ -339,7 +339,7 @@ TEST_CASE("CLI: gambit test runs the project's tests, writes JUnit XML and exits
 		stream << text;
 		REQUIRE(stream.good());
 	};
-	write("A.lua", "Test(\"good\", { Run = function(t) t:Tick(1) end })\n");
+	write("A.lua", "Test(\"good\", { Run = function(t) t:Tick(1) t:ExpectEq(t.World.Tick, 1) end })\n");
 
 	const Run passed = tool.Execute({ "test", "--project", project, "--verify-determinism" });
 	INFO(passed.Process.Output, passed.Process.Errors);
@@ -363,6 +363,55 @@ TEST_CASE("CLI: gambit test runs the project's tests, writes JUnit XML and exits
 	CHECK(tool.Execute({ "test", "--project", project, "--junit" }).ExitCode() == 2);
 	CHECK(tool.Execute({ "test", "--project", project, "--nonsense" }).ExitCode() == 2);
 	CHECK(tool.Call({ "test", "list" }).at("count") == 2);
+
+	// A name without --filter says what to write instead.
+	const Run name = tool.Execute({ "test", "good", "--project", project });
+	CHECK(name.ExitCode() == 2);
+	CHECK(name.Process.Errors.find("--filter good") != std::string::npos);
+
+	// With --json every failure is JSON too.
+	const Run usage = tool.Execute({ "test", "--project", project, "--nonsense", "--json" });
+	CHECK(usage.ExitCode() == 2);
+	CHECK(Json::parse(usage.Process.Output).at("ok") == false);
+
+	// Neither a missing directory nor a project that does not open leaves CI without a result, or with an old one.
+	const auto read = [](const std::filesystem::path& path) {
+		std::ifstream file(path, std::ios::binary);
+		return std::string{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+	};
+	const std::filesystem::path nested = tool.Directory.GetPath() / "reports" / "lua" / "results.xml";
+	CHECK(
+		tool.Execute({ "test", "--project", project, "--filter=good", "--junit", nested.generic_string() }).ExitCode()
+		== 0);
+	CHECK(read(nested).find("tests=\"1\" failures=\"0\" errors=\"0\"") != std::string::npos);
+	const std::string missing = (tool.Directory.GetPath() / "missing").generic_string();
+	CHECK(tool.Execute({ "test", "--project", missing, "--junit", nested.generic_string() }).ExitCode() == 1);
+	CHECK(read(nested).find("tests=\"1\" failures=\"0\" errors=\"1\"") != std::string::npos);
+
+	// A report that cannot be written fails the run, which is still reported.
+	const Run unwritable = tool.Execute(
+		{ "test", "--project", project, "--filter=good", "--junit", tool.Directory.GetPath().generic_string() });
+	CHECK(unwritable.ExitCode() == 1);
+	CHECK(unwritable.Process.Output.starts_with("1 tests: 1 passed"));
+	CHECK(unwritable.Process.Errors.find("cannot write") != std::string::npos);
+}
+
+TEST_CASE("CLI: gambit test reads scripts with Windows line ends")
+{
+	const Tool tool;
+	const std::string project = tool.ProjectDirectory().generic_string();
+	REQUIRE(
+		tool.Execute({ "project", "new", "--directory", project, "--name", "Game", "--template", "Empty" }).ExitCode()
+		== 0);
+	std::filesystem::create_directories(tool.ProjectDirectory() / "Tests");
+	{
+		std::ofstream stream(tool.ProjectDirectory() / "Tests" / "A.lua", std::ios::binary);
+		stream << "Test(\"bad\", {\r\n\tRun = function(t)\r\n\t\tt:ExpectEq(1, 2)\r\n\tend,\r\n})\r\n";
+		REQUIRE(stream.good());
+	}
+	const Run run = tool.Execute({ "test", "--project", project });
+	CHECK(run.ExitCode() == 1);
+	CHECK(run.Process.Output.find("Tests/A.lua:3: ") != std::string::npos);
 }
 
 TEST_CASE("CLI: gambit api-stubs and api-docs write the script API, the project's components included")

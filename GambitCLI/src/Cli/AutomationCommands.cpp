@@ -4,6 +4,7 @@
 #include "Gambit/Automation/CommandBatch.h"
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Core/Log.h"
+#include "Gambit/Scripting/LuaTestReport.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -473,7 +474,7 @@ namespace Gambit::Cli
 		}
 		// `gambit test [options]`; `gambit test list` and `gambit test run` are the commands themselves.
 		if (!line->Options.Help && !line->Rest.empty() && line->Rest.front() == "test"
-		    && (line->Rest.size() == 1 || line->Rest[1].starts_with("--")))
+		    && (line->Rest.size() == 1 || (line->Rest[1] != "list" && line->Rest[1] != "run")))
 		{
 			return RunTests(*line, context);
 		}
@@ -569,6 +570,10 @@ namespace Gambit::Cli
 	{
 		const CommandInfo* info = m_Registry.Find("test.run");
 		GB_CORE_VERIFY(info != nullptr, "test.run is a built-in command");
+		const auto fail = [&](CommandErrorCode code, const std::string& message) {
+			PrintResult(context, m_ProgramName, info, CommandResult::Failure(code, message), line.Options.AsJson, {});
+			return code == CommandErrorCode::InvalidArguments ? ExitUsage : ExitFailure;
+		};
 
 		// --junit takes the file to write here; the command takes a flag and returns the document.
 		std::optional<std::string> junit;
@@ -586,8 +591,13 @@ namespace Gambit::Cli
 			}
 			else if (token == "--junit")
 			{
-				PrintUsageError(context, m_ProgramName, "--junit needs the file to write", info);
-				return ExitUsage;
+				return fail(CommandErrorCode::InvalidArguments, "--junit needs the file to write");
+			}
+			else if (index == 1 && !token.starts_with('-'))
+			{
+				return fail(
+					CommandErrorCode::InvalidArguments,
+					std::format("unexpected '{0}': to run the tests with that in their name, use --filter {0}", token));
 			}
 			else
 			{
@@ -597,20 +607,41 @@ namespace Gambit::Cli
 		Result<Json> arguments = ParseCommandOptions(*info, options, line.Options.ArgsJson);
 		if (!arguments)
 		{
-			PrintUsageError(context, m_ProgramName, arguments.GetError().Message, info);
-			return ExitUsage;
+			return fail(CommandErrorCode::InvalidArguments, arguments.GetError().Message);
 		}
 		if (junit.has_value())
 		{
 			(*arguments)["junit"] = true;
 		}
+		const auto writeJUnit = [&](const std::string& document) {
+			const std::filesystem::path path = FileSystem::FromUtf8(*junit);
+			Result<void> written =
+				path.parent_path().empty() ? Result<void>() : FileSystem::CreateDirectories(path.parent_path());
+			if (written)
+			{
+				written = FileSystem::WriteText(path, document);
+			}
+			if (!written)
+			{
+				context.Err << m_ProgramName << ": cannot write '" << *junit << "': " << written.GetError().Message
+							<< '\n';
+			}
+			return written.HasValue();
+		};
 
 		EditorContext editor(m_Types);
 		std::vector<std::string> loadWarnings;
 		if (const Result<void> prepared = PrepareContext(editor, line.Options, true, false, loadWarnings); !prepared)
 		{
-			context.Err << m_ProgramName << ": " << prepared.GetError().Message << '\n';
-			return ExitFailure;
+			if (junit.has_value())
+			{
+				// A CI system that finds no file, or the one of an earlier run, would not see the failure.
+				LuaTestReport report;
+				report.Project = "gambit test";
+				report.Problem = prepared.GetError().Message;
+				static_cast<void>(writeJUnit(ToJUnitXml(report)));
+			}
+			return fail(CommandErrorCode::Failed, prepared.GetError().Message);
 		}
 
 		// The summary says what scripts did wrong; the log would say it a second time.
@@ -619,16 +650,10 @@ namespace Gambit::Cli
 		CommandResult result = m_Registry.Execute(editor, info->Name, *arguments);
 		Log::SetLevel(level);
 
+		bool written = true;
 		if (junit.has_value() && result.Data.contains("junit"))
 		{
-			const Result<void> written =
-				FileSystem::WriteText(FileSystem::FromUtf8(*junit), result.Data.at("junit").get<std::string>());
-			if (!written)
-			{
-				context.Err << m_ProgramName << ": cannot write '" << *junit << "': " << written.GetError().Message
-							<< '\n';
-				return ExitFailure;
-			}
+			written = writeJUnit(result.Data.at("junit").get<std::string>());
 			result.Data.erase("junit");
 		}
 		if (line.Options.AsJson)
@@ -639,7 +664,7 @@ namespace Gambit::Cli
 		{
 			context.Out << result.Message << '\n';
 		}
-		return GetExitCode(result);
+		return written ? GetExitCode(result) : ExitFailure;
 	}
 
 	int AutomationProvider::WriteApiFiles(const SplitCommandLine& line, const CommandContext& context)

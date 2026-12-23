@@ -12,7 +12,7 @@ binary is `build/<Config>/bin/gambit` (see the build-and-test skill).
 ## Discover, do not guess
 
 ```sh
-gambit commands                      # the 49 commands, one line each (add a prefix: gambit commands entity.)
+gambit commands                      # the 53 commands, one line each (add a prefix: gambit commands entity.)
 gambit help entity create            # arguments, types, defaults, result, flags
 gambit commands --json               # all schemas (what MCP tools are made from)
 gambit component types --json        # every component: fields, types, defaults, ranges, enum values (scripts' too)

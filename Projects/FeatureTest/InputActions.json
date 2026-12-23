@@ -1,0 +1,72 @@
+{
+  "Version": 1,
+  "Actions": [
+    {
+      "Name": "Move",
+      "Type": "Axis2D",
+      "Bindings": [
+        {
+          "Type": "Composite2D",
+          "Up": "W",
+          "Down": "S",
+          "Left": "A",
+          "Right": "D"
+        },
+        {
+          "Type": "Composite2D",
+          "Up": "Up",
+          "Down": "Down",
+          "Left": "Left",
+          "Right": "Right"
+        },
+        {
+          "Type": "GamepadStick",
+          "Stick": "Left",
+          "Deadzone": 0.15
+        }
+      ]
+    },
+    {
+      "Name": "Look",
+      "Type": "Axis2D",
+      "Bindings": [
+        {
+          "Type": "MouseDelta"
+        },
+        {
+          "Type": "GamepadStick",
+          "Stick": "Right",
+          "Deadzone": 0.15
+        }
+      ]
+    },
+    {
+      "Name": "Jump",
+      "Type": "Button",
+      "Bindings": [
+        {
+          "Type": "Key",
+          "Key": "Space"
+        },
+        {
+          "Type": "GamepadButton",
+          "Button": "A"
+        }
+      ]
+    },
+    {
+      "Name": "Interact",
+      "Type": "Button",
+      "Bindings": [
+        {
+          "Type": "Key",
+          "Key": "E"
+        },
+        {
+          "Type": "GamepadButton",
+          "Button": "X"
+        }
+      ]
+    }
+  ]
+}

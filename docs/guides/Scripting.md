@@ -2,7 +2,7 @@
 
 Gameplay is written in Lua 5.4 (D-041, D-060). Scripts are **content**: they declare components, systems and tests;
 they never attach behaviour to entities, and gameplay state lives in components only. Every function is documented in
-the `ApiRegistry` (from which T12 generates the reference and editor stubs); this guide explains the model.
+the `ApiRegistry` (from which the [reference](../api/Lua.md) and the editor stubs are generated); this guide explains the model.
 
 ## The model
 
@@ -100,9 +100,57 @@ million entities; spawning into a full world is an error.
 
 ## Testing
 
-`Test(name, { Run, Scene, Tags, Timeout, Seed })` declares a test next to the code it tests; the runner and
-`gambit test` come with T12. From the command line, `gambit sim run --project P --ticks 60 --components Spin` runs the
-scripts headless and shows the resulting component values.
+`Test(name, definition)` declares a test, next to the code it tests or in a file below `Tests/` (loaded only by the test
+runner, after `Scripts/`; `require` still resolves below `Scripts/`).
+
+```lua
+Test("Spin turns the entity", {
+    Scene = "Scenes/Spin.gscene",   -- optional: default is an empty world with the project's scripts
+    Tags = { "gameplay" },          -- optional
+    Timeout = 600,                  -- optional: ticks the test may run (default 3600, at most 1,000,000)
+    Seed = 7,                       -- optional: default is the project's DefaultSeed
+    Run = function(t)
+        local e = t.World:Spawn("S", { Transform = {}, Spin = { Speed = 2.0 } })
+        t:Tick(60)
+        t:ExpectEq(e:Get("Spin").Turns, 60)
+    end,
+})
+```
+
+Every test runs in a **fresh Lua state and a fresh world** built like any other simulation, so no test sees what another
+left behind. Nothing runs between ticks unless the test asks for it.
+
+| `t` | |
+|---|---|
+| `t.World` | the world of the test |
+| `t:Tick(n)`, `t:WaitUntil(fn, maxTicks)` | run fixed ticks; `WaitUntil` checks before each tick and fails when the ticks run out |
+| `t:Press/Release(action)`, `t:SetAxis(action, v)`, `t:SetAxis2D(action, v)` | drive an input action through its bindings |
+| `t:PressKey/ReleaseKey`, `t:PressMouse/ReleaseMouse`, `t:MoveMouse`, `t:SetMousePosition`, `t:Scroll`, `t:PressGamepadButton/ReleaseGamepadButton`, `t:SetGamepadAxis` | raw input |
+| `t:Expect`, `t:ExpectTrue`, `t:ExpectFalse`, `t:ExpectEq`, `t:ExpectNear`, `t:ExpectError(fn, pattern)` | expectations: a failure is recorded and the test goes on; each returns whether it held |
+| `t:Log(...)`, `t:Skip(reason)`, `t:RecordReplay()` | notes shown with failures; stop without failing; check determinism |
+
+Input reaches scripts through the same `InputFrame` as a player's: it is read by the next tick. Mouse movement and
+scrolling belong to that one tick; keys, buttons and axes stay until changed.
+
+A test **fails** when an expectation does not hold, it runs out of ticks or it is not deterministic, and is an **error**
+when a script raises (the test, a system or a callback; the report has file, line, tick and traceback). An endless loop
+is ended by the watchdog (D-064), and a test cannot catch its way out of the watchdog or of its `Timeout`.
+
+```
+gambit test --project P [--filter <part of a name>] [--tag T] [--verify-determinism] [--junit results.xml] [--json]
+```
+
+It prints one line per failure and a summary, and exits 0 when all tests passed, 1 otherwise: also when no test matches
+or a script does not load. `--verify-determinism` runs every test twice and reports the first tick whose state hash
+differs; `t:RecordReplay()` does that for one test. `gambit test list` lists the tests. `Projects/FeatureTest` holds the
+engine's own feature tests, which CTest runs.
+
+## Editor support
+
+`gambit api-stubs --out <dir> [--project P]` writes [LuaLS](https://luals.github.io) annotations (the API, and a class per
+component including the project's) and a `.luarc.json`, which it does not overwrite when yours differs.
+[`docs/api/Lua.md`](../api/Lua.md) is the reference; `gambit api-docs --out docs/api/Lua.md` regenerates it and a test
+fails when it is out of date.
 
 ## Adding to the API from C++
 

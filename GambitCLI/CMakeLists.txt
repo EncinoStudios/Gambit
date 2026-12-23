@@ -22,4 +22,7 @@ if(GB_BUILD_TESTS)
     set_tests_properties(Cli.Help PROPERTIES PASS_REGULAR_EXPRESSION "Usage: gambit")
     add_test(NAME Cli.UnknownCommand COMMAND GambitCLI definitely-not-a-command)
     set_tests_properties(Cli.UnknownCommand PROPERTIES WILL_FAIL TRUE)
+    # The Lua tests of the feature test project, each run twice to compare the state hashes (D-011).
+    add_test(NAME FeatureTest
+        COMMAND GambitCLI test --project "${PROJECT_SOURCE_DIR}/Projects/FeatureTest" --verify-determinism)
 endif()

@@ -26,7 +26,7 @@ A task is `done` only when it builds warning-free, all tests pass, it passed cod
 
 ## M5 — Scripting
 | T11 | Lua 5.4 + sol2 runtime, deterministic sandbox, Component/System declarations, core API | done |
-| T12 | Lua test framework, `gambit test` (JUnit), API stubs generation | todo |
+| T12 | Lua test framework, `gambit test` (JUnit), API stubs generation | review |
 
 ## M6–M8 — Physics, animation, audio
 | T13 | Jolt physics: bodies, colliders, joints, queries, events, character controller, Lua API | todo |

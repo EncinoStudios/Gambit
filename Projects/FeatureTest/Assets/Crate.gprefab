@@ -1,0 +1,74 @@
+{
+  "Version": 1,
+  "Name": "Crate",
+  "Entities": [
+    {
+      "UUID": "0xE1AE949EE3BA3777",
+      "Components": {
+        "Loot": {
+          "Item": "Sword",
+          "Mode": "Idle",
+          "Scores": [
+            1,
+            2
+          ],
+          "Target": "0x0000000000000000",
+          "Tint": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Crate"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x398427A0C375E6D8",
+      "Parent": "0xE1AE949EE3BA3777",
+      "Components": {
+        "Tag": {
+          "Name": "Lid"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+Test("Events: an event is read on the next tick by every system", { Tags = { "events" }, Run = function(t)
+	t.World:Spawn("Player", { Transform = {}, Player = {} })
+	local inbox = t.World:Spawn("Inbox", { Inbox = {} })
+	t:Press("Jump")
+	t:Tick()
+	t:ExpectEq(inbox:Get("Inbox").Count, 0, "not in the tick that emitted it")
+	t:Tick()
+	t:ExpectEq(inbox:Get("Inbox").Count, 1)
+	t:ExpectEq(inbox:Get("Inbox").Sum, 1)
+	t:Tick()
+	t:ExpectEq(inbox:Get("Inbox").Count, 1, "an event is gone after one tick")
+end })
+
+Test("Events: payloads are copies", { Tags = { "events" }, Run = function(t)
+	local payload = { Values = { 1, 2 }, Where = Vec3(1, 0, 0) }
+	t.World:Emit("Custom", payload)
+	payload.Values[1] = 100
+	t:Tick()
+	local events = t.World:Events("Custom")
+	t:ExpectEq(#events, 1)
+	t:ExpectEq(events[1].Values, { 1, 2 })
+	t:ExpectNear(events[1].Where, Vec3(1, 0, 0))
+end })

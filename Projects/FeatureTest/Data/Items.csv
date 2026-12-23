@@ -1,0 +1,3 @@
+Id,Damage:int,Weight:float,Magic:bool,Name:string
+Sword,12,2.5,false,Iron sword
+Wand,3,0.5,true,"Wand, short"

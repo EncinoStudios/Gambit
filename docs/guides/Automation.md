@@ -116,7 +116,7 @@ A batch may start with `project.new` and no `--project`. Hosts run batches with 
 
 ## Commands by area
 
-49 commands; `gambit commands` lists them, `gambit help <name>` documents one.
+53 commands; `gambit commands` lists them, `gambit help <name>` documents one.
 
 | Area | Commands |
 |---|---|
@@ -129,6 +129,8 @@ A batch may start with `project.new` and no `--project`. Hosts run batches with 
 | Data tables | `data.tables`, `data.get` (table, row or cell), `data.set`, `data.add-row`, `data.remove-row` |
 | Bulk | `bulk.get`, `bulk.set` (`mergeKey` for drags of several entities), `bulk.export-csv` (text), `bulk.write-csv` (a file), `bulk.import-csv` |
 | Simulation, log | `sim.run`, `log.read` |
+| Lua tests | `test.list` (`filter`, `tag`), `test.run` (`filter`, `tag`, `verifyDeterminism`, `junit`) |
+| Script API | `api.stubs` (LuaLS files), `api.docs` (Markdown reference) |
 | Comments | `comment.add`, `comment.reply`, `comment.resolve`, `comment.reopen`, `comment.list`, `comment.get`, `comment.delete` |
 
 Notes on behaviour that is easy to get wrong:
@@ -146,6 +148,11 @@ Notes on behaviour that is easy to get wrong:
   components). The copy starts exactly like the scene loaded from its file (`World::BeginSimulation`, D-020): same scene and
   seed, same hashes, in any process, and the same as editor play (both use `EditorContext::CreateSimulationWorld`). Seeds
   are 64-bit unsigned integers (`seed` takes the whole range).
+- `test.run` fails (`failed`, or `not-found` when no test matches) when a test fails, raises or a script does not load,
+  and its result carries the data **also then** (`{"ok": false, "error": {...}, "data": {...}}`). `gambit test` (without
+  `list` or `run`) is the form for people and CI: a summary, `--junit <file>`, exit code 0 or 1
+  (`docs/guides/Scripting.md`, "Testing"). `gambit api-stubs --out <dir>` and `gambit api-docs --out <file>` write what
+  the `api.*` commands return.
 - `log.read` returns the host's recent log messages (`level`, `contains`, `count`); pass the `lastSequence` of one call as
   `after` to read on.
 - `asset.import` and `prefab.create` write files at once and are not undoable; scene, component, entity and data-table edits

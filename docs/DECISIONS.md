@@ -544,3 +544,27 @@ has no limit in pixels (a limit of 256 made corners fade as the camera came near
 orthographic view the filters tell surfaces apart by a share of the height it shows, not of the distance to the camera,
 which means nothing there. The occlusion targets hold half floats, so in a perspective view depths beyond 65 km count as
 that.
+
+**D-094 Lua test model (T12, extends D-041).** Tests are declared with `Test` in any script or in `Tests/*.lua`
+(recursively). `Tests/` is loaded after `Scripts/`, only by the test runner; `require` resolves below `Scripts/` there
+too. Components that only `Tests/` declare are unregistered when the run ends. Every test gets a fresh Lua state and a
+fresh world, started like every simulation (`EditorContext::CreateSimulationWorld`) from its `Scene` (default: empty)
+and `Seed` (default: the project's `DefaultSeed`, not the scene's, so that a test's randomness is stated in one place).
+A script that does not load, or no matching test, fails the run. The export (T23) must make `Test` a no-op and leave
+`Tests/` out of the packs; no build configuration does that itself, because `gambit test` works in every configuration.
+
+**D-095 Test runner limits and results (T12, extends D-064).** The test's own call and every system call of a tick have
+their own instruction budget; all calls of one test together may do 100 times one budget, and a test may run `Timeout`
+ticks (default 3600, at most 1,000,000). Running out, the watchdog and `t:Skip` stop a test so that `pcall` cannot keep it
+running. The simulation is advanced only from the test's own function: not from a system and not from a coroutine.
+A failed expectation is `failed`, any script error (of the test, a system or a callback) is `error`. Actions are driven
+through the first binding that yields the wanted value in an `InputState`, so tests read them exactly like players'
+input; a value that no binding can produce is an error. Determinism is checked by running a test a second time and
+comparing the state hash after every tick and after the test's last statement. Messages (50), log lines (64 KiB) and
+message length are bounded. Wall-clock time is only reported.
+
+**D-096 Test and API commands (T12, extends D-051 and D-053).** `test.list`, `test.run`, `api.stubs` and `api.docs` are
+commands without `writes-files`: they return data, and the CLI (`gambit test`, `api-stubs`, `api-docs`) writes the files.
+A failed `CommandResult` may carry data (a test run that failed says what failed). The stubs and `docs/api/Lua.md` are
+generated from the `ApiRegistry` and `TypeRegistry` alone, byte-identical on every platform; a test compares the
+committed reference. An existing `.luarc.json` that differs is kept.

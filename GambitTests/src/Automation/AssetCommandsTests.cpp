@@ -350,7 +350,7 @@ TEST_CASE("Automation: prefab commands explain their refusals")
 	fixture.Reject("prefab.instantiate", J(R"({"prefab": "Assets/Nope.gprefab"})"), CommandErrorCode::NotFound);
 	const CommandResult wrongType = fixture.Reject(
 		"prefab.instantiate", J(R"({"prefab": "Scenes/Main.gscene"})"), CommandErrorCode::InvalidArguments);
-	CHECK(wrongType.Message == "'Scenes/Main.gscene' is a Scene, not a prefab");
+	CHECK(wrongType.Message == "'Scenes/Main.gscene' is a Scene, not a prefab or model");
 	fixture.Reject(
 		"prefab.instantiate", J(R"({"prefab": "Assets/Crate.gprefab", "parent": "Nobody"})"),
 		CommandErrorCode::NotFound);
@@ -361,4 +361,24 @@ TEST_CASE("Automation: prefab commands explain their refusals")
 		"prefab.instantiate", J(R"({"prefab": "Assets/Crate.gprefab", "transform": {"Bogus": 1}})"),
 		CommandErrorCode::InvalidArguments);
 	CHECK(fixture.Hash() == before);
+}
+
+TEST_CASE("Automation: prefab.instantiate adds a model with its animator")
+{
+	AutomationFixture fixture;
+	fixture.CreateProject();
+	const std::filesystem::path models = std::filesystem::path(GB_TEST_ASSETS_DIR) / "Models";
+	Import(fixture, models / "Rig.glb", "Assets/Rig.glb");
+
+	Json instance;
+	fixture.CheckUndoRedo([&] {
+		instance = fixture.Succeed(
+			"prefab.instantiate", J(R"({"prefab": "Assets/Rig.glb", "transform": {"Translation": [2, 0, 0]}})"));
+	});
+	CHECK(instance.at("name") == "Rig");
+	CHECK(instance.at("entityCount") == 6);
+	const Json armature = fixture.Succeed("entity.get", J(R"({"entity": "Armature"})"));
+	CHECK(armature.at("components").at("Animator").at("Clips").size() == 5);
+	const Json body = fixture.Succeed("entity.get", J(R"({"entity": "Body"})"));
+	CHECK(body.at("components").at("SkinnedMesh").at("Animator") == armature.at("uuid"));
 }

@@ -1399,9 +1399,9 @@ for _, hit in ipairs(world:Events("Damaged")) do ... end
 
 ### World:Instantiate
 
-`World:Instantiate(prefab: string, options?: { Position?: Vec3, Rotation?: Quat, Scale?: Vec3, Parent?: Entity, Name?: string }) -> Entity`
+`World:Instantiate(asset: string, options?: { Position?: Vec3, Rotation?: Quat, Scale?: Vec3, Parent?: Entity, Name?: string }) -> Entity`
 
-Creates a copy of the prefab (its path or handle) at once and returns its root. Position, Rotation and Scale replace those of the root's local transform.
+Creates a copy of the prefab or model (its path or handle) at once and returns its root. Position, Rotation and Scale replace those of the root's local transform.
 
 ```lua
 local crate = world:Instantiate("Assets/Crate.gprefab", { Position = Vec3(0, 1, 0) })
@@ -2059,6 +2059,168 @@ Where it was hit.
 
 ```lua
 local value = RayHit.Point
+```
+
+## Animation
+
+### Animation
+
+`Animation`
+
+Clips, layers and joints of animators, and tweens (docs/guides/Animation.md). Markers of clips are world events: world:Events("AnimationEvent"); a tween that arrived: world:Events("TweenFinished"). A layer is its name or its number from 1 (nil: the first), a joint its name or its number from 1.
+
+```lua
+Animation.Play(self, "walk")
+```
+
+### Animation.CrossFade
+
+`Animation.CrossFade(entity: Entity, clip: string, duration: number, options?: { Layer?: string, Loop?: boolean, Speed?: number }) -> integer`
+
+Fades a layer to a clip over `duration` seconds. A clip the layer already plays (or fades to) goes on.
+
+```lua
+Animation.CrossFade(hero, "walk", 0.2)
+```
+
+### Animation.FindJoint
+
+`Animation.FindJoint(entity: Entity, name: string) -> integer?`
+
+The number of a joint of the Animator's skeleton, or nil.
+
+```lua
+local hand = Animation.FindJoint(hero, "Hand.R")
+```
+
+### Animation.GetJointLocal
+
+`Animation.GetJointLocal(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3`
+
+Translation, rotation and scale of a joint relative to its parent joint, as of the last animation update.
+
+```lua
+local position, rotation = Animation.GetJointLocal(hero, "Head")
+```
+
+### Animation.GetJointModel
+
+`Animation.GetJointModel(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3`
+
+Translation, rotation and scale of a joint relative to the animator's entity.
+
+```lua
+local position = Animation.GetJointModel(hero, "Hand.R")
+```
+
+### Animation.GetJointWorld
+
+`Animation.GetJointWorld(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3`
+
+Translation, rotation and scale of a joint in the world.
+
+```lua
+local hand = Animation.GetJointWorld(hero, "Hand.R")
+```
+
+### Animation.GetTime
+
+`Animation.GetTime(entity: Entity, layer?: string|integer) -> number`
+
+Seconds within the clip the layer plays (or fades to).
+
+```lua
+local time = Animation.GetTime(hero)
+```
+
+### Animation.Play
+
+`Animation.Play(entity: Entity, clip: string, options?: { Layer?: string, Fade?: number, Loop?: boolean, Speed?: number }) -> integer`
+
+Starts a clip (its name in Animator.Clips, or its handle) from the beginning on a layer of the Animator, over a crossfade of Fade seconds. A layer name that no layer has makes a new layer. Returns the layer's number.
+
+```lua
+Animation.Play(hero, "wave", { Layer = "Arms", Loop = false })
+```
+
+### Animation.SetJointLocal
+
+`Animation.SetJointLocal(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, Rotation?: Quat, Scale?: Vec3 })`
+
+Overrides a joint, relative to its parent joint, for one tick: call it every tick to hold it.
+
+```lua
+Animation.SetJointLocal(hero, "Head", { Rotation = Quat.Euler(0, Math.Radians(30), 0) })
+```
+
+### Animation.SetJointModel
+
+`Animation.SetJointModel(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, Rotation?: Quat, Scale?: Vec3 })`
+
+Like SetJointLocal, relative to the animator's entity.
+
+```lua
+Animation.SetJointModel(hero, "Hand.R", { Translation = Vec3(0, 1, 0.5) })
+```
+
+### Animation.SetLayerWeight
+
+`Animation.SetLayerWeight(entity: Entity, layer: string|integer, weight: number)`
+
+How much a layer counts, from 0 to 1. A layer of weight 0 fires no events.
+
+```lua
+Animation.SetLayerWeight(hero, "Arms", 0.5)
+```
+
+### Animation.SetSpeed
+
+`Animation.SetSpeed(entity: Entity, speed: number, layer?: string|integer)`
+
+How fast a layer plays; negative plays backwards, 0 holds.
+
+```lua
+Animation.SetSpeed(hero, 1.5)
+```
+
+### Animation.SetTime
+
+`Animation.SetTime(entity: Entity, time: number, layer?: string|integer)`
+
+Jumps to a time of the clip the layer plays (or fades to); no events fire for what is jumped over.
+
+```lua
+Animation.SetTime(hero, 0.5)
+```
+
+### Animation.Stop
+
+`Animation.Stop(entity: Entity, layer?: string|integer, fade?: number)`
+
+Stops a layer, at once or fading out over `fade` seconds.
+
+```lua
+Animation.Stop(hero, "Arms", 0.3)
+```
+
+### Animation.StopTween
+
+`Animation.StopTween(entity: Entity, field?: string) -> integer`
+
+Stops the tween of a field (all tweens without one) where it is; returns how many were stopped.
+
+```lua
+Animation.StopTween(door, "Transform.Translation.y")
+```
+
+### Animation.Tween
+
+`Animation.Tween(entity: Entity, field: string, to: number|Vec2|Vec3|Vec4|Quat|Color, duration: number, options?: string|{ Easing?: string, From?: number|Vec2|Vec3|Vec4|Quat|Color, Delay?: number, Mode?: "Once"|"Loop"|"PingPong" })`
+
+Moves a component field ("Transform.Translation", "Animator.Layers.1.Weight") to a value over `duration` seconds, replacing a tween of that field. Easings: Linear and In, Out and InOut of Quad, Cubic, Sine, Expo, Back, Elastic and Bounce ("QuadOut").
+
+```lua
+Animation.Tween(door, "Transform.Translation.y", 3, 1.5, "SineInOut")
 ```
 
 ## Testing

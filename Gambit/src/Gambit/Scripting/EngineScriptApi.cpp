@@ -1,5 +1,6 @@
 #include "gbpch.h"
 
+#include "Gambit/Animation/LuaBindings.h"
 #include "Gambit/Physics/LuaBindings.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
@@ -22,6 +23,7 @@ namespace Gambit
 		Bindings::RegisterInputApi(registry);
 		Bindings::RegisterDebugApi(registry);
 		RegisterPhysicsScriptApi(registry);
+		RegisterAnimationScriptApi(registry);
 		Bindings::RegisterLibraryApi(registry);
 		Bindings::RegisterTestApi(registry);
 	}

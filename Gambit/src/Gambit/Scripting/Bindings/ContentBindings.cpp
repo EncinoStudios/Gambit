@@ -8,6 +8,8 @@
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Reflection/TypeRegistry.h"
+#include "Gambit/Renderer/Model.h"
+#include "Gambit/Renderer/ModelUtils.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
@@ -101,16 +103,40 @@ namespace Gambit
 			return arguments;
 		}
 
+		// Whether `reference` (a path or a handle) names a model.
+		bool IsModel(ScriptEngine& engine, std::string_view reference)
+		{
+			const AssetManager* assets = engine.GetSpecification().Assets;
+			if (assets == nullptr)
+			{
+				return false;
+			}
+			const std::optional<UUID> id = UUID::Parse(reference);
+			const AssetHandle handle = id.has_value() ? AssetHandle(*id) : assets->GetHandle(reference);
+			return handle.IsValid() && assets->GetType(handle) == AssetType::Model;
+		}
+
+		Result<Entity> CreateInstance(ScriptEngine& engine, std::string_view reference, Entity parent)
+		{
+			World& world = *engine.GetWorld();
+			if (IsModel(engine, reference))
+			{
+				const Ref<Model> model = RequireAsset<Model>(engine, reference, "World:Instantiate");
+				CountScriptWork(engine, (model->GetNodes().size() + 1) * InstantiateWork);
+				return ModelUtils::Instantiate(world, *model, parent);
+			}
+			const Ref<Prefab> prefab = RequireAsset<Prefab>(engine, reference, "World:Instantiate");
+			CountScriptWork(engine, prefab->GetEntities().size() * InstantiateWork);
+			engine.ReportDataLoss(prefab->GetPath(), prefab->GetLoadWarnings());
+			return PrefabUtils::Instantiate(world, *prefab, parent);
+		}
+
 		sol::object
-		Instantiate(const ScriptWorld& self, std::string_view prefab, sol::object options, sol::this_state lua)
+		Instantiate(const ScriptWorld& self, std::string_view asset, sol::object options, sol::this_state lua)
 		{
 			ScriptEngine& engine = *self.Engine;
-			const Ref<Prefab> asset = RequireAsset<Prefab>(engine, prefab, "World:Instantiate");
 			const InstantiateArguments arguments = ReadOptions(engine, options);
-			World& world = *engine.GetWorld();
-			CountScriptWork(engine, asset->GetEntities().size() * InstantiateWork);
-			engine.ReportDataLoss(asset->GetPath(), asset->GetLoadWarnings());
-			const Result<Entity> created = PrefabUtils::Instantiate(world, *asset, arguments.Parent);
+			const Result<Entity> created = CreateInstance(engine, asset, arguments.Parent);
 			if (!created)
 			{
 				ThrowScriptError("World:Instantiate: {}", created.GetError().Message);
@@ -430,9 +456,10 @@ namespace Gambit
 		{
 			registry.Document(
 				"World:Instantiate", ApiEntryKind::Method,
-				"World:Instantiate(prefab: string, options?: { Position?: Vec3, Rotation?: Quat, Scale?: Vec3, "
+				"World:Instantiate(asset: string, options?: { Position?: Vec3, Rotation?: Quat, Scale?: Vec3, "
 				"Parent?: Entity, Name?: string }) -> Entity",
-				"Creates a copy of the prefab (its path or handle) at once and returns its root. Position, Rotation "
+				"Creates a copy of the prefab or model (its path or handle) at once and returns its root. Position, "
+				"Rotation "
 				"and "
 				"Scale replace those of the root's local transform.",
 				"local crate = world:Instantiate(\"Assets/Crate.gprefab\", { Position = Vec3(0, 1, 0) })");

@@ -1,0 +1,12 @@
+{
+  "Clips": {
+    "wave": {
+      "Events": [
+        {
+          "Time": 0.5,
+          "Name": "WavePeak"
+        }
+      ]
+    }
+  }
+}

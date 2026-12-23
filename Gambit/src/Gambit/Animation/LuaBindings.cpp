@@ -1,0 +1,597 @@
+#include "gbpch.h"
+
+#include "Gambit/Animation/LuaBindings.h"
+
+#include "Gambit/Animation/AnimationClip.h"
+#include "Gambit/Animation/AnimationControl.h"
+#include "Gambit/Animation/Easing.h"
+#include "Gambit/Animation/Tween.h"
+#include "Gambit/ECS/World.h"
+#include "Gambit/Math/Math.h"
+#include "Gambit/Scripting/ApiRegistry.h"
+#include "Gambit/Scripting/LuaBindings.h"
+
+#include <cmath>
+
+namespace Gambit
+{
+	namespace
+	{
+		// Work units (CountScriptWork): a call looks up components and assets; joint queries walk the skeleton.
+		constexpr uint64_t CallWork = 50;
+		constexpr uint64_t JointWork = 500;
+
+		World& RequireAnimation(ScriptEngine& engine, std::string_view function)
+		{
+			World* world = engine.GetWorld();
+			if (world == nullptr || AnimationWorld::Find(*world) == nullptr)
+			{
+				ThrowScriptError("{}: this world has no animation", function);
+			}
+			return *world;
+		}
+
+		template<typename T>
+		T Unwrap(Result<T> result, std::string_view function)
+		{
+			if (!result)
+			{
+				ThrowScriptError("{}: {}", function, result.GetError().Message);
+			}
+			return std::move(*result);
+		}
+
+		void Unwrap(const Result<void>& result, std::string_view function)
+		{
+			if (!result)
+			{
+				ThrowScriptError("{}: {}", function, result.GetError().Message);
+			}
+		}
+
+		// What every function on an animator starts with.
+		struct Target
+		{
+			World* Scene = nullptr;
+			Entity Self;
+		};
+
+		Target
+		Resolve(ScriptEngine& engine, const ScriptEntity& entity, std::string_view function, uint64_t work = CallWork)
+		{
+			CountScriptWork(engine, work);
+			World& world = RequireAnimation(engine, function);
+			return { &world, ResolveEntity(engine, entity) };
+		}
+
+		AnimatorComponent& RequireAnimator(const Target& target, std::string_view function)
+		{
+			AnimatorComponent* animator = Entity(target.Self).TryGetComponent<AnimatorComponent>();
+			if (animator == nullptr)
+			{
+				ThrowScriptError("{}: '{}' has no Animator", function, target.Self.GetName());
+			}
+			return *animator;
+		}
+
+		bool IsString(const sol::object& value)
+		{
+			return value.get_type() == sol::type::string;
+		}
+
+		// A layer by its name or its number from 1; nil is the first.
+		AnimationLayer& RequireLayer(const Target& target, const sol::object& value, std::string_view function)
+		{
+			AnimatorComponent& animator = RequireAnimator(target, function);
+			std::optional<size_t> index;
+			if (!value.valid())
+			{
+				index = FindLayer(animator, {});
+			}
+			else if (IsString(value))
+			{
+				const std::string_view name = value.as<std::string_view>();
+				index = name.empty() ? std::nullopt : FindLayer(animator, name);
+			}
+			else if (const std::optional<int64_t> number = ToInteger(value);
+			         number && *number >= 1 && static_cast<uint64_t>(*number) <= animator.Layers.size())
+			{
+				index = static_cast<size_t>(*number - 1);
+			}
+			if (!index)
+			{
+				std::string known;
+				for (const AnimationLayer& layer : animator.Layers)
+				{
+					known += std::format("{}'{}'", known.empty() ? "" : ", ", layer.Name);
+				}
+				ThrowScriptError(
+					"{}: the animator of '{}' has no such layer (it has {})", function, target.Self.GetName(),
+					known.empty() ? "none" : known);
+			}
+			return animator.Layers[*index];
+		}
+
+		// A clip by its name among Animator.Clips, or by the handle ("0x...") of any clip.
+		UUID RequireClip(ScriptEngine& engine, const Target& target, std::string_view name, std::string_view function)
+		{
+			if (name.starts_with("0x"))
+			{
+				return RequireAsset<AnimationClip>(engine, name, function)->GetHandle();
+			}
+			return Unwrap(FindClip(*target.Scene, target.Self, name), function);
+		}
+
+		float CheckNumber(double value, std::string_view function, std::string_view name, double min, double max)
+		{
+			if (!(value >= min && value <= max))
+			{
+				ThrowScriptError("{}: {} must be a number from {} to {}", function, name, min, max);
+			}
+			return static_cast<float>(value);
+		}
+
+		constexpr double MaxSpeed = 1000.0;
+		constexpr double MaxSeconds = 1.0e6;
+
+		sol::table
+		RequireOptions(const sol::object& value, std::string_view what, std::initializer_list<std::string_view> known)
+		{
+			if (value.get_type() != sol::type::table)
+			{
+				ThrowScriptError("{}: expected a table", what);
+			}
+			const sol::table table = value.as<sol::table>();
+			for (const auto& [key, member] : table)
+			{
+				if (key.get_type() == sol::type::string
+				    && std::ranges::find(known, key.template as<std::string_view>()) != known.end())
+				{
+					continue;
+				}
+				std::string list;
+				for (const std::string_view name : known)
+				{
+					list += std::format("{}{}", list.empty() ? "" : ", ", name);
+				}
+				ThrowScriptError("{}: unknown key (known keys: {})", what, list);
+			}
+			return table;
+		}
+
+		PlayOptions ReadPlayOptions(const sol::object& value, std::string_view function, bool fade)
+		{
+			PlayOptions options;
+			if (!value.valid())
+			{
+				return options;
+			}
+			const std::string what = std::format("{}: options", function);
+			const sol::table table = fade ? RequireOptions(value, what, { "Layer", "Fade", "Loop", "Speed" })
+										  : RequireOptions(value, what, { "Layer", "Loop", "Speed" });
+			options.Layer =
+				GetOptionalArgument<std::string>(table.raw_get<sol::object>("Layer"), what + ".Layer", "a layer name")
+					.value_or(std::string());
+			options.Loop = GetOptionalArgument<bool>(table.raw_get<sol::object>("Loop"), what + ".Loop", "a boolean");
+			if (const std::optional<double> speed =
+			        GetOptionalArgument<double>(table.raw_get<sol::object>("Speed"), what + ".Speed", "a number"))
+			{
+				options.Speed = CheckNumber(*speed, what, "Speed", -MaxSpeed, MaxSpeed);
+			}
+			if (fade)
+			{
+				options.Fade = CheckNumber(
+					GetOptionalArgument<double>(table.raw_get<sol::object>("Fade"), what + ".Fade", "a number")
+						.value_or(0.0),
+					what, "Fade", 0.0, MaxSeconds);
+			}
+			return options;
+		}
+
+		size_t Play(
+			ScriptEngine& engine, const ScriptEntity& entity, std::string_view clip, const PlayOptions& options,
+			std::string_view function)
+		{
+			const Target target = Resolve(engine, entity, function);
+			const UUID handle = RequireClip(engine, target, clip, function);
+			return Unwrap(PlayClip(*target.Scene, target.Self, handle, options), function) + 1;
+		}
+
+		void BindPlayback(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["Play"] = [engine](const ScriptEntity& entity, std::string_view clip, sol::object options) {
+				constexpr std::string_view Function = "Animation.Play";
+				return Play(*engine, entity, clip, ReadPlayOptions(options, Function, true), Function);
+			};
+			table["CrossFade"] =
+				[engine](const ScriptEntity& entity, std::string_view clip, double duration, sol::object options) {
+					constexpr std::string_view Function = "Animation.CrossFade";
+					PlayOptions play = ReadPlayOptions(options, Function, false);
+					play.Fade = CheckNumber(duration, Function, "duration", 0.0, MaxSeconds);
+					return Play(*engine, entity, clip, play, Function);
+				};
+			table["Stop"] = [engine](const ScriptEntity& entity, sol::object layer, sol::object fade) {
+				constexpr std::string_view Function = "Animation.Stop";
+				const Target target = Resolve(*engine, entity, Function);
+				const float seconds = CheckNumber(
+					GetOptionalArgument<double>(fade, std::format("{}: fade", Function), "a number").value_or(0.0),
+					Function, "fade", 0.0, MaxSeconds);
+				const std::string name = RequireLayer(target, layer, Function).Name;
+				Unwrap(StopLayer(*target.Scene, target.Self, name, seconds), Function);
+			};
+			table["SetLayerWeight"] = [engine](const ScriptEntity& entity, sol::object layer, double weight) {
+				constexpr std::string_view Function = "Animation.SetLayerWeight";
+				const Target target = Resolve(*engine, entity, Function);
+				RequireLayer(target, layer, Function).Weight = CheckNumber(weight, Function, "weight", 0.0, 1.0);
+			};
+			table["SetSpeed"] = [engine](const ScriptEntity& entity, double speed, sol::object layer) {
+				constexpr std::string_view Function = "Animation.SetSpeed";
+				const Target target = Resolve(*engine, entity, Function);
+				const float value = CheckNumber(speed, Function, "speed", -MaxSpeed, MaxSpeed);
+				AnimationLayer& changed = RequireLayer(target, layer, Function);
+				changed.Speed = value;
+				changed.Fade.Speed = value;
+			};
+			// A layer that fades to a clip tells and sets the time of that clip: the one last asked for.
+			table["GetTime"] = [engine](const ScriptEntity& entity, sol::object layer) {
+				constexpr std::string_view Function = "Animation.GetTime";
+				const Target target = Resolve(*engine, entity, Function);
+				const AnimationLayer& read = RequireLayer(target, layer, Function);
+				return read.Fade.Duration > 0.0f && read.Fade.TargetClip.IsValid() ? read.Fade.Time : read.Time;
+			};
+			table["SetTime"] = [engine](const ScriptEntity& entity, double time, sol::object layer) {
+				constexpr std::string_view Function = "Animation.SetTime";
+				const Target target = Resolve(*engine, entity, Function);
+				if (!(time >= 0.0 && time <= MaxSeconds))
+				{
+					ThrowScriptError("{}: time must be a number from 0 to {}", Function, MaxSeconds);
+				}
+				AnimationLayer& changed = RequireLayer(target, layer, Function);
+				const bool fading = changed.Fade.Duration > 0.0f && changed.Fade.TargetClip.IsValid();
+				(fading ? changed.Fade.Time : changed.Time) = time;
+			};
+		}
+
+		uint32_t RequireJoint(const Target& target, const sol::object& value, std::string_view function)
+		{
+			if (IsString(value))
+			{
+				return Unwrap(FindJoint(*target.Scene, target.Self, value.as<std::string_view>()), function);
+			}
+			const std::optional<int64_t> number = ToInteger(value);
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), function);
+			if (!number || *number < 1 || static_cast<uint64_t>(*number) > skeleton->GetJointCount())
+			{
+				ThrowScriptError(
+					"{}: a joint is its name or its number from 1 to {}", function, skeleton->GetJointCount());
+			}
+			return static_cast<uint32_t>(*number - 1);
+		}
+
+		using Pose = std::tuple<ScriptVec3, ScriptQuat, ScriptVec3>;
+
+		Pose Decompose(const glm::mat4& matrix, std::string_view function)
+		{
+			glm::vec3 translation(0.0f);
+			glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+			glm::vec3 scale(1.0f);
+			if (!DecomposeTransform(matrix, translation, rotation, scale))
+			{
+				ThrowScriptError("{}: the joint's transform has no rotation (a zero scale?)", function);
+			}
+			return { ScriptVec3(translation), ScriptQuat(rotation), ScriptVec3(scale) };
+		}
+
+		JointOverride ReadOverride(const sol::object& value, std::string_view function)
+		{
+			const std::string what = std::format("{}: transform", function);
+			const sol::table table = RequireOptions(value, what, { "Translation", "Rotation", "Scale" });
+			JointOverride change;
+			if (const std::optional<ScriptVec3> translation = GetOptionalArgument<ScriptVec3>(
+					table.raw_get<sol::object>("Translation"), what + ".Translation", "a Vec3"))
+			{
+				change.Translation = translation->Get();
+			}
+			if (const std::optional<ScriptQuat> rotation = GetOptionalArgument<ScriptQuat>(
+					table.raw_get<sol::object>("Rotation"), what + ".Rotation", "a Quat"))
+			{
+				const glm::quat turn = rotation->Get();
+				const float length = glm::length(turn);
+				if (!std::isfinite(length) || length < 1.0e-3f)
+				{
+					ThrowScriptError("{}.Rotation: not a rotation", what);
+				}
+				change.Rotation = turn / length;
+			}
+			if (const std::optional<ScriptVec3> scale =
+			        GetOptionalArgument<ScriptVec3>(table.raw_get<sol::object>("Scale"), what + ".Scale", "a Vec3"))
+			{
+				change.Scale = scale->Get();
+			}
+			return change;
+		}
+
+		void SetJoint(
+			ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint, const sol::object& transform,
+			bool modelSpace, std::string_view function)
+		{
+			const Target target = Resolve(engine, entity, function, JointWork);
+			JointOverride change = ReadOverride(transform, function);
+			change.Joint = RequireJoint(target, joint, function);
+			change.ModelSpace = modelSpace;
+			Unwrap(OverrideJoint(*target.Scene, target.Self, change), function);
+		}
+
+		void BindJointFunctions(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["FindJoint"] =
+				[engine](const ScriptEntity& entity, std::string_view name, sol::this_state state) -> sol::object {
+				constexpr std::string_view Function = "Animation.FindJoint";
+				const Target target = Resolve(*engine, entity, Function);
+				const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), Function);
+				const std::optional<uint32_t> joint = skeleton->FindJoint(name);
+				return joint ? sol::make_object(state, *joint + 1) : sol::object(sol::lua_nil);
+			};
+			table["GetJointLocal"] = [engine](const ScriptEntity& entity, sol::object joint) -> Pose {
+				constexpr std::string_view Function = "Animation.GetJointLocal";
+				const Target target = Resolve(*engine, entity, Function, JointWork);
+				const JointPose pose =
+					Unwrap(GetJointLocal(*target.Scene, target.Self, RequireJoint(target, joint, Function)), Function);
+				return { ScriptVec3(pose.Translation), ScriptQuat(pose.Rotation), ScriptVec3(pose.Scale) };
+			};
+			table["GetJointModel"] = [engine](const ScriptEntity& entity, sol::object joint) -> Pose {
+				constexpr std::string_view Function = "Animation.GetJointModel";
+				const Target target = Resolve(*engine, entity, Function, JointWork);
+				return Decompose(
+					Unwrap(GetJointModel(*target.Scene, target.Self, RequireJoint(target, joint, Function)), Function),
+					Function);
+			};
+			table["GetJointWorld"] = [engine](const ScriptEntity& entity, sol::object joint) -> Pose {
+				constexpr std::string_view Function = "Animation.GetJointWorld";
+				const Target target = Resolve(*engine, entity, Function, JointWork);
+				const glm::mat4 model =
+					Unwrap(GetJointModel(*target.Scene, target.Self, RequireJoint(target, joint, Function)), Function);
+				return Decompose(target.Scene->ComputeWorldTransform(target.Self) * model, Function);
+			};
+			table["SetJointLocal"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object transform) {
+				SetJoint(*engine, entity, joint, transform, false, "Animation.SetJointLocal");
+			};
+			table["SetJointModel"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object transform) {
+				SetJoint(*engine, entity, joint, transform, true, "Animation.SetJointModel");
+			};
+		}
+
+		// The numbers of a tween's value: a number, a vector, a color, a rotation or an array of numbers.
+		std::vector<double> ReadNumbers(const sol::object& value, uint32_t width, std::string_view what)
+		{
+			const auto components = [](const auto& vector, int count) {
+				std::vector<double> numbers;
+				for (int i = 0; i < count; ++i)
+				{
+					numbers.push_back(vector[i]);
+				}
+				return numbers;
+			};
+			std::vector<double> numbers;
+			if (value.get_type() == sol::type::number)
+			{
+				numbers = { value.as<double>() };
+			}
+			else if (value.is<ScriptVec2>())
+			{
+				numbers = components(value.as<const ScriptVec2&>().Get(), 2);
+			}
+			else if (value.is<ScriptVec3>())
+			{
+				numbers = components(value.as<const ScriptVec3&>().Get(), 3);
+			}
+			else if (value.is<ScriptVec4>())
+			{
+				numbers = components(value.as<const ScriptVec4&>().Get(), 4);
+			}
+			else if (value.is<ScriptColor>())
+			{
+				// A Color3 field takes a color without its alpha.
+				numbers = components(value.as<const ScriptColor&>().Get(), width == 3 ? 3 : 4);
+			}
+			else if (value.is<ScriptQuat>())
+			{
+				const glm::quat turn = value.as<const ScriptQuat&>().Get();
+				numbers = { turn.x, turn.y, turn.z, turn.w };
+			}
+			if (numbers.size() != width)
+			{
+				ThrowScriptError("{}: the field takes a value of {} numbers", what, width);
+			}
+			return numbers;
+		}
+
+		TweenEasing ReadEasing(const sol::object& value, std::string_view function)
+		{
+			const std::optional<TweenEasing> easing =
+				IsString(value) ? ParseTweenEasing(value.as<std::string_view>()) : std::nullopt;
+			if (!easing)
+			{
+				std::string known;
+				for (const TweenEasing each : GetTweenEasings())
+				{
+					known += std::format("{}{}", known.empty() ? "" : ", ", ToString(each));
+				}
+				ThrowScriptError("{}: unknown easing (known: {})", function, known);
+			}
+			return *easing;
+		}
+
+		void Tween(
+			ScriptEngine& engine, const ScriptEntity& entity, std::string_view field, const sol::object& to,
+			double duration, const sol::object& options)
+		{
+			constexpr std::string_view Function = "Animation.Tween";
+			const Target target = Resolve(engine, entity, Function);
+			const TweenTarget found = Unwrap(FindTweenTarget(target.Self, field), Function);
+			TweenTrack track;
+			track.Field = field;
+			track.To = ReadNumbers(to, found.Width, std::format("{}: to", Function));
+			track.Duration = CheckNumber(duration, Function, "duration", 0.0, MaxSeconds);
+			if (IsString(options))
+			{
+				track.Easing = ReadEasing(options, Function);
+			}
+			else if (options.valid())
+			{
+				const std::string what = std::format("{}: options", Function);
+				const sol::table table = RequireOptions(options, what, { "Easing", "From", "Delay", "Mode" });
+				if (const sol::object easing = table.raw_get<sol::object>("Easing"); easing.valid())
+				{
+					track.Easing = ReadEasing(easing, Function);
+				}
+				if (const sol::object from = table.raw_get<sol::object>("From"); from.valid())
+				{
+					track.From = ReadNumbers(from, found.Width, what + ".From");
+				}
+				track.Delay = CheckNumber(
+					GetOptionalArgument<double>(table.raw_get<sol::object>("Delay"), what + ".Delay", "a number")
+						.value_or(0.0),
+					what, "Delay", 0.0, MaxSeconds);
+				const std::string mode =
+					GetOptionalArgument<std::string>(table.raw_get<sol::object>("Mode"), what + ".Mode", "a string")
+						.value_or("Once");
+				if (mode != "Once" && mode != "Loop" && mode != "PingPong")
+				{
+					ThrowScriptError("{}.Mode must be \"Once\", \"Loop\" or \"PingPong\"", what);
+				}
+				track.Mode = mode == "Once" ? TweenMode::Once : mode == "Loop" ? TweenMode::Loop : TweenMode::PingPong;
+			}
+			Unwrap(AddTween(target.Self, std::move(track)), Function);
+		}
+
+		void BindTweens(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["Tween"] = [engine](
+								 const ScriptEntity& entity, std::string_view field, sol::object to, double duration,
+								 sol::object options) { Tween(*engine, entity, field, to, duration, options); };
+			table["StopTween"] = [engine](const ScriptEntity& entity, sol::object field) {
+				constexpr std::string_view Function = "Animation.StopTween";
+				const Target target = Resolve(*engine, entity, Function);
+				const std::optional<std::string> name =
+					GetOptionalArgument<std::string>(field, std::format("{}: field", Function), "a field path");
+				TweenComponent* tween = Entity(target.Self).TryGetComponent<TweenComponent>();
+				return tween == nullptr ? size_t{ 0 } : std::erase_if(tween->Tracks, [&](const TweenTrack& track) {
+					return !name || track.Field == *name;
+				});
+			};
+		}
+
+		void BindAnimation(ScriptBindingContext& context)
+		{
+			sol::table table = context.GetLua().create_table();
+			context.GetGlobals()["Animation"] = table;
+			BindPlayback(context, table);
+			BindJointFunctions(context, table);
+			BindTweens(context, table);
+		}
+
+		void DocumentAnimation(ApiRegistry& registry)
+		{
+			const auto function = [&](std::string_view name, std::string_view signature, std::string_view description,
+			                          std::string_view example) {
+				registry.Document(name, ApiEntryKind::Function, signature, description, example);
+			};
+			registry.Document(
+				"Animation", ApiEntryKind::Table, "Animation",
+				"Clips, layers and joints of animators, and tweens (docs/guides/Animation.md). Markers of clips are "
+				"world events: world:Events(\"AnimationEvent\"); a tween that arrived: "
+				"world:Events(\"TweenFinished\"). "
+				"A layer is its name or its number from 1 (nil: the first), a joint its name or its number from 1.",
+				"Animation.Play(self, \"walk\")");
+			function(
+				"Animation.Play",
+				"Animation.Play(entity: Entity, clip: string, options?: { Layer?: string, Fade?: number, Loop?: "
+				"boolean, Speed?: number }) -> integer",
+				"Starts a clip (its name in Animator.Clips, or its handle) from the beginning on a layer of the "
+				"Animator, over a crossfade of Fade seconds. A layer name that no layer has makes a new layer. Returns "
+				"the layer's number.",
+				"Animation.Play(hero, \"wave\", { Layer = \"Arms\", Loop = false })");
+			function(
+				"Animation.CrossFade",
+				"Animation.CrossFade(entity: Entity, clip: string, duration: number, options?: { Layer?: string, "
+				"Loop?: boolean, Speed?: number }) -> integer",
+				"Fades a layer to a clip over `duration` seconds. A clip the layer already plays (or fades to) goes "
+				"on.",
+				"Animation.CrossFade(hero, \"walk\", 0.2)");
+			function(
+				"Animation.Stop", "Animation.Stop(entity: Entity, layer?: string|integer, fade?: number)",
+				"Stops a layer, at once or fading out over `fade` seconds.", "Animation.Stop(hero, \"Arms\", 0.3)");
+			function(
+				"Animation.SetLayerWeight",
+				"Animation.SetLayerWeight(entity: Entity, layer: string|integer, weight: number)",
+				"How much a layer counts, from 0 to 1. A layer of weight 0 fires no events.",
+				"Animation.SetLayerWeight(hero, \"Arms\", 0.5)");
+			function(
+				"Animation.SetSpeed", "Animation.SetSpeed(entity: Entity, speed: number, layer?: string|integer)",
+				"How fast a layer plays; negative plays backwards, 0 holds.", "Animation.SetSpeed(hero, 1.5)");
+			function(
+				"Animation.GetTime", "Animation.GetTime(entity: Entity, layer?: string|integer) -> number",
+				"Seconds within the clip the layer plays (or fades to).", "local time = Animation.GetTime(hero)");
+			function(
+				"Animation.SetTime", "Animation.SetTime(entity: Entity, time: number, layer?: string|integer)",
+				"Jumps to a time of the clip the layer plays (or fades to); no events fire for what is jumped over.",
+				"Animation.SetTime(hero, 0.5)");
+			function(
+				"Animation.FindJoint", "Animation.FindJoint(entity: Entity, name: string) -> integer?",
+				"The number of a joint of the Animator's skeleton, or nil.",
+				"local hand = Animation.FindJoint(hero, \"Hand.R\")");
+			function(
+				"Animation.GetJointLocal",
+				"Animation.GetJointLocal(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3",
+				"Translation, rotation and scale of a joint relative to its parent joint, as of the last animation "
+				"update.",
+				"local position, rotation = Animation.GetJointLocal(hero, \"Head\")");
+			function(
+				"Animation.GetJointModel",
+				"Animation.GetJointModel(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3",
+				"Translation, rotation and scale of a joint relative to the animator's entity.",
+				"local position = Animation.GetJointModel(hero, \"Hand.R\")");
+			function(
+				"Animation.GetJointWorld",
+				"Animation.GetJointWorld(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3",
+				"Translation, rotation and scale of a joint in the world.",
+				"local hand = Animation.GetJointWorld(hero, \"Hand.R\")");
+			function(
+				"Animation.SetJointLocal",
+				"Animation.SetJointLocal(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, "
+				"Rotation?: Quat, Scale?: Vec3 })",
+				"Overrides a joint, relative to its parent joint, for one tick: call it every tick to hold it.",
+				"Animation.SetJointLocal(hero, \"Head\", { Rotation = Quat.Euler(0, Math.Radians(30), 0) })");
+			function(
+				"Animation.SetJointModel",
+				"Animation.SetJointModel(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, "
+				"Rotation?: Quat, Scale?: Vec3 })",
+				"Like SetJointLocal, relative to the animator's entity.",
+				"Animation.SetJointModel(hero, \"Hand.R\", { Translation = Vec3(0, 1, 0.5) })");
+			function(
+				"Animation.Tween",
+				"Animation.Tween(entity: Entity, field: string, to: number|Vec2|Vec3|Vec4|Quat|Color, duration: "
+				"number, "
+				"options?: string|{ Easing?: string, From?: number|Vec2|Vec3|Vec4|Quat|Color, Delay?: number, Mode?: "
+				"\"Once\"|\"Loop\"|\"PingPong\" })",
+				"Moves a component field (\"Transform.Translation\", \"Animator.Layers.1.Weight\") to a value over "
+				"`duration` seconds, replacing a tween of that field. Easings: Linear and In, Out and InOut of Quad, "
+				"Cubic, Sine, Expo, Back, Elastic and Bounce (\"QuadOut\").",
+				"Animation.Tween(door, \"Transform.Translation.y\", 3, 1.5, \"SineInOut\")");
+			function(
+				"Animation.StopTween", "Animation.StopTween(entity: Entity, field?: string) -> integer",
+				"Stops the tween of a field (all tweens without one) where it is; returns how many were stopped.",
+				"Animation.StopTween(door, \"Transform.Translation.y\")");
+		}
+	}
+
+	void RegisterAnimationScriptApi(ApiRegistry& registry)
+	{
+		registry.RegisterBinder("Animation", &BindAnimation);
+		DocumentAnimation(registry);
+	}
+}

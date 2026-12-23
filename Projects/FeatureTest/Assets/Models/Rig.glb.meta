@@ -1,0 +1,58 @@
+{
+  "Version": 1,
+  "Handle": "0xC209249E68892FB0",
+  "Type": "Model",
+  "ImportSettings": {},
+  "SubAssets": [
+    {
+      "Key": "Material/Skin",
+      "Type": "Material",
+      "Handle": "0xCF75E8F368E497CF"
+    },
+    {
+      "Key": "Material/Cloth",
+      "Type": "Material",
+      "Handle": "0x85231DB5673D4AFD"
+    },
+    {
+      "Key": "Skeleton/Humanoid",
+      "Type": "Skeleton",
+      "Handle": "0x6A820F83B7F8AA29"
+    },
+    {
+      "Key": "Mesh/Body",
+      "Type": "Mesh",
+      "Handle": "0x3E193A900AF4B40A"
+    },
+    {
+      "Key": "Mesh/Torch",
+      "Type": "Mesh",
+      "Handle": "0xBD43FF793066C46A"
+    },
+    {
+      "Key": "AnimationClip/walk",
+      "Type": "AnimationClip",
+      "Handle": "0x2AA67B7B06127478"
+    },
+    {
+      "Key": "AnimationClip/idle",
+      "Type": "AnimationClip",
+      "Handle": "0x7DEF0D857B08A8D6"
+    },
+    {
+      "Key": "AnimationClip/wave",
+      "Type": "AnimationClip",
+      "Handle": "0x4468EFAA92BE7F3A"
+    },
+    {
+      "Key": "AnimationClip/turn",
+      "Type": "AnimationClip",
+      "Handle": "0xE4E88E978F6492DE"
+    },
+    {
+      "Key": "AnimationClip/bow",
+      "Type": "AnimationClip",
+      "Handle": "0x672AB65F85EF9212"
+    }
+  ]
+}

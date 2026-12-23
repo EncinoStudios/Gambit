@@ -23,8 +23,7 @@ namespace Gambit
 		// Creates the model's node hierarchy below one new root entity named `name` (the model's file name without
 		// extension when empty) and returns that root. The root goes below `parent` (a root itself when null) with
 		// `transform` as its local transform (the identity when unset). Every node becomes an entity with its name, a
-		// Transform, and a MeshRenderer, Camera (never primary) or light component for what hangs at it. Not while the
-		// world's systems run (use the command buffer there).
+		// Transform, and a MeshRenderer, Camera (never primary) or light component for what hangs at it.
 		[[nodiscard]] Result<Entity> Instantiate(
 			World& world, const Model& model, Entity parent = {},
 			const std::optional<TransformComponent>& transform = std::nullopt, std::string_view name = {},

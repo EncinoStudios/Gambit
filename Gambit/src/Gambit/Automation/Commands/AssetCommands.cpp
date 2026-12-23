@@ -5,6 +5,8 @@
 #include "Gambit/Automation/Commands/CommandSupport.h"
 #include "Gambit/Automation/UndoOperations.h"
 #include "Gambit/Core/FileSystem.h"
+#include "Gambit/Renderer/Model.h"
+#include "Gambit/Renderer/ModelUtils.h"
 
 namespace Gambit::Commands
 {
@@ -276,18 +278,19 @@ namespace Gambit::Commands
 			{
 				return Fail(record.GetError());
 			}
-			if ((*record)->Type != AssetType::Prefab)
+			const bool isModel = (*record)->Type == AssetType::Model;
+			if ((*record)->Type != AssetType::Prefab && !isModel)
 			{
 				return Fail(
 					CommandErrorCode::InvalidArguments,
-					std::format("'{}' is a {}, not a prefab", (*record)->Path, ToString((*record)->Type)));
+					std::format("'{}' is a {}, not a prefab or model", (*record)->Path, ToString((*record)->Type)));
 			}
-			const Ref<Prefab> prefab = context.GetProject()->GetAssets().GetAsset<Prefab>((*record)->Handle);
-			if (prefab == nullptr)
+			AssetManager& assets = context.GetProject()->GetAssets();
+			const Ref<Prefab> prefab = isModel ? nullptr : assets.GetAsset<Prefab>((*record)->Handle);
+			const Ref<Model> model = isModel ? assets.GetAsset<Model>((*record)->Handle) : nullptr;
+			if (prefab == nullptr && model == nullptr)
 			{
-				return Fail(
-					CommandErrorCode::Failed,
-					std::format("cannot load the prefab '{}' (see the log)", (*record)->Path));
+				return Fail(CommandErrorCode::Failed, std::format("cannot load '{}' (see the log)", (*record)->Path));
 			}
 			Result<Entity> parent = ResolveOptionalEntity(world, arguments, "parent");
 			if (!parent)
@@ -316,12 +319,22 @@ namespace Gambit::Commands
 			const UUID parentUuid = parent->IsValid() ? parent->GetUUID() : UUID();
 			const Ref<UUID> created = CreateRef<UUID>();
 			const Ref<size_t> count = CreateRef<size_t>(0);
-			SubtreeOperation::Creator creator = [prefab, parentUuid, transform, index, created,
+			SubtreeOperation::Creator creator = [prefab, model, parentUuid, transform, index, created,
 			                                     count](World& target) -> Result<Entity> {
-				PrefabUtils::InstantiateOptions options;
-				options.Ids = UUIDMode::Random;
 				const Entity parentEntity = parentUuid.IsValid() ? target.TryGetEntity(parentUuid) : Entity();
-				Result<Entity> root = PrefabUtils::Instantiate(target, *prefab, parentEntity, transform, options);
+				Result<Entity> root = Error("nothing to instantiate");
+				if (model != nullptr)
+				{
+					ModelUtils::InstantiateOptions options;
+					options.Ids = UUIDMode::Random;
+					root = ModelUtils::Instantiate(target, *model, parentEntity, transform, {}, options);
+				}
+				else
+				{
+					PrefabUtils::InstantiateOptions options;
+					options.Ids = UUIDMode::Random;
+					root = PrefabUtils::Instantiate(target, *prefab, parentEntity, transform, options);
+				}
 				if (!root)
 				{
 					return MakeCommandError(CommandErrorCode::Failed, root.GetError().Message);
@@ -331,10 +344,10 @@ namespace Gambit::Commands
 					target.SetSiblingIndex(*root, static_cast<size_t>(*index));
 				}
 				*created = root->GetUUID();
-				*count = prefab->GetEntities().size();
+				*count = model != nullptr ? model->GetNodes().size() + 1 : prefab->GetEntities().size();
 				return root;
 			};
-			const std::string description = std::format("Instantiate prefab '{}'", (*record)->Path);
+			const std::string description = std::format("Instantiate '{}'", (*record)->Path);
 			if (Result<void> done = context.Do(SubtreeOperation::Create(scene.Path, std::move(creator), description));
 			    !done)
 			{
@@ -419,8 +432,8 @@ namespace Gambit::Commands
 			registry,
 			CommandInfo{
 				.Name = "prefab.instantiate",
-				.Summary = "Add a copy of a prefab to the active scene",
-				.Arguments = { StringArg("prefab", "The prefab's project path or handle").Require(),
+				.Summary = "Add a copy of a prefab or model to the active scene",
+				.Arguments = { StringArg("prefab", "The prefab's or model's project path or handle").Require(),
 		                       StringArg("parent", "Parent entity (UUID or unique name; default: a root entity)"),
 		                       ObjectArg("transform", "Local transform of the root: { \"Translation\": [0, 1, 0] }"),
 		                       IntegerArg("index", "Position among the siblings (default: last)").WithMinimum(0) },

@@ -31,10 +31,6 @@ namespace Gambit::ModelUtils
 		{
 			return Error("a model has no entity UUIDs to keep: instantiate it with FromWorld or Random");
 		}
-		if (world.GetScheduler().IsRunning())
-		{
-			return Error("models cannot be instantiated while the world's systems run; use the command buffer");
-		}
 		if (parent.GetWorld() != nullptr && (parent.GetWorld() != &world || !parent.IsValid()))
 		{
 			return Error("the parent entity does not exist in this world");

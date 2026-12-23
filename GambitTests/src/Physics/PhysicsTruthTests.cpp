@@ -351,3 +351,30 @@ TEST_CASE("Physics: matching the bodies to the components without a step changes
 	CHECK(hits(7.0f) == ball.GetUUID());
 	CHECK_FALSE(hits(0.0f).IsValid());
 }
+
+TEST_CASE("Physics: a kinematic body below an entity that is moved pushes and carries like one that moves itself")
+{
+	// What a collider on a bone does (T14): animation writes the transform of the entity above it.
+	PhysicsScene scene;
+	scene.Floor();
+	Entity bone = scene.Add("Bone", { 0.0f, 0.5f, 0.0f });
+	bone.GetComponent<TransformComponent>().Scale = glm::vec3(2.0f);
+	Entity collider = scene.Box("Collider", glm::vec3(0.0f), { 0.5f, 0.25f, 0.5f }, BodyType::Kinematic);
+	REQUIRE(scene.Scene->SetParent(collider, bone));
+	Entity crate = scene.Box("Crate", { 2.0f, 0.5f, 0.0f }, glm::vec3(0.5f));
+	Entity cargo = scene.Box("Cargo", { 0.0f, 1.25f, 0.0f }, glm::vec3(0.25f));
+	Body(cargo).Friction = 1.0f;
+	scene.Tick(30);
+	const float cargoHeight = Position(cargo).y;
+	for (int tick = 0; tick < 120; ++tick)
+	{
+		// Starts and stops gently, 3 m in 2 s.
+		const float t = static_cast<float>(tick + 1) / 120.0f;
+		bone.GetComponent<TransformComponent>().Translation.x = 3.0f * t * t * (3.0f - 2.0f * t);
+		scene.Tick();
+	}
+	CHECK(Position(collider) == glm::vec3(0.0f)); // stays where it is on the bone
+	CHECK(Position(crate).x > 4.4f);
+	CHECK(Position(cargo).x == doctest::Approx(3.0f).epsilon(0.05));
+	CHECK(Position(cargo).y == doctest::Approx(cargoHeight).epsilon(0.02));
+}

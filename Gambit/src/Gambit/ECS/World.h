@@ -52,9 +52,8 @@ namespace Gambit
 		// A deep copy (play mode, rollback): the same entities with the same handles (destroyed ones awaiting reuse
 		// included, so later entities get the same handles too), every component of every registered type (script
 		// components too) in the same storage order, the random generator, tick, time, seed, root order, both buffers
-		// of every event queue, pending commands
-		// and resources (the physics state). Systems are not copied: add them to the copy. Continuing the copy
-		// and the source with the same operations keeps them identical.
+		// of every event queue, pending commands and resources (the physics state). Systems are not copied: add them
+		// to the copy. Continuing the copy and the source with the same operations keeps them identical.
 		[[nodiscard]] static Scope<World> Copy(const World& source);
 
 		// ---- Entities ----

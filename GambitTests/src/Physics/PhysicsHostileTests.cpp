@@ -1,9 +1,14 @@
 #include "Physics/PhysicsTestSupport.h"
 #include "TestSupport.h"
 
+#include "Gambit/Asset/AssetManager.h"
+#include "Gambit/Core/MemoryMount.h"
+#include "Gambit/Core/VFS.h"
 #include "Gambit/ECS/Components/CoreComponents.h"
+#include "Gambit/Math/Random.h"
 #include "Gambit/Physics/PhysicsWorld.h"
 #include "Gambit/Reflection/ComponentInfo.h"
+#include "Gambit/Renderer/MeshSource.h"
 
 #include <doctest/doctest.h>
 
@@ -163,6 +168,33 @@ namespace
 		return victims;
 	}
 
+	// Points as bad exports have them: flat or thin along any axis, tiny or large, in clusters, on a grid, doubled.
+	[[nodiscard]] std::vector<glm::vec3> MakePoints(Random& random)
+	{
+		glm::vec3 size;
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			size[axis] = std::pow(10.0f, random.RangeFloat(-4.5f, 2.5f));
+		}
+		const bool grid = random.NextBool(0.3f);
+		std::vector<glm::vec3> points(4 + random.NextBounded(60));
+		for (size_t index = 0; index < points.size(); ++index)
+		{
+			if (index > 0 && random.NextBool(0.2f))
+			{
+				const glm::vec3 twin = points[random.NextBounded(static_cast<uint32_t>(index))];
+				points[index] = twin + (random.NextBool() ? size * 1.0e-6f : glm::vec3(0.0f));
+				continue;
+			}
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const float at = random.RangeFloat(-1.0f, 1.0f);
+				points[index][axis] = (grid ? std::round(at) : at) * size[axis];
+			}
+		}
+		return points;
+	}
+
 	// The first number that is not finite in any component of the world, apart from the field under attack.
 	[[nodiscard]] std::string FindBrokenNumber(World& world, UUID victim, const FieldInfo& attacked)
 	{
@@ -194,6 +226,63 @@ namespace
 		}
 		return {};
 	}
+}
+
+TEST_CASE("Physics: hulls and meshes of bad geometry become a body or a problem" * doctest::test_suite("slow"))
+{
+	const ScopedLogCapture quiet;
+	const uint32_t asserts = PhysicsWorld::GetAssertCount();
+	const auto vfs = CreateRef<VFS>();
+	REQUIRE(vfs->Mount("", CreateRef<MemoryMount>()));
+	AssetManager assets(vfs, { "Assets" }, PhysicsTestTypes());
+	PhysicsSetup setup;
+	setup.WorkerThreads = 0;
+	setup.Assets = &assets;
+	Random random(13);
+	int bodies = 0;
+	constexpr int Rounds = 400;
+	for (int round = 0; round < Rounds; ++round)
+	{
+		CAPTURE(round);
+		const std::vector<glm::vec3> points = MakePoints(random);
+		MeshData data;
+		data.Positions = points;
+		data.Indices.resize(size_t(3) * (1 + random.NextBounded(40)));
+		for (uint32_t& index : data.Indices)
+		{
+			index = random.NextBounded(static_cast<uint32_t>(points.size()));
+		}
+		data.Materials = { AssetHandle() };
+		Submesh& all = data.Submeshes.emplace_back();
+		all.IndexCount = static_cast<uint32_t>(data.Indices.size());
+		all.VertexCount = static_cast<uint32_t>(points.size());
+		REQUIRE(data.Validate());
+		const AssetHandle mesh((uint64_t(1) << 40) + static_cast<uint64_t>(round));
+		assets.RegisterBuiltinAsset(
+			mesh, AssetType::Mesh, std::format("test:{}", round), [&data] { return CreateRef<MeshSource>(data); });
+
+		PhysicsScene scene(setup);
+		scene.Floor();
+		Entity hull = scene.Add("Hull", { 0.0f, 1.0f, 0.0f });
+		hull.AddComponent<ConvexHullColliderComponent>().Points = points;
+		hull.AddComponent<RigidBodyComponent>();
+		Entity ground = scene.Add("Ground", { 1000.0f, 0.0f, 0.0f });
+		ground.AddComponent<MeshColliderComponent>().Mesh = mesh;
+		Entity ball = scene.Sphere("Ball", { 1000.0f, 0.4f, 0.0f }, 0.5f);
+		scene.Tick(10);
+
+		const size_t made = scene.Physics().GetBodyCount() - 2; // the floor and the ball
+		CHECK(made + scene.Physics().GetProblems().size() == 2);
+		bodies += static_cast<int>(made);
+		for (const Entity entity : { hull, ground, ball })
+		{
+			CHECK(std::isfinite(glm::length(Position(entity))));
+		}
+		REQUIRE(PhysicsWorld::GetAssertCount() == asserts);
+	}
+	// Both ways are taken.
+	CHECK(bodies > Rounds);
+	CHECK(bodies < 2 * Rounds);
 }
 
 TEST_CASE("Physics: a body like a needle turns the way it is pushed")

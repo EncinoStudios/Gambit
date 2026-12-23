@@ -1,33 +1,70 @@
 # T13 review
 
-## For the reviewer (orchestrator)
-Decided after trying the implementation from Lua; implement both with regression tests:
-1. **`CollideConnected`** on all joints, default false (D-108, changed). Reproduced: a door (`BoxCollider` 1 x 1.8 x 0.1 m)
-   hinged at the face of its static frame swings 5 cm and jams. The pair must collide again when the joint breaks, is removed
-   or is switched off, also in a copied world, and the filter must not depend on thread timing. Two bodies can share several
-   joints.
-2. **Forces and impulses have no cap of 1e6.** A 5 m cube weighs 125 t at the default density and needs more. Require finite
-   values; what protects Jolt is the clamp on the resulting speed.
+Verdict: **APPROVE-WITH-FIXES**. The brief is covered without stubs, and what it is about, a simulation that repeats and can
+be copied, held. But it read the whole level every tick, content that physics could not use went missing without a word to
+`sim.run` or `gambit test`, and copies could go another way than their original after long play. All fixed, together with the
+two decisions of the orchestrator (`CollideConnected`, forces without a limit).
 
-Points to settle with evidence:
-1. **Copies**: continue copied worlds under stress (joints that break after the copy, sleepers woken after it, bodies created
-   and destroyed on both sides, characters on moving platforms, touching sensors, a copy of a copy, a copy taken between two
-   phases or inside a system) and compare every tick. Is the hash enough, or can hidden state differ for long unnoticed?
-2. **Truth of components (D-100)**: edits of each field at runtime, by Lua, by commands, by re-parenting, by scaling a parent,
-   on sleeping bodies; edits in the same tick as forces; an entity disabled and enabled again. Does write-back into a parented,
-   rotated and scaled hierarchy drift over 10 000 ticks, and does rounding ever make the engine see its own write as an edit?
-3. **Threads and lifetimes**: run the physics tests with ThreadSanitizer and AddressSanitizer (Clang, scratch build directory,
-   delete it afterwards). Many worlds at once, worlds destroyed in any order, no global state left behind.
-4. **Hostile content**: every collider, joint and character field with NaN (from files, too), infinities, zero, negative and
-   huge values, degenerate hulls and meshes. No assert, crash or NaN in a component. Does the author **see** the report in
-   `sim.run` and in `gambit test`, or does it disappear in a log? A body the author asked for that does not exist is close to
-   data loss (D-097): decide and say why.
-5. **Characters**: steps, slopes, ceilings, moving and rotating platforms, pushing and being pushed, two characters, low walls,
-   sticking to downward stairs, jumping off a platform. T27 (parkour) will build on it: is anything missing that Lua
-   cannot add?
-6. **Events and queries** against D-102, D-103, D-106 and D-107, for compound bodies, sensors, statics turned dynamic, and
-   the order across thread counts.
-7. **Cost**: profile the 1000 boxes scene. How much is Jolt, how much is ours (gathering, comparing, write-back)? A world with
-   10 000 static colliders and nothing moving should cost close to nothing per tick.
-8. **Later tasks**: T14 (attached bodies, bone colliders), T20 (collider gizmos and play mode), T23, T28 (cards 0.3 mm
-   thick: is that size possible?), T29 (hundreds of glued chunks created in one tick).
+Evidence: each fix has a regression test that was seen to fail without it, or a mutation of the fixed line that the tests
+caught. New: `PhysicsStressTests`, `PhysicsHostileTests`, `PhysicsTruthTests`. Commits `T13 review: ...`; log in `T13-notes.md`.
+
+## Fixed
+
+| Area | Problem | Fix |
+|---|---|---|
+| Joints | Jointed bodies collided, so a door jammed in its frame. | `CollideConnected`, default false (D-108). |
+| Joints | A body could be glued to one other only. | Joints of child entities belong to the body above them (D-112). |
+| Joints | With `CollisionSteps` above 1 only the load of the last step counted: an impulse never broke a joint. | The highest load of all steps. |
+| Forces | Capped at 1e6, too little for a 5 m cube. | No cap; the change of speed is limited (D-111). |
+| Reports | A collider of no size, a joint without its other end or a full capacity was only a line in the log. | Warnings of `sim.run`, failure of `gambit test` (D-113). |
+| Copies | Jolt's search trees depend on their history, and had a say in who wakes up and where a stuck character goes. | `ExactBroadPhase` judges by the bodies' own bounds, in a fixed order. |
+| Bodies | A dynamic body that can only be kinematic was replaced every tick; a velocity given to a kinematic body in the tick of a `Transform` edit was lost; a tilted entity tilted its character. | Fixed in the body sync. |
+| Bodies | A needle-like body got a negative moment of inertia from rounding and turned against a push. | Such a tensor is conditioned; exact ones stay as they are. |
+| Characters | On ground too steep to stand on they crept down at a constant 0.65 m/s. | They slide like anything without friction. |
+| Characters | No jump in the tick in which one crouched. | The ground is kept when the capsule changes. |
+| Cost | 10 000 static colliders cost 13 ms per tick with nothing moving. | `BodySources` describes only what changed: 0.4 ms. |
+| Tests | An assertion of Jolt that failed was only logged, and hostile tests hid the log. | The test executable fails. |
+| Stubs | The language server reported correct scripts that use `Get`. | `type.weakNilCheck` in `.luarc.json`. |
+
+## The eight points
+
+1. **Copies.** 900 random games of 400 ticks (joints that break, sleepers woken, bodies made and destroyed, characters on
+   platforms, sensors), each in a world, copies, copies of copies and a fresh copy of every tick: equal hashes at every tick.
+   Hidden state could differ unnoticed until something touched it; that was the history of the search trees, and is gone.
+   Contact events and their order are part of the hash. `World::Copy` refuses to run inside a tick.
+2. **Truth of components.** Every field changed on a sleeping body gives what it gives when set at the start. Below two
+   rotated and scaled parents a body is within 0.1 mm of a free one after 10 000 ticks: the simulation goes on from its own
+   pose, so nothing adds up, and it never takes its own write for an edit. Handing a sleeping body to another parent can
+   wake it by rounding; it stays where it is.
+3. **Threads and lifetimes.** Address, leak and undefined-behaviour sanitizers: nothing in the engine or in Jolt.
+   ThreadSanitizer: only the owner field of `JPH::Mutex`, read without the lock by its own debug assertion. Worlds on four
+   threads at once and worlds destroyed in any order are tests now.
+4. **Hostile content.** 14 values in every number of every component, from the start and while running, and 20 000 broken
+   hulls and meshes: no crash, assertion or number that is not finite. A scene file with a number that is too large or no
+   number is refused with file and field. A body that cannot be made fails a test, because a missing wall is lost content
+   (D-113). Out-of-range numbers that still make sense are clamped without a word (D-105); negative sizes count as positive.
+5. **Characters.** All cases of the list are tests. One thing could not be done in Lua: ignoring gravity, for climbing and
+   flying. That is `GravityFactor` now (D-114). A character does not keep the speed of a platform that it leaves.
+6. **Events and queries.** As decided, also for compounds, for bodies whose type or sensor flag changes while they touch, and
+   for any number of threads.
+7. **Cost** (Release, 4 cores). 1000 moving boxes: 3 ms, of which Jolt 60 %, write-back 25 %, events 10 %, reading 4 %;
+   0.4 ms asleep. 10 000 still colliders: 0.4 ms.
+8. **Later tasks.** T14: a kinematic body that follows a bone by its `Transform` pushes and carries. T20: `Sync` matches bodies
+   to an edited scene without a step and without changing a component (tested), so picking and outlines work outside play
+   mode. T23 attaches physics as the other hosts do. T28: real cards are too thin, and stacks need more collision steps;
+   what to do was measured (D-115). T29: 216 chunks with 540 joints are made and broken within 10 ms.
+
+## Considered and left as it is
+
+- Each physics world has its own threads and 16 MB of scratch memory. Rollback that keeps many copies should share them.
+- An unknown key in an options table (`{ Ignor = player }`) is an error when it runs, but the language server is silent.
+- D-100 to D-110 are right as they stand; nothing speaks against one of them.
+
+## Outside the task
+
+- `mikktspace.c:1667` shifts a 32-bit number by 32 (undefined behaviour in vendored code, reached by tangent generation).
+
+## Open decisions
+
+- `DistanceJoint` has no spring. Dragging a chip or a crate with the mouse (T28) wants one; a kinematic body that carries
+  works without. Add `Frequency` and `Damping` with T28, or now?

@@ -2,6 +2,7 @@
 
 #include "Gambit/Renderer/ModelUtils.h"
 
+#include "Gambit/Animation/Components/AnimationComponents.h"
 #include "Gambit/ECS/World.h"
 
 namespace Gambit::ModelUtils
@@ -95,6 +96,36 @@ namespace Gambit::ModelUtils
 			const Result<void> attached = world.SetParent(entity, nodeParent);
 			GB_CORE_VERIFY(
 				attached.HasValue(), "a new model entity cannot be attached: {}", attached.GetError().Message);
+		}
+
+		// The animation components, which refer to entities (D-116).
+		const auto entityOfAnimator = [&](int32_t animator) {
+			const int32_t node = model.GetAnimators()[static_cast<size_t>(animator)].Node;
+			return node >= 0 ? entities[static_cast<size_t>(node)] : root;
+		};
+		for (size_t index = 0; index < model.GetAnimators().size(); ++index)
+		{
+			const ModelAnimator& source = model.GetAnimators()[index];
+			AnimatorComponent animator;
+			animator.Skeleton = source.Skeleton;
+			animator.Clips = source.Clips;
+			animator.Layers.emplace_back().Name = "Base";
+			entityOfAnimator(static_cast<int32_t>(index)).AddComponent<AnimatorComponent>(std::move(animator));
+		}
+		for (size_t index = 0; index < nodes.size(); ++index)
+		{
+			const ModelNode& node = nodes[index];
+			if (node.Skin >= 0)
+			{
+				entities[index].AddComponent<SkinnedMeshComponent>(entityOfAnimator(node.Skin).GetUUID());
+			}
+			if (!node.AttachJoint.empty())
+			{
+				BoneAttachmentComponent attachment;
+				attachment.Animator = entityOfAnimator(node.AttachAnimator).GetUUID();
+				attachment.Joint = node.AttachJoint;
+				entities[index].AddComponent<BoneAttachmentComponent>(std::move(attachment));
+			}
 		}
 		return root;
 	}

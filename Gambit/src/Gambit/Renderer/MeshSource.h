@@ -6,6 +6,7 @@
 #include "Gambit/Math/Math.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,17 @@ namespace Gambit
 		uint32_t VertexCount = 0;
 		uint32_t MaterialSlot = 0; // index into MeshData::Materials
 		AABB Bounds;               // of the submesh's vertices (MeshUtils::ComputeBounds)
+	};
+
+	// What binds a mesh to a skeleton (D-116). MeshData::Joints are indices of the skeleton's joints.
+	struct MeshSkin
+	{
+		AssetHandle Skeleton;
+		// Mesh space to joint space, per joint of the skeleton (the identity for joints the skin does not use).
+		std::vector<glm::mat4> InverseBind;
+		// Per joint, the box in mesh space of the vertices the joint moves (empty for joints that move none): the
+		// bounds of a posed mesh are the union of these boxes under the pose (D-120). Computed by MeshSource.
+		std::vector<AABB> JointBounds;
 	};
 
 	// The CPU data of a triangle mesh, for the code that builds meshes (importers, MeshFactory, tools). Every vertex
@@ -45,6 +57,7 @@ namespace Gambit
 		std::vector<AssetHandle> Materials; // the default material of each slot (null: the default material)
 		AABB Bounds;
 		BoundingSphere Sphere;
+		std::optional<MeshSkin> Skin; // skinned meshes: then Joints and Weights are present
 
 		[[nodiscard]] size_t GetVertexCount() const noexcept { return Positions.size(); }
 		// Checks the invariants above: stream sizes, index count a multiple of three, indices inside their submesh's
@@ -64,7 +77,7 @@ namespace Gambit
 		explicit MeshSource(MeshData data);
 
 		[[nodiscard]] AssetType GetType() const noexcept override { return StaticType; }
-		// The default materials of the slots.
+		// The default materials of the slots and the skeleton of a skinned mesh.
 		[[nodiscard]] std::vector<AssetHandle> GetDependencies() const override;
 
 		[[nodiscard]] const MeshData& GetData() const noexcept { return m_Data; }

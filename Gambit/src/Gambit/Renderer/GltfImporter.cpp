@@ -4,6 +4,7 @@
 
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Renderer/Internal/GltfRig.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshUtils.h"
 #include "Gambit/Renderer/Model.h"
@@ -203,17 +204,33 @@ namespace Gambit
 				CollectTextureUses();
 				m_TextureKeys = MakeKeys("Texture", CollectTextureNames());
 				ImportMaterials();
-				if (Result<void> meshes = ImportMeshes(); !meshes)
+				Internal::GltfRig rig(m_Context, m_Data, ImportNodes());
+				if (Result<void> built = rig.Build(); !built)
 				{
-					return meshes.GetError();
+					return built.GetError();
 				}
-				std::vector<ModelNode> nodes = ImportNodes();
+				Result<std::vector<AssetHandle>> meshOfNode = ImportMeshes(rig);
+				if (!meshOfNode)
+				{
+					return meshOfNode.GetError();
+				}
+				Result<Internal::RigLayout> layout = rig.BuildLayout(*meshOfNode);
+				if (!layout)
+				{
+					return layout.GetError();
+				}
 				std::vector<SubAssetRef> subAssets;
-				for (std::vector<SubAssetRef>* list : { &m_Textures, &m_Materials, &m_Meshes })
+				for (const std::vector<SubAssetRef>* list :
+				     { &m_Textures, &m_Materials, &m_Meshes, &layout->Skeletons, &layout->Clips })
 				{
 					subAssets.insert(subAssets.end(), list->begin(), list->end());
 				}
-				return Ref<Asset>(CreateRef<Model>(std::move(nodes), std::move(subAssets)));
+				if (m_ExtraInfluences)
+				{
+					Warn("only the four largest joint influences of a vertex are imported");
+				}
+				return Ref<Asset>(
+					CreateRef<Model>(std::move(layout->Nodes), std::move(subAssets), std::move(layout->Animators)));
 			}
 
 		private:
@@ -221,10 +238,6 @@ namespace Gambit
 
 			void ReportIgnoredFeatures()
 			{
-				if (m_Data.skins_count != 0 || m_Data.animations_count != 0)
-				{
-					Warn("skins and animations are not imported yet");
-				}
 				const bool morphTargets =
 					std::ranges::any_of(std::span(m_Data.meshes, m_Data.meshes_count), [](const cgltf_mesh& mesh) {
 						return std::ranges::any_of(
@@ -564,7 +577,9 @@ namespace Gambit
 
 			// ---- Meshes ----
 
-			Result<void> ImportMeshes()
+			// Every mesh of the file, one sub-asset per skin it is drawn with (D-116; one without a skin for meshes
+			// that no skin uses), and the mesh each scene node draws.
+			Result<std::vector<AssetHandle>> ImportMeshes(const Internal::GltfRig& rig)
 			{
 				std::vector<std::string> names;
 				for (size_t index = 0; index < m_Data.meshes_count; ++index)
@@ -572,7 +587,8 @@ namespace Gambit
 					names.emplace_back(NameOf(m_Data.meshes[index].name));
 				}
 				const std::vector<std::string> keys = MakeKeys("Mesh", names);
-				m_MeshHandles.resize(m_Data.meshes_count);
+				const std::vector<Internal::SceneNode>& scene = rig.GetScene();
+				std::vector<AssetHandle> meshOfNode(scene.size());
 				for (size_t index = 0; index < m_Data.meshes_count; ++index)
 				{
 					Result<std::optional<MeshData>> mesh = ConvertMesh(m_Data.meshes[index], index);
@@ -584,10 +600,94 @@ namespace Gambit
 					{
 						continue;
 					}
-					const AssetHandle handle = m_Context.SubAssets.Acquire(keys[index], AssetType::Mesh);
-					m_MeshHandles[index] = handle;
-					m_Meshes.push_back({ handle, CreateRef<MeshSource>(std::move(**mesh)) });
+					std::vector<const cgltf_skin*> skins; // distinct, in node order
+					for (const Internal::SceneNode& node : scene)
+					{
+						if (node.Gltf->mesh == &m_Data.meshes[index] && rig.FindSkin(node.Gltf->skin) != nullptr
+						    && std::ranges::find(skins, node.Gltf->skin) == skins.end())
+						{
+							skins.push_back(node.Gltf->skin);
+						}
+					}
+					if (!skins.empty() && (*mesh)->Joints.empty())
+					{
+						Warn(std::format("mesh {} has a skin but no joints and weights; it is not skinned", index));
+						skins.clear();
+					}
+					std::vector<AssetHandle> variants;
+					for (size_t variant = 0; variant < std::max<size_t>(skins.size(), 1); ++variant)
+					{
+						MeshData data = **mesh;
+						std::string key = keys[index];
+						if (!skins.empty())
+						{
+							if (Result<void> bound = BindSkin(data, *rig.FindSkin(skins[variant]), index); !bound)
+							{
+								return Error::Format("mesh {}: {}", index, bound.GetError().Message);
+							}
+							if (variant > 0)
+							{
+								key = std::format("{} (Skin {})", key, cgltf_skin_index(&m_Data, skins[variant]));
+							}
+						}
+						if (Result<void> valid = data.Validate(); !valid)
+						{
+							return Error::Format("mesh {}: {}", index, valid.GetError().Message);
+						}
+						const AssetHandle handle = m_Context.SubAssets.Acquire(key, AssetType::Mesh);
+						variants.push_back(handle);
+						m_Meshes.push_back({ handle, CreateRef<MeshSource>(std::move(data)) });
+					}
+					for (size_t node = 0; node < scene.size(); ++node)
+					{
+						if (scene[node].Gltf->mesh != &m_Data.meshes[index])
+						{
+							continue;
+						}
+						// Without a skin of its own a node draws the mesh rigidly: any variant will do.
+						const auto found = std::ranges::find(skins, scene[node].Gltf->skin);
+						meshOfNode[node] =
+							variants[found != skins.end() ? static_cast<size_t>(found - skins.begin()) : 0];
+					}
 				}
+				return meshOfNode;
+			}
+
+			// Turns the glTF skin joint indices of `mesh` into those of the skeleton.
+			Result<void> BindSkin(MeshData& mesh, const Internal::SkinBinding& skin, size_t meshIndex)
+			{
+				bool unweighted = false;
+				for (size_t vertex = 0; vertex < mesh.Joints.size(); ++vertex)
+				{
+					glm::u16vec4& joints = mesh.Joints[vertex];
+					glm::vec4& weights = mesh.Weights[vertex];
+					if (weights == glm::vec4(0.0f))
+					{
+						unweighted = true;
+						joints = glm::u16vec4(0);
+						weights.x = 1.0f;
+					}
+					for (int i = 0; i < 4; ++i)
+					{
+						if (weights[i] == 0.0f)
+						{
+							joints[i] = 0;
+						}
+						if (joints[i] >= skin.Joints.size())
+						{
+							return Error::Format(
+								"a vertex refers to joint {} of a skin with {}", joints[i], skin.Joints.size());
+						}
+						joints[i] = skin.Joints[joints[i]];
+					}
+				}
+				if (unweighted)
+				{
+					Warn(std::format(
+						"mesh {} has vertices without skin weights; they follow the first joint of the skin",
+						meshIndex));
+				}
+				mesh.Skin = MeshSkin{ skin.Skeleton, skin.InverseBind, {} };
 				return {};
 			}
 
@@ -626,10 +726,6 @@ namespace Gambit
 				{
 					Warn(std::format("mesh {} has no triangles; it is not imported", meshIndex));
 					return std::optional<MeshData>();
-				}
-				if (Result<void> valid = mesh.Validate(); !valid)
-				{
-					return valid.GetError();
 				}
 				return std::optional<MeshData>(std::move(mesh));
 			}
@@ -728,6 +824,8 @@ namespace Gambit
 				}
 
 				MeshData mesh;
+				std::map<cgltf_int, std::vector<glm::u16vec4>> jointSets;
+				std::map<cgltf_int, std::vector<glm::vec4>> weightSets;
 				for (size_t index = 0; index < primitive.attributes_count; ++index)
 				{
 					const cgltf_attribute& attribute = primitive.attributes[index];
@@ -762,20 +860,11 @@ namespace Gambit
 							}
 							break;
 						case cgltf_attribute_type_joints:
-							if (attribute.index == 0)
-							{
-								read = ReadJoints(accessor, vertexCount, what, mesh.Joints);
-							}
-							else
-							{
-								m_ExtraInfluences = true;
-							}
+							read = ReadJoints(accessor, vertexCount, what, jointSets[attribute.index]);
 							break;
 						case cgltf_attribute_type_weights:
-							if (attribute.index == 0)
-							{
-								read = Assign(mesh.Weights, ReadFloats<glm::vec4, 4>(accessor, vertexCount, what));
-							}
+							read = Assign(
+								weightSets[attribute.index], ReadFloats<glm::vec4, 4>(accessor, vertexCount, what));
 							break;
 						case cgltf_attribute_type_invalid:
 						case cgltf_attribute_type_custom:
@@ -787,19 +876,9 @@ namespace Gambit
 						return read.GetError();
 					}
 				}
-				if (mesh.Joints.empty() != mesh.Weights.empty())
+				if (Result<void> gathered = GatherInfluences(mesh, vertexCount, jointSets, weightSets); !gathered)
 				{
-					mesh.Joints.clear();
-					mesh.Weights.clear();
-					Warn("a primitive has joints without weights (or the reverse); its skinning data is dropped");
-				}
-				for (glm::vec4& weights : mesh.Weights)
-				{
-					const float sum = weights.x + weights.y + weights.z + weights.w;
-					if (sum > 0.0f)
-					{
-						weights /= sum;
-					}
+					return gathered.GetError();
 				}
 
 				std::vector<uint32_t> indices;
@@ -861,6 +940,81 @@ namespace Gambit
 					}
 				}
 				return std::optional<MeshData>(std::move(mesh));
+			}
+
+			// The four largest influences of each vertex from all JOINTS_n / WEIGHTS_n sets (a joint named twice counts
+			// once, with the sum), normalized (D-116). A vertex without any keeps zero weights (BindSkin).
+			Result<void> GatherInfluences(
+				MeshData& mesh, size_t vertexCount, const std::map<cgltf_int, std::vector<glm::u16vec4>>& jointSets,
+				const std::map<cgltf_int, std::vector<glm::vec4>>& weightSets)
+			{
+				std::vector<cgltf_int> sets;
+				for (const auto& [set, joints] : jointSets)
+				{
+					if (weightSets.contains(set))
+					{
+						sets.push_back(set);
+					}
+				}
+				if (sets.size() != jointSets.size() || sets.size() != weightSets.size())
+				{
+					Warn("a primitive has joints without weights (or the reverse); they are ignored");
+				}
+				if (sets.empty())
+				{
+					return {};
+				}
+				mesh.Joints.assign(vertexCount, glm::u16vec4(0));
+				mesh.Weights.assign(vertexCount, glm::vec4(0.0f));
+				std::vector<std::pair<uint16_t, float>> influences;
+				for (size_t vertex = 0; vertex < vertexCount; ++vertex)
+				{
+					influences.clear();
+					for (const cgltf_int set : sets)
+					{
+						for (int i = 0; i < 4; ++i)
+						{
+							const float weight = weightSets.at(set)[vertex][i];
+							if (!(weight >= 0.0f) || !std::isfinite(weight))
+							{
+								return Error("a skin weight is negative or not finite");
+							}
+							if (weight == 0.0f)
+							{
+								continue;
+							}
+							const uint16_t joint = jointSets.at(set)[vertex][i];
+							const auto same = std::ranges::find(influences, joint, &std::pair<uint16_t, float>::first);
+							if (same != influences.end())
+							{
+								same->second += weight;
+							}
+							else
+							{
+								influences.emplace_back(joint, weight);
+							}
+						}
+					}
+					std::ranges::stable_sort(influences, [](const auto& a, const auto& b) {
+						return a.second != b.second ? a.second > b.second : a.first < b.first;
+					});
+					if (influences.size() > 4)
+					{
+						m_ExtraInfluences = true;
+						influences.resize(4);
+					}
+					float sum = 0.0f;
+					for (const auto& [joint, weight] : influences)
+					{
+						sum += weight;
+					}
+					for (size_t i = 0; i < influences.size(); ++i)
+					{
+						mesh.Joints[vertex][static_cast<int>(i)] = influences[i].first;
+						mesh.Weights[vertex][static_cast<int>(i)] = influences[i].second / sum;
+					}
+				}
+				return {};
 			}
 
 			template<typename T>
@@ -925,12 +1079,8 @@ namespace Gambit
 
 			// ---- Nodes ----
 
-			std::vector<ModelNode> ImportNodes()
+			std::vector<Internal::SceneNode> ImportNodes()
 			{
-				if (m_ExtraInfluences)
-				{
-					Warn("only the first four joint influences per vertex are imported");
-				}
 				std::vector<const cgltf_node*> roots;
 				const cgltf_scene* scene =
 					m_Data.scene != nullptr ? m_Data.scene : (m_Data.scenes_count != 0 ? &m_Data.scenes[0] : nullptr);
@@ -949,7 +1099,7 @@ namespace Gambit
 					}
 				}
 
-				std::vector<ModelNode> nodes;
+				std::vector<Internal::SceneNode> nodes;
 				// Depth first, children in order: hierarchy pre-order.
 				std::vector<std::pair<const cgltf_node*, int32_t>> pending;
 				for (auto root = roots.rbegin(); root != roots.rend(); ++root)
@@ -960,24 +1110,12 @@ namespace Gambit
 				{
 					const auto [gltfNode, parent] = pending.back();
 					pending.pop_back();
-					const auto index = static_cast<uint32_t>(nodes.size());
-					nodes.push_back(ConvertNode(*gltfNode));
-					ModelNode& node = nodes.back();
-					node.Parent = parent;
-					const glm::mat4 local = ComposeTransform(node.Translation, node.Rotation, node.Scale);
-					if (parent >= 0)
-					{
-						ModelNode& parentNode = nodes[static_cast<size_t>(parent)];
-						parentNode.Children.push_back(index);
-						node.ModelTransform = parentNode.ModelTransform * local;
-					}
-					else
-					{
-						node.ModelTransform = local;
-					}
+					const auto index = static_cast<int32_t>(nodes.size());
+					nodes.push_back({ gltfNode, ConvertNode(*gltfNode) });
+					nodes.back().Node.Parent = parent;
 					for (size_t child = gltfNode->children_count; child-- > 0;)
 					{
-						pending.emplace_back(gltfNode->children[child], static_cast<int32_t>(index));
+						pending.emplace_back(gltfNode->children[child], index);
 					}
 				}
 				return nodes;
@@ -1008,10 +1146,6 @@ namespace Gambit
 					node.Rotation = glm::normalize(glm::quat(
 						gltfNode.rotation[3], gltfNode.rotation[0], gltfNode.rotation[1], gltfNode.rotation[2]));
 					node.Scale = glm::make_vec3(gltfNode.scale);
-				}
-				if (gltfNode.mesh != nullptr)
-				{
-					node.Mesh = m_MeshHandles[cgltf_mesh_index(&m_Data, gltfNode.mesh)];
 				}
 				if (gltfNode.camera != nullptr)
 				{
@@ -1081,7 +1215,6 @@ namespace Gambit
 			std::map<size_t, std::optional<Image>> m_Images;
 			std::map<std::pair<size_t, bool>, AssetHandle> m_TextureHandles;
 			std::vector<AssetHandle> m_MaterialHandles;
-			std::vector<AssetHandle> m_MeshHandles;
 			std::vector<SubAssetRef> m_Textures;
 			std::vector<SubAssetRef> m_Materials;
 			std::vector<SubAssetRef> m_Meshes;

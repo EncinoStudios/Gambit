@@ -4,9 +4,23 @@
 
 namespace Gambit
 {
-	Model::Model(std::vector<ModelNode> nodes, std::vector<SubAssetRef> subAssets)
-		: m_Nodes(std::move(nodes)), m_SubAssets(std::move(subAssets))
+	Model::Model(std::vector<ModelNode> nodes, std::vector<SubAssetRef> subAssets, std::vector<ModelAnimator> animators)
+		: m_Nodes(std::move(nodes)), m_SubAssets(std::move(subAssets)), m_Animators(std::move(animators))
 	{
+		const auto isAnimator = [this](int32_t animator) {
+			return animator >= 0 && static_cast<size_t>(animator) < m_Animators.size();
+		};
+		for (const ModelAnimator& animator : m_Animators)
+		{
+			GB_CORE_VERIFY(
+				animator.Node >= -1 && animator.Node < static_cast<int32_t>(m_Nodes.size()),
+				"a model's animator is at a node that does not exist");
+		}
+		for (const ModelNode& node : m_Nodes)
+		{
+			GB_CORE_VERIFY(node.Skin == -1 || isAnimator(node.Skin), "a model node names no animator");
+			GB_CORE_VERIFY(node.AttachJoint.empty() || isAnimator(node.AttachAnimator), "a holder names no animator");
+		}
 		for (size_t index = 0; index < m_Nodes.size(); ++index)
 		{
 			const ModelNode& node = m_Nodes[index];

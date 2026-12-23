@@ -77,6 +77,8 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	CHECK(
 		names
 		== std::vector<std::string>{ "AllTypes",
+	                                 "Animator",
+	                                 "BoneAttachment",
 	                                 "BoxCollider",
 	                                 "Camera",
 	                                 "CapsuleCollider",
@@ -97,11 +99,13 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "MeshRenderer",
 	                                 "PlayerTag",
 	                                 "PointLight",
+	                                 "Pose",
 	                                 "PostProcess",
 	                                 "PrefabInstance",
 	                                 "Relationship",
 	                                 "RenderSettings",
 	                                 "RigidBody",
+	                                 "SkinnedMesh",
 	                                 "SphereCollider",
 	                                 "SpotLight",
 	                                 "Structs",

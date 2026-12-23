@@ -26,6 +26,22 @@ namespace Gambit
 		std::optional<DirectionalLightComponent> DirectionalLight;
 		std::optional<PointLightComponent> PointLight;
 		std::optional<SpotLightComponent> SpotLight;
+		// A skinned mesh (D-116): the index in Model::GetAnimators() of the animator whose space its vertices are in
+		// (the node's own transform does not move them); -1 for everything else.
+		int32_t Skin = -1;
+		// A holder of what hangs at a joint (joints are no entities): it follows the joint AttachJoint of the skeleton
+		// of animator AttachAnimator. Empty for all other nodes. Its transform is the joint's rest pose.
+		std::string AttachJoint;
+		int32_t AttachAnimator = -1;
+	};
+
+	// An entity of the model that gets an Animator (D-116): the one a skeleton's joints are relative to, or the model's
+	// root for clips that move entities outside every skeleton.
+	struct ModelAnimator
+	{
+		int32_t Node = -1;              // index in Model::GetNodes(); -1: the root entity above the nodes
+		AssetHandle Skeleton;           // null without joints
+		std::vector<AssetHandle> Clips; // the clips that move this animator's joints or entities
 	};
 
 	// A model asset (a glTF file, D-038): the node hierarchy of its scene with its meshes, materials and textures as
@@ -38,12 +54,15 @@ namespace Gambit
 
 		// `nodes` are in hierarchy pre-order (a parent before its children) with consistent Parent and Children
 		// indices; `subAssets` holds every mesh, material and texture of the model (verified).
-		Model(std::vector<ModelNode> nodes, std::vector<SubAssetRef> subAssets);
+		Model(
+			std::vector<ModelNode> nodes, std::vector<SubAssetRef> subAssets,
+			std::vector<ModelAnimator> animators = {});
 
 		[[nodiscard]] AssetType GetType() const noexcept override { return StaticType; }
 		[[nodiscard]] std::vector<SubAssetRef> GetSubAssets() const override { return m_SubAssets; }
 
 		[[nodiscard]] const std::vector<ModelNode>& GetNodes() const noexcept { return m_Nodes; }
+		[[nodiscard]] const std::vector<ModelAnimator>& GetAnimators() const noexcept { return m_Animators; }
 		// The indices of the root nodes, in order.
 		[[nodiscard]] const std::vector<uint32_t>& GetRoots() const noexcept { return m_Roots; }
 		// The handles of the sub-assets of one type, in the order the model lists them.
@@ -53,5 +72,6 @@ namespace Gambit
 		std::vector<ModelNode> m_Nodes;
 		std::vector<uint32_t> m_Roots;
 		std::vector<SubAssetRef> m_SubAssets;
+		std::vector<ModelAnimator> m_Animators;
 	};
 }

@@ -1,5 +1,6 @@
 #include "gbpch.h"
 
+#include "Gambit/Animation/Components/AnimationComponents.h"
 #include "Gambit/Asset/Components/AssetComponents.h"
 #include "Gambit/ECS/Components/CoreComponents.h"
 #include "Gambit/Physics/Components/PhysicsComponents.h"
@@ -20,5 +21,6 @@ namespace Gambit
 		RegisterProjectTypes(registry);
 		RegisterRendererTypes(registry);
 		RegisterPhysicsTypes(registry);
+		RegisterAnimationTypes(registry);
 	}
 }

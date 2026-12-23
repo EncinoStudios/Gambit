@@ -2572,6 +2572,26 @@ local Util = require("Util.Math")
 The engine's components with the fields scripts read and write (`entity:Get(name)`).
 Projects add their own with `Component`.
 
+### Animator
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Skeleton` | AssetHandle (Skeleton) | `"0x0000000000000000"` |  |
+| `Clips` | AssetHandle (AnimationClip)[] | `[]` |  |
+| `Layers` | AnimationLayer[] | `[]` |  |
+| `RootMotion` | Enum (Ignore, Extract, ApplyToTransform) | `"Ignore"` |  |
+| `RootMotionJoint` | String | `""` |  |
+
+### BoneAttachment
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Animator` | Entity | `"0x0000000000000000"` |  |
+| `Joint` | String | `""` |  |
+| `Translation` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
+| `Scale` | Vec3 | `[1.0,1.0,1.0]` |  |
+
 ### BoxCollider
 
 | Field | Type | Default | Description |
@@ -2752,6 +2772,17 @@ No fields.
 | `ShadowSoftness` | Float | `0.02` | PCF: the filter radius in world units |
 | `SourceRadius` | Float | `0.05` | PCSS: the size of the light's source in world units |
 
+### Pose
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Skeleton` | AssetHandle (Skeleton) | `"0x0000000000000000"` |  |
+| `Translations` | Vec3[] | `[]` |  |
+| `Rotations` | Quat[] | `[]` |  |
+| `Scales` | Vec3[] | `[]` |  |
+| `RootMotionTranslation` | Vec3 | `[0.0,0.0,0.0]` |  |
+| `RootMotionRotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
+
 ### PostProcess
 
 | Field | Type | Default | Description |
@@ -2811,6 +2842,12 @@ No fields.
 | `Layer` | String | `"Default"` | A layer of Physics.Layers |
 | `LinearVelocity` | Vec3 | `[0.0,0.0,0.0]` |  |
 | `AngularVelocity` | Vec3 | `[0.0,0.0,0.0]` |  |
+
+### SkinnedMesh
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Animator` | Entity | `"0x0000000000000000"` |  |
 
 ### SphereCollider
 

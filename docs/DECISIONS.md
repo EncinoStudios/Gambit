@@ -740,3 +740,11 @@ pose and gives it as `RootMotionDelta` for gameplay (a character controller must
 history and no motion vectors, so a frame depends on nothing but its scene (golden tests, screenshots by agents), and it
 works with the depth prepass and ambient occlusion as they are. MSAA would multiply the cost of both, TAA would blur
 and depend on earlier frames. Pixel-perfect 2D views switch it off. Task T32.
+
+**D-122 How glTF skins become skeletons (T14).** A skeleton holds the joints of one or more skins (skins that share joints
+or an anchor are one), closed over the nodes between a joint and the anchor, parents first. The anchor is the lowest node
+above all of them that is neither a joint nor animated: the imported animator entity. Because skins of one skeleton may
+bind the same joint differently, the inverse bind matrices are stored with each skinned mesh (the skeleton keeps those of
+its first skin), and a mesh drawn with two skins is imported once per skin. Nodes below a joint (props, rigid meshes) hang
+under a generated entity that follows the joint with `BoneAttachment`. Clip events come from the animation's
+`extras.Events` and from the sidecar `<model>.ganim`.

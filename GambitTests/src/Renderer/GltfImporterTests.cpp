@@ -606,18 +606,16 @@ TEST_CASE("Renderer: glTF features the importer leaves out are warned about once
 	const AssetHandle handle = project.Assets.GetHandle("Assets/Warnings.gltf");
 	const Ref<Model> model = project.Assets.GetAsset<Model>(handle);
 	REQUIRE(model != nullptr);
-	for (const char* warning :
-	     { "skins and animations are not imported yet", "morph targets are not imported yet",
-	       "EXT_mesh_gpu_instancing is not supported", "the rotation of KHR_texture_transform is ignored",
-	       "samples a texture with TEXCOORD_1; every texture uses TEXCOORD_0",
-	       "texture 1 has no PNG or JPEG image (KTX2 and WebP are not supported)",
-	       "only the first four joint influences per vertex are imported" })
+	for (const char* warning : { "morph targets are not imported yet", "EXT_mesh_gpu_instancing is not supported",
+	                             "the rotation of KHR_texture_transform is ignored",
+	                             "samples a texture with TEXCOORD_1; every texture uses TEXCOORD_0",
+	                             "texture 1 has no PNG or JPEG image (KTX2 and WebP are not supported)" })
 	{
 		CAPTURE(warning);
 		CHECK(CountWarnings(log, warning) == 1);
 	}
 
-	// What is imported: the first joint set, the base mesh, and the materials with their documented fallbacks.
+	// What is imported: the skinned mesh, the base mesh, and the materials with their documented fallbacks.
 	const std::map<std::string, AssetHandle> subAssets = GetSubAssetHandles(project.Assets, handle);
 	const Ref<MeshSource> mesh = project.Assets.GetAsset<MeshSource>(subAssets.at("Mesh/Skinned"));
 	REQUIRE(mesh != nullptr);

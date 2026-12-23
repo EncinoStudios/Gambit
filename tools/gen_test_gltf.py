@@ -15,6 +15,10 @@ Everything is computed here (geometry, textures), so the files are reproducible 
   and two materials (alpha mask, emissive with KHR_materials_emissive_strength and alpha blend), a points-only mesh,
   node matrices, an unnamed node, spot and directional lights and an orthographic camera.
 - Embedded.gltf: buffers and image as base64 data URIs, two meshes with the same name.
+- Rig.glb + Rig.ganim (T14): a skinned humanoid of 21 joints (children listed before parents in the skin) under an
+  Armature node, a rigid Torch in the right hand, a Spinner node, and the clips walk (root motion, events in extras),
+  idle (cubic splines, a node channel), wave (one arm, normalized short rotations, event in the sidecar), turn (root
+  motion with yaw) and bow (for additive layers).
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ NEAREST, LINEAR, LINEAR_MIPMAP_LINEAR = 9728, 9729, 9987
 REPEAT, CLAMP_TO_EDGE = 10497, 33071
 
 COMPONENT_FORMATS = {BYTE: "b", UNSIGNED_BYTE: "B", SHORT: "h", UNSIGNED_SHORT: "H", UNSIGNED_INT: "I", FLOAT: "f"}
-TYPE_SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+TYPE_SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
 
 def encode_png(width: int, height: int, rows: list[bytes], channels: int) -> bytes:
@@ -336,6 +340,275 @@ def shapes(output: Path) -> None:
     gltf["scene"] = 0
 
     document.finish(None)
+    write_glb(document, output / "Shapes.glb")
+
+
+# ---- The skinned test rig (T14) ----
+
+# Joints in parent-first order: name, parent, position in the space of the armature in the rest pose (a T-pose facing
+# +Z, Y up, meters).
+RIG_JOINTS = [
+    ("Hips", None, (0.0, 1.0, 0.0)), ("Spine", "Hips", (0.0, 1.15, 0.0)), ("Chest", "Spine", (0.0, 1.3, 0.0)),
+    ("Neck", "Chest", (0.0, 1.55, 0.0)), ("Head", "Neck", (0.0, 1.65, 0.0)),
+    ("Shoulder.L", "Chest", (0.08, 1.45, 0.0)), ("UpperArm.L", "Shoulder.L", (0.2, 1.45, 0.0)),
+    ("LowerArm.L", "UpperArm.L", (0.48, 1.45, 0.0)), ("Hand.L", "LowerArm.L", (0.74, 1.45, 0.0)),
+    ("Shoulder.R", "Chest", (-0.08, 1.45, 0.0)), ("UpperArm.R", "Shoulder.R", (-0.2, 1.45, 0.0)),
+    ("LowerArm.R", "UpperArm.R", (-0.48, 1.45, 0.0)), ("Hand.R", "LowerArm.R", (-0.74, 1.45, 0.0)),
+    ("UpperLeg.L", "Hips", (0.1, 0.95, 0.0)), ("LowerLeg.L", "UpperLeg.L", (0.1, 0.52, 0.0)),
+    ("Foot.L", "LowerLeg.L", (0.1, 0.09, 0.0)), ("Toe.L", "Foot.L", (0.1, 0.04, 0.13)),
+    ("UpperLeg.R", "Hips", (-0.1, 0.95, 0.0)), ("LowerLeg.R", "UpperLeg.R", (-0.1, 0.52, 0.0)),
+    ("Foot.R", "LowerLeg.R", (-0.1, 0.09, 0.0)), ("Toe.R", "Foot.R", (-0.1, 0.04, 0.13)),
+]
+
+# The boxes of the body: joint, where the box ends, half thickness, material (0 skin, 1 cloth).
+RIG_SEGMENTS = [
+    ("Hips", (0.0, 1.15, 0.0), 0.12, 1), ("Spine", (0.0, 1.3, 0.0), 0.11, 1), ("Chest", (0.0, 1.55, 0.0), 0.13, 1),
+    ("Neck", (0.0, 1.65, 0.0), 0.04, 0), ("Head", (0.0, 1.85, 0.0), 0.09, 0),
+    ("Shoulder.L", (0.2, 1.45, 0.0), 0.05, 1), ("UpperArm.L", (0.48, 1.45, 0.0), 0.05, 1),
+    ("LowerArm.L", (0.74, 1.45, 0.0), 0.04, 0), ("Hand.L", (0.86, 1.45, 0.0), 0.04, 0),
+    ("Shoulder.R", (-0.2, 1.45, 0.0), 0.05, 1), ("UpperArm.R", (-0.48, 1.45, 0.0), 0.05, 1),
+    ("LowerArm.R", (-0.74, 1.45, 0.0), 0.04, 0), ("Hand.R", (-0.86, 1.45, 0.0), 0.04, 0),
+    ("UpperLeg.L", (0.1, 0.52, 0.0), 0.07, 1), ("LowerLeg.L", (0.1, 0.09, 0.0), 0.055, 1),
+    ("Foot.L", (0.1, 0.04, 0.13), 0.045, 0), ("Toe.L", (0.1, 0.04, 0.2), 0.035, 0),
+    ("UpperLeg.R", (-0.1, 0.52, 0.0), 0.07, 1), ("LowerLeg.R", (-0.1, 0.09, 0.0), 0.055, 1),
+    ("Foot.R", (-0.1, 0.04, 0.13), 0.045, 0), ("Toe.R", (-0.1, 0.04, 0.2), 0.035, 0),
+]
+
+
+def quaternion(axis: tuple, degrees: float) -> list[float]:
+    """x, y, z, w of a rotation about a unit axis."""
+    half = math.radians(degrees) / 2.0
+    return [axis[0] * math.sin(half), axis[1] * math.sin(half), axis[2] * math.sin(half), math.cos(half)]
+
+
+def quaternion_multiply(a: list, b: list) -> list[float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]
+
+
+def subtract(a: tuple, b: tuple) -> list[float]:
+    return [a[i] - b[i] for i in range(3)]
+
+
+def cross(a: list, b: list) -> list[float]:
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def normalized(a: list) -> list[float]:
+    length = math.sqrt(sum(c * c for c in a))
+    return [c / length for c in a]
+
+
+def segment_geometry(start: tuple, end: tuple, half: float, rings: int) -> tuple[list, list, list, list]:
+    """A box from start to end with `rings` rings of quads along it: positions, normals, indices and, per vertex, how
+    far along the segment it is (0 at start, 1 at end)."""
+    axis = subtract(end, start)
+    forward = normalized(axis)
+    helper = [0.0, 0.0, 1.0] if abs(forward[2]) < 0.9 else [0.0, 1.0, 0.0]
+    side = normalized(cross(helper, forward))
+    up = cross(forward, side)
+    corners = [[-side[i] - up[i] for i in range(3)], [side[i] - up[i] for i in range(3)],
+               [side[i] + up[i] for i in range(3)], [-side[i] + up[i] for i in range(3)]]
+    positions, normals, indices, along = [], [], [], []
+
+    def point(t: float, corner: list) -> list[float]:
+        return [start[i] + axis[i] * t + corner[i] * half for i in range(3)]
+
+    def quad_of(points: list, normal: list, ts: list) -> None:
+        base = len(positions)
+        positions.extend(points)
+        normals.extend([normal] * 4)
+        along.extend(ts)
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3])
+
+    for face in range(4):
+        a, b = corners[face], corners[(face + 1) % 4]
+        normal = normalized([a[i] + b[i] for i in range(3)])
+        for ring in range(rings):
+            t0, t1 = ring / rings, (ring + 1) / rings
+            quad_of([point(t0, a), point(t0, b), point(t1, b), point(t1, a)], normal, [t0, t0, t1, t1])
+    quad_of([point(0.0, corners[i]) for i in (0, 3, 2, 1)], [-c for c in forward], [0.0] * 4)
+    quad_of([point(1.0, corners[i]) for i in (0, 1, 2, 3)], forward, [1.0] * 4)
+    return positions, normals, indices, along
+
+
+def sample_times(duration: float, keys: int) -> list[float]:
+    return [duration * k / (keys - 1) for k in range(keys)]
+
+
+def rig(output: Path) -> None:
+    document = Document()
+    gltf = document.json
+    names = [name for name, _, _ in RIG_JOINTS]
+    world = {name: position for name, _, position in RIG_JOINTS}
+    parent_of = {name: parent for name, parent, _ in RIG_JOINTS}
+    # The skin lists its joints children first, as some exporters do; node indices follow RIG_JOINTS.
+    skin_order = list(reversed(names))
+    armature, body, torch, spinner = len(names), len(names) + 1, len(names) + 2, len(names) + 3
+
+    for name, parent, position in RIG_JOINTS:
+        base = world[parent] if parent else (0.0, 0.0, 0.0)
+        node = {"name": name, "translation": subtract(position, base)}
+        children = [names.index(child) for child, child_parent, _ in RIG_JOINTS if child_parent == name]
+        if name == "Hand.R":
+            children.append(torch)
+        if children:
+            node["children"] = children
+        document.add("nodes", node)
+
+    # The skinned body: one primitive per material. A vertex near the start of a segment shares its weight with the
+    # parent joint, half each at the start itself.
+    primitives = []
+    for material in (0, 1):
+        positions, normals, indices, joints, weights = [], [], [], [], []
+        for joint, end, half, segment_material in RIG_SEGMENTS:
+            if segment_material != material:
+                continue
+            points, point_normals, triangles, along = segment_geometry(world[joint], end, half, 4)
+            base = len(positions)
+            indices += [base + index for index in triangles]
+            positions += points
+            normals += point_normals
+            for t in along:
+                parent = parent_of[joint]
+                share = 0.0 if parent is None else max(0.0, 0.5 * (1.0 - t / 0.5))
+                parent_byte = int(share * 255.0 + 0.5)
+                if parent_byte == 0:
+                    joints.append([skin_order.index(joint), 0, 0, 0])
+                    weights.append([255, 0, 0, 0])
+                else:
+                    joints.append([skin_order.index(joint), skin_order.index(parent), 0, 0])
+                    weights.append([255 - parent_byte, parent_byte, 0, 0])
+        attributes = {
+            "POSITION": document.accessor(flatten(positions), FLOAT, "VEC3", bounds=True),
+            "NORMAL": document.accessor(flatten(normals), FLOAT, "VEC3"),
+            "JOINTS_0": document.accessor(flatten(joints), UNSIGNED_BYTE, "VEC4"),
+            "WEIGHTS_0": document.accessor(flatten(weights), UNSIGNED_BYTE, "VEC4", normalized=True),
+        }
+        primitives.append({"attributes": attributes, "material": material,
+                           "indices": document.accessor(indices, UNSIGNED_SHORT, "SCALAR",
+                                                        target=ELEMENT_ARRAY_BUFFER)})
+    document.add("meshes", {"name": "Body", "primitives": primitives})
+
+    positions, normals, uvs, indices = cube_geometry()
+    document.add("meshes", {"name": "Torch", "primitives": [{
+        "attributes": {"POSITION": document.accessor(flatten(positions), FLOAT, "VEC3", bounds=True),
+                       "NORMAL": document.accessor(flatten(normals), FLOAT, "VEC3")},
+        "indices": document.accessor(indices, UNSIGNED_SHORT, "SCALAR", target=ELEMENT_ARRAY_BUFFER),
+        "material": 0}]})
+
+    inverse_bind = []
+    for name in skin_order:
+        x, y, z = world[name]
+        inverse_bind += [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x, -y, -z, 1.0]
+    document.add("skins", {"name": "Humanoid", "joints": [names.index(name) for name in skin_order],
+                           "inverseBindMatrices": document.accessor(inverse_bind, FLOAT, "MAT4", target=None)})
+
+    document.add("materials", {"name": "Skin", "pbrMetallicRoughness": {
+        "baseColorFactor": [0.8, 0.55, 0.4, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
+    document.add("materials", {"name": "Cloth", "pbrMetallicRoughness": {
+        "baseColorFactor": [0.1, 0.25, 0.7, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.9}})
+
+    document.add("nodes", {"name": "Armature", "children": [names.index("Hips"), body, spinner]})
+    document.add("nodes", {"name": "Body", "mesh": 0, "skin": 0})
+    document.add("nodes", {"name": "Torch", "mesh": 1, "translation": [-0.1, 0.0, 0.0], "scale": [0.05, 0.25, 0.05]})
+    document.add("nodes", {"name": "Spinner", "mesh": 1, "translation": [0.0, 2.1, 0.0], "scale": [0.2, 0.05, 0.05]})
+    gltf["scenes"] = [{"nodes": [armature]}]
+    gltf["scene"] = 0
+
+    # ---- Clips ----
+
+    def rest(name: str) -> list[float]:
+        parent = parent_of[name]
+        return subtract(world[name], world[parent] if parent else (0.0, 0.0, 0.0))
+
+    def animation(name: str, extras: dict | None = None) -> tuple[dict, list]:
+        item = {"name": name, "samplers": [], "channels": []}
+        if extras is not None:
+            item["extras"] = extras
+        times_of: dict = {}
+
+        def channel(node: int, path: str, times: list, values: list, mode: str = "LINEAR",
+                    component: int = FLOAT) -> None:
+            key = tuple(times)
+            if key not in times_of:
+                times_of[key] = document.accessor(times, FLOAT, "SCALAR", bounds=True, target=None)
+            kind = "VEC4" if path == "rotation" else "VEC3"
+            data = flatten(values)
+            if component == SHORT:
+                data = [int(math.floor(v * 32767.0 + 0.5)) for v in data]
+            sampler = {"input": times_of[key], "interpolation": mode,
+                       "output": document.accessor(data, component, kind, normalized=component != FLOAT, target=None)}
+            item["samplers"].append(sampler)
+            item["channels"].append({"sampler": len(item["samplers"]) - 1, "target": {"node": node, "path": path}})
+
+        document.add("animations", item)
+        return item, channel
+
+    x_axis, y_axis, z_axis = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+
+    def arm_down(side: int, swing: float) -> list[float]:
+        # From the T-pose: down to the side (about Z), then swung about X.
+        return quaternion_multiply(quaternion(x_axis, swing), quaternion(z_axis, -80.0 * side))
+
+    # walk: one second per cycle, 1.2 m forward (+Z), root motion in the hips.
+    times = sample_times(1.0, 17)
+    _, channel = animation("walk", {"Events": [{"Time": 0.25, "Name": "FootstepL"},
+                                                {"Time": 0.75, "Name": "FootstepR"}]})
+    phase = [2.0 * math.pi * t for t in times]
+    channel(names.index("Hips"), "translation", times,
+            [[0.0, 1.0 + 0.03 * math.sin(2.0 * p), 1.2 * t] for t, p in zip(times, phase)])
+    for side, suffix in ((1, "L"), (-1, "R")):
+        channel(names.index("UpperLeg." + suffix), "rotation", times,
+                [quaternion(x_axis, -30.0 * side * math.sin(p)) for p in phase])
+        channel(names.index("LowerLeg." + suffix), "rotation", times,
+                [quaternion(x_axis, 25.0 * (1.0 - math.cos(p + (0.0 if side > 0 else math.pi)))) for p in phase])
+        channel(names.index("UpperArm." + suffix), "rotation", times,
+                [arm_down(side, 25.0 * side * math.sin(p)) for p in phase])
+
+    # idle: two seconds of breathing with cubic splines, and the spinner above the head turns once.
+    times = sample_times(2.0, 5)
+    _, channel = animation("idle")
+    zero = [0.0, 0.0, 0.0, 0.0]
+    channel(names.index("Chest"), "rotation", times,
+            [v for t in times for v in (zero, quaternion(x_axis, 3.0 * math.sin(math.pi * t)), zero)], "CUBICSPLINE")
+    channel(names.index("Head"), "translation", times,
+            [v for t in times for v in ([0.0, 0.0, 0.0], [0.0, 0.1 + 0.01 * math.sin(math.pi * t), 0.0],
+                                        [0.0, 0.0, 0.0])], "CUBICSPLINE")
+    for side, suffix in ((1, "L"), (-1, "R")):
+        channel(names.index("UpperArm." + suffix), "rotation", [0.0], [arm_down(side, 0.0)])
+    channel(spinner, "rotation", times, [quaternion(y_axis, 180.0 * t) for t in times])
+
+    # wave: the right arm only, rotations as normalized shorts; its event is in Rig.ganim.
+    times = sample_times(1.0, 9)
+    _, channel = animation("wave")
+    channel(names.index("UpperArm.R"), "rotation", times, [quaternion(z_axis, -30.0)] * len(times), component=SHORT)
+    channel(names.index("LowerArm.R"), "rotation", times,
+            [quaternion(z_axis, -60.0 - 30.0 * math.sin(4.0 * math.pi * t)) for t in times], component=SHORT)
+    channel(names.index("Hand.R"), "rotation", times,
+            [quaternion(z_axis, -15.0 * math.sin(4.0 * math.pi * t)) for t in times], component=SHORT)
+
+    # turn: one second, 1 m forward along +Z while turning 90 degrees to the left.
+    times = sample_times(1.0, 5)
+    _, channel = animation("turn")
+    channel(names.index("Hips"), "translation", times, [[0.0, 1.0, t] for t in times])
+    channel(names.index("Hips"), "rotation", times, [quaternion(y_axis, 90.0 * t) for t in times])
+
+    # bow: an additive clip (relative to its first frame): the spine bends 20 degrees and returns.
+    times = sample_times(1.0, 3)
+    _, channel = animation("bow")
+    channel(names.index("Spine"), "rotation", times,
+            [quaternion(x_axis, 0.0), quaternion(x_axis, 20.0), quaternion(x_axis, 0.0)])
+
+    document.finish(None)
+    write_glb(document, output / "Rig.glb")
+    sidecar = {"Clips": {"wave": {"Events": [{"Time": 0.5, "Name": "WavePeak"}]}}}
+    (output / "Rig.ganim").write_text(json.dumps(sidecar, indent=2) + "\n", newline="\n")
+
+
+def write_glb(document: Document, path: Path) -> None:
     content = document.text().encode("utf-8")
     while len(content) % 4 != 0:
         content += b" "
@@ -343,7 +616,7 @@ def shapes(output: Path) -> None:
     glb = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(content) + 8 + len(binary))
     glb += struct.pack("<II", len(content), 0x4E4F534A) + content
     glb += struct.pack("<II", len(binary), 0x004E4942) + binary
-    (output / "Shapes.glb").write_bytes(glb)
+    path.write_bytes(glb)
 
 
 def embedded(output: Path) -> None:
@@ -379,6 +652,7 @@ def main() -> int:
     textured_cube(arguments.output)
     shapes(arguments.output)
     embedded(arguments.output)
+    rig(arguments.output)
     print(f"gen_test_gltf: wrote the test models to {arguments.output}")
     return 0
 

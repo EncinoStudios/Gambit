@@ -80,7 +80,11 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	CHECK(
 		names
 		== std::vector<std::string>{ "AmbientOcclusionSettings",
+	                                 "AnimationFade",
+	                                 "AnimationLayer",
 	                                 "AxisFlags",
+	                                 "BoneMask",
+	                                 "BoneWeight",
 	                                 "CollisionEnter",
 	                                 "CollisionExit",
 	                                 "CollisionStay",
@@ -99,8 +103,8 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	                                 "TextureImportSettings",
 	                                 "TriggerEnter",
 	                                 "TriggerExit" });
-	CHECK(registry.GetStructs()[15] == layer.get());
-	CHECK(registry.GetStructs()[16] == stats.get());
+	CHECK(registry.GetStructs()[19] == layer.get());
+	CHECK(registry.GetStructs()[20] == stats.get());
 
 	CHECK(stats->GetName() == "TestStats");
 	REQUIRE(stats->GetFields().size() == 3);
@@ -152,7 +156,7 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	TypeRegistry other;
 	RegisterEngineTypes(other);
 	CHECK(other.FindStruct("TestStats") == nullptr);
-	CHECK(other.GetStructs().size() == 18);
+	CHECK(other.GetStructs().size() == 22);
 }
 
 TEST_CASE("Reflection: struct fields are read and written through FieldValue")

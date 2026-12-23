@@ -1,0 +1,66 @@
+#include "gbpch.h"
+
+#include "Gambit/Animation/Components/AnimationComponents.h"
+#include "Gambit/Reflection/TypeRegistry.h"
+
+namespace Gambit
+{
+	void RegisterAnimationTypes(TypeRegistry& registry)
+	{
+		registry.RegisterEnum<AnimationBlendMode>("AnimationBlendMode")
+			.Value("Override", AnimationBlendMode::Override)
+			.Value("Additive", AnimationBlendMode::Additive);
+		registry.RegisterEnum<RootMotionMode>("RootMotionMode")
+			.Value("Ignore", RootMotionMode::Ignore)
+			.Value("Extract", RootMotionMode::Extract)
+			.Value("ApplyToTransform", RootMotionMode::ApplyToTransform);
+
+		registry.RegisterStruct<BoneWeight>("BoneWeight")
+			.Field("Joint", &BoneWeight::Joint)
+			.Field("Weight", &BoneWeight::Weight, Attr::Range{ 0.0, 1.0 });
+		registry.RegisterStruct<BoneMask>("BoneMask")
+			.Field("Include", &BoneMask::Include)
+			.Field("Exclude", &BoneMask::Exclude)
+			.Field("Weights", &BoneMask::Weights);
+		registry.RegisterStruct<AnimationFade>("AnimationFade")
+			.Field("TargetClip", &AnimationFade::TargetClip, Attr::AssetType{ "AnimationClip" })
+			.Field("Time", &AnimationFade::Time)
+			.Field("Speed", &AnimationFade::Speed)
+			.Field("Loop", &AnimationFade::Loop)
+			.Field("Duration", &AnimationFade::Duration, Attr::Tooltip{ "Seconds; 0: no crossfade" })
+			.Field("Elapsed", &AnimationFade::Elapsed);
+		registry.RegisterStruct<AnimationLayer>("AnimationLayer")
+			.Field("Name", &AnimationLayer::Name)
+			.Field("Clip", &AnimationLayer::Clip, Attr::AssetType{ "AnimationClip" })
+			.Field("Time", &AnimationLayer::Time)
+			.Field("Speed", &AnimationLayer::Speed)
+			.Field("Weight", &AnimationLayer::Weight, Attr::Range{ 0.0, 1.0 })
+			.Field("BlendMode", &AnimationLayer::BlendMode)
+			.Field("Mask", &AnimationLayer::Mask)
+			.Field("Loop", &AnimationLayer::Loop)
+			.Field("Playing", &AnimationLayer::Playing)
+			.Field("Fade", &AnimationLayer::Fade);
+
+		registry.RegisterComponent<AnimatorComponent>("Animator")
+			.Field("Skeleton", &AnimatorComponent::Skeleton, Attr::AssetType{ "Skeleton" })
+			.Field("Clips", &AnimatorComponent::Clips, Attr::AssetType{ "AnimationClip" })
+			.Field("Layers", &AnimatorComponent::Layers)
+			.Field("RootMotion", &AnimatorComponent::RootMotion)
+			.Field("RootMotionJoint", &AnimatorComponent::RootMotionJoint);
+		registry.RegisterComponent<PoseComponent>("Pose", ComponentFlags::EditorVisible | ComponentFlags::Removable)
+			.Field("Skeleton", &PoseComponent::Skeleton, Attr::AssetType{ "Skeleton" }, Attr::ReadOnly{})
+			.Field("Translations", &PoseComponent::Translations, Attr::ReadOnly{})
+			.Field("Rotations", &PoseComponent::Rotations, Attr::ReadOnly{})
+			.Field("Scales", &PoseComponent::Scales, Attr::ReadOnly{})
+			.Field("RootMotionTranslation", &PoseComponent::RootMotionTranslation, Attr::ReadOnly{})
+			.Field("RootMotionRotation", &PoseComponent::RootMotionRotation, Attr::ReadOnly{});
+		registry.RegisterComponent<SkinnedMeshComponent>("SkinnedMesh")
+			.Field("Animator", &SkinnedMeshComponent::Animator);
+		registry.RegisterComponent<BoneAttachmentComponent>("BoneAttachment")
+			.Field("Animator", &BoneAttachmentComponent::Animator)
+			.Field("Joint", &BoneAttachmentComponent::Joint)
+			.Field("Translation", &BoneAttachmentComponent::Translation)
+			.Field("Rotation", &BoneAttachmentComponent::Rotation)
+			.Field("Scale", &BoneAttachmentComponent::Scale);
+	}
+}

@@ -49,6 +49,46 @@ namespace Gambit
 		{
 			return Error("joints and weights come together");
 		}
+		if (Skin.has_value())
+		{
+			if (Joints.empty() || Skin->InverseBind.empty())
+			{
+				return Error("a skinned mesh needs joints, weights and inverse bind matrices");
+			}
+			for (const glm::u16vec4& joints : Joints)
+			{
+				for (int i = 0; i < 4; ++i)
+				{
+					if (joints[i] >= Skin->InverseBind.size())
+					{
+						return Error::Format("a vertex refers to joint {} of {}", joints[i], Skin->InverseBind.size());
+					}
+				}
+			}
+			for (const glm::vec4& weights : Weights)
+			{
+				for (int i = 0; i < 4; ++i)
+				{
+					if (!(weights[i] >= 0.0f) || !std::isfinite(weights[i]))
+					{
+						return Error("a skin weight is negative or not finite");
+					}
+				}
+			}
+			for (const glm::mat4& matrix : Skin->InverseBind)
+			{
+				for (int column = 0; column < 4; ++column)
+				{
+					for (int row = 0; row < 4; ++row)
+					{
+						if (!std::isfinite(matrix[column][row]))
+						{
+							return Error("an inverse bind matrix is not finite");
+						}
+					}
+				}
+			}
+		}
 		if (Indices.size() % 3 != 0)
 		{
 			return Error::Format("{} indices are not whole triangles", Indices.size());
@@ -98,6 +138,21 @@ namespace Gambit
 		GB_CORE_VERIFY(valid.HasValue(), "invalid mesh data: {}", valid.GetError().Message);
 		// Computed here rather than trusted: empty bounds from a builder that forgot them would cull the mesh forever.
 		MeshUtils::ComputeBounds(m_Data);
+		if (m_Data.Skin.has_value())
+		{
+			std::vector<AABB>& bounds = m_Data.Skin->JointBounds;
+			bounds.assign(m_Data.Skin->InverseBind.size(), AABB{});
+			for (size_t vertex = 0; vertex < m_Data.Positions.size(); ++vertex)
+			{
+				for (int i = 0; i < 4; ++i)
+				{
+					if (m_Data.Weights[vertex][i] > 0.0f)
+					{
+						bounds[m_Data.Joints[vertex][i]].Expand(m_Data.Positions[vertex]);
+					}
+				}
+			}
+		}
 	}
 
 	std::vector<AssetHandle> MeshSource::GetDependencies() const
@@ -109,6 +164,10 @@ namespace Gambit
 			{
 				handles.insert(handle);
 			}
+		}
+		if (m_Data.Skin.has_value() && m_Data.Skin->Skeleton.IsValid())
+		{
+			handles.insert(m_Data.Skin->Skeleton);
 		}
 		return { handles.begin(), handles.end() };
 	}

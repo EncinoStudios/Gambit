@@ -531,7 +531,8 @@ namespace Gambit
 		return m_LogBuffer != nullptr ? m_LogBuffer : Log::GetRingBuffer();
 	}
 
-	Result<Scope<World>> EditorContext::CreateSimulationWorld(const World& scene, std::optional<uint64_t> seed) const
+	Result<Scope<World>> EditorContext::CreateSimulationWorld(
+		const World& scene, std::optional<uint64_t> seed, const ScriptAttachOptions& scripts) const
 	{
 		Scope<World> world = World::Copy(scene);
 		// Before any system exists: a loaded scene, too, is started before its systems are created (D-020).
@@ -542,9 +543,9 @@ namespace Gambit
 		}
 		if (m_Project != nullptr)
 		{
-			if (Result<void> scripts = AttachProjectScripts(*m_Project, *world); !scripts)
+			if (Result<void> attached = AttachProjectScripts(*m_Project, *world, scripts); !attached)
 			{
-				return scripts.GetError();
+				return attached.GetError();
 			}
 		}
 		if (m_SimulationSetup)
@@ -557,8 +558,8 @@ namespace Gambit
 		return world;
 	}
 
-	Result<Scope<World>>
-	EditorContext::CreateSimulationWorldFromFile(std::string_view path, std::optional<uint64_t> seed) const
+	Result<Scope<World>> EditorContext::CreateSimulationWorldFromFile(
+		std::string_view path, std::optional<uint64_t> seed, const ScriptAttachOptions& scripts) const
 	{
 		if (m_Project == nullptr)
 		{
@@ -571,7 +572,7 @@ namespace Gambit
 		{
 			return loaded.GetError();
 		}
-		return CreateSimulationWorld(scene, seed);
+		return CreateSimulationWorld(scene, seed, scripts);
 	}
 
 	PlayState EditorContext::GetPlayState() const

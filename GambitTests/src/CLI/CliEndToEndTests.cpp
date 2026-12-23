@@ -324,3 +324,43 @@ TEST_CASE("CLI: scenes with script components round-trip through gambit" * docte
 	CHECK(file.find("\"Spin\"") != std::string::npos);
 	CHECK(file.find("\"Label\": \"front\"") != std::string::npos);
 }
+
+TEST_CASE("CLI: gambit test runs the project's tests, writes JUnit XML and exits by the outcome")
+{
+	const Tool tool;
+	const std::string project = tool.ProjectDirectory().generic_string();
+	REQUIRE(
+		tool.Execute({ "project", "new", "--directory", project, "--name", "Tetris", "--template", "Empty" }).ExitCode()
+		== 0);
+	const std::filesystem::path tests = tool.ProjectDirectory() / "Tests";
+	std::filesystem::create_directories(tests);
+	const auto write = [&](const char* name, const char* text) {
+		std::ofstream stream(tests / name, std::ios::binary);
+		stream << text;
+		REQUIRE(stream.good());
+	};
+	write("A.lua", "Test(\"good\", { Run = function(t) t:Tick(1) end })\n");
+
+	const Run passed = tool.Execute({ "test", "--project", project, "--verify-determinism" });
+	INFO(passed.Process.Output, passed.Process.Errors);
+	CHECK(passed.ExitCode() == 0);
+	CHECK(passed.Process.Output.starts_with("1 tests: 1 passed, 0 failed, 0 errors, 0 skipped in "));
+	CHECK(passed.Process.Errors.empty());
+
+	write("B.lua", "Test(\"bad\", { Run = function(t) error(\"broken\") end })\n");
+	const std::filesystem::path junit = tool.Directory.GetPath() / "results.xml";
+	const Run failed = tool.Execute({ "test", "--project", project, "--junit", junit.generic_string() });
+	CHECK(failed.ExitCode() == 1);
+	CHECK(failed.Process.Output.find("ERROR bad: Tests/B.lua:1: broken") != std::string::npos);
+	CHECK(failed.Process.Errors.empty());
+	std::ifstream stream(junit, std::ios::binary);
+	const std::string xml{ std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>() };
+	CHECK(xml.find("tests=\"2\" failures=\"0\" errors=\"1\"") != std::string::npos);
+
+	const Run json = tool.Execute({ "test", "--project", project, "--filter=good", "--json" });
+	CHECK(json.Data().at("total") == 1);
+	CHECK(tool.Execute({ "test", "--project", project, "--filter", "nothing" }).ExitCode() == 1);
+	CHECK(tool.Execute({ "test", "--project", project, "--junit" }).ExitCode() == 2);
+	CHECK(tool.Execute({ "test", "--project", project, "--nonsense" }).ExitCode() == 2);
+	CHECK(tool.Call({ "test", "list" }).at("count") == 2);
+}

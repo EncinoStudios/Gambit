@@ -13,9 +13,11 @@ namespace Gambit
 	namespace
 	{
 		// The engine of `project`, without a world (schema mode) or for one.
-		Result<Ref<ScriptEngine>> CreateProjectEngine(const Project& project, TypeRegistry& types, World* world)
+		Result<Ref<ScriptEngine>>
+		CreateProjectEngine(const Project& project, TypeRegistry& types, World* world, const ScriptLimits& limits = {})
 		{
 			ScriptEngineSpecification specification;
+			specification.Limits = limits;
 			specification.Mode = world != nullptr ? ScriptMode::Simulation : ScriptMode::Schema;
 			specification.Scene = world;
 			specification.Types = &types;
@@ -80,9 +82,10 @@ namespace Gambit
 		}
 	}
 
-	Result<void> AttachProjectScripts(const Project& project, World& world)
+	Result<void> AttachProjectScripts(const Project& project, World& world, const ScriptAttachOptions& options)
 	{
-		Result<Ref<ScriptEngine>> engine = CreateProjectEngine(project, world.GetTypeRegistry(), &world);
+		Result<Ref<ScriptEngine>> engine =
+			CreateProjectEngine(project, world.GetTypeRegistry(), &world, options.Limits);
 		if (!engine)
 		{
 			return engine.GetError();
@@ -91,7 +94,27 @@ namespace Gambit
 		{
 			return loaded;
 		}
+		if (options.IncludeTests)
+		{
+			if (Result<void> loaded = (*engine)->LoadScripts(ProjectTestsDirectory); !loaded)
+			{
+				return loaded;
+			}
+		}
 		(*engine)->FinishLoading();
 		return (*engine)->AttachToWorld();
+	}
+
+	Result<Ref<ScriptEngine>>
+	DiscoverProjectTests(const Project& project, TypeRegistry& types, const ScriptLimits& limits)
+	{
+		Result<Ref<ScriptEngine>> engine = CreateProjectEngine(project, types, nullptr, limits);
+		if (engine)
+		{
+			// Every failure is logged and kept by the engine.
+			static_cast<void>((*engine)->LoadScripts());
+			static_cast<void>((*engine)->LoadScripts(ProjectTestsDirectory));
+		}
+		return engine;
 	}
 }

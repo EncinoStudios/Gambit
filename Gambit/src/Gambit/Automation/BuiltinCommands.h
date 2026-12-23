@@ -15,6 +15,7 @@ namespace Gambit
 	//   bulk.get/set/export-csv/write-csv/import-csv
 	//   sim.run, log.read
 	//   comment.add/reply/resolve/reopen/list/get/delete
+	//   test.list/run
 	// Registering twice into the same registry is a programmer error (verified).
 	void RegisterBuiltinCommands(CommandRegistry& registry);
 
@@ -30,5 +31,6 @@ namespace Gambit
 		void RegisterBulkCommands(CommandRegistry& registry);
 		void RegisterSimulationCommands(CommandRegistry& registry);
 		void RegisterCommentCommands(CommandRegistry& registry);
+		void RegisterTestCommands(CommandRegistry& registry);
 	}
 }

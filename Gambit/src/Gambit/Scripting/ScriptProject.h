@@ -6,6 +6,7 @@
 
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // How every host runs the scripts of a project (D-041): when the project opens, their component declarations are
@@ -32,8 +33,25 @@ namespace Gambit
 	// their instances are removed (TypeRegistry::UnregisterDynamicComponent).
 	void UnloadProjectScriptSchemas(TypeRegistry& types, std::span<const std::string> components);
 
+	// The project directory whose scripts only tests load (D-094). They hold tests and what only tests need; exports
+	// leave them out.
+	inline constexpr std::string_view ProjectTestsDirectory = "Tests";
+
+	struct ScriptAttachOptions
+	{
+		bool IncludeTests = false; // load the scripts of ProjectTestsDirectory too, after the project's scripts
+		ScriptLimits Limits;
+	};
+
 	// Gives `world` a script engine with every script of the project and adds its systems (AttachToWorld). Fails when a
 	// script fails to load or a system cannot be added. The engine reads the project's files and assets: the world
 	// must not outlive the project.
-	[[nodiscard]] Result<void> AttachProjectScripts(const Project& project, World& world);
+	[[nodiscard]] Result<void>
+	AttachProjectScripts(const Project& project, World& world, const ScriptAttachOptions& options = {});
+
+	// Loads the project's scripts and those of its Tests directory in schema mode, which registers the components they
+	// declare in `types` and records the tests. Every script is attempted: the engine's GetErrors says which failed.
+	// Fails only when no engine can be made.
+	[[nodiscard]] Result<Ref<ScriptEngine>>
+	DiscoverProjectTests(const Project& project, TypeRegistry& types, const ScriptLimits& limits = {});
 }

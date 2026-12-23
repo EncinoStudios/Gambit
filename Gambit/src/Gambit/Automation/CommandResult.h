@@ -46,8 +46,9 @@ namespace Gambit
 	{
 		bool Ok = false;
 		CommandErrorCode Code = CommandErrorCode::Internal;
-		std::string Message;               // success: a summary line (may be empty); failure: the explanation
-		Json Data = Json::object();        // success: the payload
+		std::string Message; // success: a summary line (may be empty); failure: the explanation
+		// The payload of a success. A failure may carry one too: what a test run found (test.run).
+		Json Data = Json::object();
 		std::vector<std::string> Warnings; // problems that did not stop the command (unknown members in a loaded file)
 
 		[[nodiscard]] static CommandResult Success(Json data = Json::object(), std::string message = {});
@@ -57,7 +58,8 @@ namespace Gambit
 		FromError(const Error& error, CommandErrorCode fallback = CommandErrorCode::Failed);
 
 		// { "ok": true, "message": "...", "data": {...}, "warnings": [...] } or
-		// { "ok": false, "error": { "code": "not-found", "message": "..." } }; empty members are left out.
+		// { "ok": false, "error": { "code": "not-found", "message": "..." }, "data": {...} }; empty members of a
+		// failure are left out.
 		[[nodiscard]] Json ToJson() const;
 	};
 

@@ -98,6 +98,10 @@ namespace Gambit
 			error["code"] = std::string(ToString(Code));
 			error["message"] = Message;
 			json["error"] = std::move(error);
+			if (!Data.empty())
+			{
+				json["data"] = Data;
+			}
 		}
 		if (!Warnings.empty())
 		{

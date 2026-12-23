@@ -471,6 +471,12 @@ namespace Gambit::Cli
 			PrintUsageError(context, m_ProgramName, line.GetError().Message, nullptr);
 			return ExitUsage;
 		}
+		// `gambit test [options]`; `gambit test list` and `gambit test run` are the commands themselves.
+		if (!line->Options.Help && !line->Rest.empty() && line->Rest.front() == "test"
+		    && (line->Rest.size() == 1 || line->Rest[1].starts_with("--")))
+		{
+			return RunTests(*line, context);
+		}
 		const std::optional<ResolvedCommand> command = ResolveCommand(m_Registry, line->Rest);
 		if (!command.has_value())
 		{
@@ -554,6 +560,83 @@ namespace Gambit::Cli
 		return GetExitCode(result);
 	}
 
+	int AutomationProvider::RunTests(const SplitCommandLine& line, const CommandContext& context)
+	{
+		const CommandInfo* info = m_Registry.Find("test.run");
+		GB_CORE_VERIFY(info != nullptr, "test.run is a built-in command");
+
+		// --junit takes the file to write here; the command takes a flag and returns the document.
+		std::optional<std::string> junit;
+		std::vector<std::string> options;
+		for (size_t index = 1; index < line.Rest.size(); ++index)
+		{
+			const std::string& token = line.Rest[index];
+			if (token == "--junit" && index + 1 < line.Rest.size())
+			{
+				junit = line.Rest[++index];
+			}
+			else if (token.starts_with("--junit="))
+			{
+				junit = token.substr(8);
+			}
+			else if (token == "--junit")
+			{
+				PrintUsageError(context, m_ProgramName, "--junit needs the file to write", info);
+				return ExitUsage;
+			}
+			else
+			{
+				options.push_back(token);
+			}
+		}
+		Result<Json> arguments = ParseCommandOptions(*info, options, line.Options.ArgsJson);
+		if (!arguments)
+		{
+			PrintUsageError(context, m_ProgramName, arguments.GetError().Message, info);
+			return ExitUsage;
+		}
+		if (junit.has_value())
+		{
+			(*arguments)["junit"] = true;
+		}
+
+		EditorContext editor(m_Types);
+		std::vector<std::string> loadWarnings;
+		if (const Result<void> prepared = PrepareContext(editor, line.Options, true, false, loadWarnings); !prepared)
+		{
+			context.Err << m_ProgramName << ": " << prepared.GetError().Message << '\n';
+			return ExitFailure;
+		}
+
+		// The summary says what scripts did wrong; the log would say it a second time.
+		const LogLevel level = Log::GetCoreLogger().GetLevel();
+		Log::SetLevel(LogLevel::Critical);
+		CommandResult result = m_Registry.Execute(editor, info->Name, *arguments);
+		Log::SetLevel(level);
+
+		if (junit.has_value() && result.Data.contains("junit"))
+		{
+			const Result<void> written =
+				FileSystem::WriteText(FileSystem::FromUtf8(*junit), result.Data.at("junit").get<std::string>());
+			if (!written)
+			{
+				context.Err << m_ProgramName << ": cannot write '" << *junit << "': " << written.GetError().Message
+							<< '\n';
+				return ExitFailure;
+			}
+			result.Data.erase("junit");
+		}
+		if (line.Options.AsJson)
+		{
+			context.Out << Pretty(result.ToJson());
+		}
+		else
+		{
+			context.Out << result.Message << '\n';
+		}
+		return GetExitCode(result);
+	}
+
 	bool AutomationProvider::TryPrintHelp(std::span<const std::string> words, const CommandContext& context)
 	{
 		if (const std::optional<ResolvedCommand> command = ResolveCommand(m_Registry, words); command.has_value())
@@ -583,6 +666,12 @@ namespace Gambit::Cli
 			context.Out << "  " << std::left << std::setw(static_cast<int>(width)) << info->Name << "  "
 						<< info->Summary << '\n';
 		}
+		if (prefix == "test")
+		{
+			context.Out << "\nTo run the tests: " << m_ProgramName
+						<< " test [--project P] [--filter X] [--tag T] [--verify-determinism] [--junit out.xml] "
+						   "[--json]\n";
+		}
 		context.Out << "\nRun '" << m_ProgramName << " help <command>' for details on a command.\n";
 		return true;
 	}
@@ -608,6 +697,7 @@ namespace Gambit::Cli
 			out << "  " << std::left << std::setw(static_cast<int>(width)) << info->Name << "  " << info->Summary
 				<< '\n';
 		}
+		out << "\n`test` alone runs the project's tests (" << m_ProgramName << " help test).\n";
 		out << "\nOptions of automation commands:\n"
 			<< "  --project <dir|file.gproject>  the project (default: the one in the current directory)\n"
 			<< "  --scene <path>                 open this scene first (default: the project's start scene)\n"

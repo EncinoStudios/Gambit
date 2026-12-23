@@ -2,6 +2,7 @@
 
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
+#include "Gambit/Scripting/Bindings/TestContext.h"
 
 namespace Gambit
 {
@@ -20,5 +21,6 @@ namespace Gambit
 		Bindings::RegisterInputApi(registry);
 		Bindings::RegisterDebugApi(registry);
 		Bindings::RegisterLibraryApi(registry);
+		Bindings::RegisterTestApi(registry);
 	}
 }

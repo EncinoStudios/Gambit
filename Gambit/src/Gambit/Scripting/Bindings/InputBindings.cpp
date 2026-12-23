@@ -4,6 +4,7 @@
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
+#include "Gambit/Scripting/Bindings/InputArguments.h"
 
 // Input (D-012, D-041): Lua reads the InputFrame of the current tick through the engine's InputState, never a device,
 // so recorded input replays the same way. Action names come from the project's input mapping; a name it does not have
@@ -13,6 +14,11 @@ namespace Gambit
 {
 	namespace
 	{
+		using Bindings::CheckCode;
+		using Bindings::CheckGamepads;
+		using Bindings::CheckKey;
+		using Bindings::CheckMouseButton;
+
 		InputActionId FindAction(ScriptEngine& engine, std::string_view name)
 		{
 			const InputActionId id = engine.GetInput().Find(name);
@@ -21,43 +27,6 @@ namespace Gambit
 				ThrowScriptError("Input: there is no input action '{}'", name);
 			}
 			return id;
-		}
-
-		// The value of a Key, MouseButton, ... constant: an integer from `first` to `count` - 1.
-		template<typename E>
-		E CheckCode(const sol::object& value, std::string_view what, int64_t first, E count)
-		{
-			const std::optional<int64_t> code = ToInteger(value);
-			if (!code.has_value() || *code < first || *code >= static_cast<int64_t>(count))
-			{
-				ThrowScriptError("Input: expected a {0} constant ({0}.<name>)", what);
-			}
-			return static_cast<E>(*code);
-		}
-
-		KeyCode CheckKey(const sol::object& value)
-		{
-			return CheckCode(value, "Key", 1, KeyCode::Count);
-		}
-
-		MouseButton CheckMouseButton(const sol::object& value)
-		{
-			return CheckCode(value, "MouseButton", 0, MouseButton::Count);
-		}
-
-		// The gamepads that an optional 1-based index names: that one, or all of them.
-		std::pair<size_t, size_t> CheckGamepads(const sol::object& value)
-		{
-			if (!value.valid())
-			{
-				return { 0, MaxGamepads };
-			}
-			const std::optional<int64_t> index = ToInteger(value);
-			if (!index.has_value() || *index < 1 || *index > static_cast<int64_t>(MaxGamepads))
-			{
-				ThrowScriptError("Input: a gamepad is a number from 1 to {}, or nil for any", MaxGamepads);
-			}
-			return { static_cast<size_t>(*index - 1), static_cast<size_t>(*index) };
 		}
 
 		bool IsPadButtonDown(const InputFrame& frame, GamepadButton button, std::pair<size_t, size_t> pads)
@@ -136,29 +105,29 @@ namespace Gambit
 			};
 
 			input["IsKeyDown"] = [engine](sol::object key) {
-				return engine->GetInput().GetFrame().IsKeyDown(CheckKey(key));
+				return engine->GetInput().GetFrame().IsKeyDown(CheckKey(key, "Input.IsKeyDown"));
 			};
 			input["WasKeyPressed"] = [engine](sol::object key) {
-				const KeyCode code = CheckKey(key);
+				const KeyCode code = CheckKey(key, "Input.WasKeyPressed");
 				const InputState& state = engine->GetInput();
 				return state.GetFrame().IsKeyDown(code) && !state.GetPreviousFrame().IsKeyDown(code);
 			};
 			input["WasKeyReleased"] = [engine](sol::object key) {
-				const KeyCode code = CheckKey(key);
+				const KeyCode code = CheckKey(key, "Input.WasKeyReleased");
 				const InputState& state = engine->GetInput();
 				return !state.GetFrame().IsKeyDown(code) && state.GetPreviousFrame().IsKeyDown(code);
 			};
 
 			input["IsMouseDown"] = [engine](sol::object button) {
-				return engine->GetInput().GetFrame().IsMouseButtonDown(CheckMouseButton(button));
+				return engine->GetInput().GetFrame().IsMouseButtonDown(CheckMouseButton(button, "Input.IsMouseDown"));
 			};
 			input["WasMousePressed"] = [engine](sol::object button) {
-				const MouseButton code = CheckMouseButton(button);
+				const MouseButton code = CheckMouseButton(button, "Input.WasMousePressed");
 				const InputState& state = engine->GetInput();
 				return state.GetFrame().IsMouseButtonDown(code) && !state.GetPreviousFrame().IsMouseButtonDown(code);
 			};
 			input["WasMouseReleased"] = [engine](sol::object button) {
-				const MouseButton code = CheckMouseButton(button);
+				const MouseButton code = CheckMouseButton(button, "Input.WasMouseReleased");
 				const InputState& state = engine->GetInput();
 				return !state.GetFrame().IsMouseButtonDown(code) && state.GetPreviousFrame().IsMouseButtonDown(code);
 			};
@@ -176,34 +145,38 @@ namespace Gambit
 			};
 
 			input["IsGamepadConnected"] = [engine](sol::object gamepad) {
-				const auto [first, last] = CheckGamepads(gamepad);
+				const auto [first, last] = CheckGamepads(gamepad, "Input.IsGamepadConnected");
 				const InputFrame& frame = engine->GetInput().GetFrame();
 				return std::any_of(
 					frame.Gamepads.begin() + first, frame.Gamepads.begin() + last,
 					[](const GamepadFrame& pad) { return pad.Connected; });
 			};
 			input["IsGamepadButtonDown"] = [engine](sol::object button, sol::object gamepad) {
-				const GamepadButton code = CheckCode(button, "GamepadButton", 0, GamepadButton::Count);
-				return IsPadButtonDown(engine->GetInput().GetFrame(), code, CheckGamepads(gamepad));
+				const GamepadButton code =
+					CheckCode(button, "Input.IsGamepadButtonDown", "GamepadButton", 0, GamepadButton::Count);
+				return IsPadButtonDown(
+					engine->GetInput().GetFrame(), code, CheckGamepads(gamepad, "Input.IsGamepadButtonDown"));
 			};
 			input["WasGamepadButtonPressed"] = [engine](sol::object button, sol::object gamepad) {
-				const GamepadButton code = CheckCode(button, "GamepadButton", 0, GamepadButton::Count);
-				const auto pads = CheckGamepads(gamepad);
+				const GamepadButton code =
+					CheckCode(button, "Input.WasGamepadButtonPressed", "GamepadButton", 0, GamepadButton::Count);
+				const auto pads = CheckGamepads(gamepad, "Input.WasGamepadButtonPressed");
 				const InputState& state = engine->GetInput();
 				return IsPadButtonDown(state.GetFrame(), code, pads)
 					&& !IsPadButtonDown(state.GetPreviousFrame(), code, pads);
 			};
 			input["WasGamepadButtonReleased"] = [engine](sol::object button, sol::object gamepad) {
-				const GamepadButton code = CheckCode(button, "GamepadButton", 0, GamepadButton::Count);
-				const auto pads = CheckGamepads(gamepad);
+				const GamepadButton code =
+					CheckCode(button, "Input.WasGamepadButtonReleased", "GamepadButton", 0, GamepadButton::Count);
+				const auto pads = CheckGamepads(gamepad, "Input.WasGamepadButtonReleased");
 				const InputState& state = engine->GetInput();
 				return !IsPadButtonDown(state.GetFrame(), code, pads)
 					&& IsPadButtonDown(state.GetPreviousFrame(), code, pads);
 			};
 			// The raw axis (no dead zone: actions have those). Of several gamepads the largest magnitude counts.
 			input["GamepadAxis"] = [engine](sol::object axis, sol::object gamepad) {
-				const GamepadAxis code = CheckCode(axis, "GamepadAxis", 0, GamepadAxis::Count);
-				const auto [first, last] = CheckGamepads(gamepad);
+				const GamepadAxis code = CheckCode(axis, "Input.GamepadAxis", "GamepadAxis", 0, GamepadAxis::Count);
+				const auto [first, last] = CheckGamepads(gamepad, "Input.GamepadAxis");
 				float value = 0.0f;
 				for (size_t pad = first; pad < last; ++pad)
 				{

@@ -3,6 +3,7 @@
 #include "Scripting/ScriptTestSupport.h"
 
 #include "Gambit/Scripting/ApiRegistry.h"
+#include "Gambit/Scripting/Bindings/TestContext.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
 #include <set>
@@ -24,7 +25,7 @@ local standard = {
 	_G = true, _VERSION = true, assert = true, error = true, getmetatable = true, ipairs = true, next = true,
 	pairs = true, pcall = true, rawequal = true, rawget = true, rawlen = true, rawset = true, select = true,
 	setmetatable = true, tonumber = true, tostring = true, type = true, warn = true, xpcall = true,
-	coroutine = true, math = true, string = true, table = true, utf8 = true, MetatableOf = true,
+	coroutine = true, math = true, string = true, table = true, utf8 = true, MetatableOf = true, MakeTestContext = true,
 }
 local names = {}
 local function Add(name) names[#names + 1] = name end
@@ -55,6 +56,9 @@ for name, value in pairs(_G) do
 		end
 	end
 end
+-- What the Run function of a test receives.
+Add("TestContext")
+AddMembers("TestContext", MakeTestContext())
 -- What a StateMachine object offers.
 local machine = StateMachine.New({ Field = "State", Initial = "A", States = { A = {} } })
 for member, value in next, getmetatable(machine) do
@@ -73,6 +77,10 @@ return names
 			REQUIRE(lua_getmetatable(state, -1) != 0);
 			lua_remove(state, -2);
 			return sol::stack::pop<sol::table>(state);
+		});
+		context.GetLua().set_function("MakeTestContext", [](sol::this_state state) {
+			Bindings::PushTestContext(state, nullptr);
+			return sol::stack::pop<sol::object>(state);
 		});
 	}
 

@@ -41,6 +41,10 @@ namespace Gambit::Cli
 		[[nodiscard]] int RunBatch(std::span<const std::string> args, const CommandContext& context);
 		// `gambit commands [<prefix>] [--json]`.
 		[[nodiscard]] int RunCommands(std::span<const std::string> args, const CommandContext& context) const;
+		// `gambit test [--project P] [--filter X] [--tag T] [--verify-determinism] [--junit out.xml] [--json]`: the
+		// command test.run for people and CI systems. Prints one line per failure and a summary and writes the JUnit
+		// file. Exit codes: 0 all tests passed, 1 something failed (no matching test included), 2 usage error.
+		[[nodiscard]] int RunTests(const SplitCommandLine& line, const CommandContext& context);
 
 	private:
 		[[nodiscard]] int RunCommand(

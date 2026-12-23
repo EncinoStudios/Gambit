@@ -165,6 +165,8 @@ namespace Gambit
 		// required earlier have run already and are skipped). Every script is attempted; fails when any failed, after
 		// recording each failure.
 		[[nodiscard]] Result<void> LoadScripts();
+		// The same for another directory of the project (a project's Tests); `require` does not find modules there.
+		[[nodiscard]] Result<void> LoadScripts(std::string_view directory);
 		// Runs `source` as the script file `path` (its name in error messages). The module of a path below the scripts
 		// directory is marked as loaded.
 		[[nodiscard]] Result<void> LoadScript(std::string_view path, std::string_view source);

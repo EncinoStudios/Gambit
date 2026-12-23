@@ -192,12 +192,14 @@ namespace Gambit
 		// start"). With a project open the copy runs the project's scripts (AttachProjectScripts; a script that fails
 		// to load fails this) and must not outlive the project. What the systems do when they are created (draw random
 		// numbers, queue commands) is part of the run.
-		[[nodiscard]] Result<Scope<World>>
-		CreateSimulationWorld(const World& scene, std::optional<uint64_t> seed = std::nullopt) const;
+		[[nodiscard]] Result<Scope<World>> CreateSimulationWorld(
+			const World& scene, std::optional<uint64_t> seed = std::nullopt,
+			const ScriptAttachOptions& scripts = {}) const;
 		// The same for the scene file `path` of the project (need not be open), as it is on disk: what the runtime and
 		// the script tests start from.
-		[[nodiscard]] Result<Scope<World>>
-		CreateSimulationWorldFromFile(std::string_view path, std::optional<uint64_t> seed = std::nullopt) const;
+		[[nodiscard]] Result<Scope<World>> CreateSimulationWorldFromFile(
+			std::string_view path, std::optional<uint64_t> seed = std::nullopt,
+			const ScriptAttachOptions& scripts = {}) const;
 
 		void SetPlayController(Ref<IPlayController> controller) { m_PlayController = std::move(controller); }
 		[[nodiscard]] IPlayController* GetPlayController() const noexcept { return m_PlayController.get(); }

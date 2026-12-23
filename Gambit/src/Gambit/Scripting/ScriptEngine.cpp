@@ -43,6 +43,12 @@ namespace Gambit
 			uint32_t MemoryExemptions = 0;
 			// What the running call has done so far, in the units of ScriptLimits::InstructionsPerCall.
 			uint64_t WorkDone = 0;
+			// Whether the running call went over its budget at any point, even if the script caught the error.
+			bool BudgetExceeded = false;
+			// What every call of the state has done together.
+			uint64_t TotalWork = 0;
+			// While not 0, a call made at this depth is a call of its own with its own budget (ScopedIsolatedCalls).
+			uint32_t IsolationDepth = 0;
 			bool Frozen = false;
 			Random OwnRandom;
 			std::vector<ScriptError> Errors;
@@ -117,7 +123,10 @@ namespace Gambit
 			constexpr uint64_t Maximum = std::numeric_limits<uint64_t>::max();
 			units += std::min(std::exchange(s_UnattributedWork, 0), Maximum - units);
 			state.WorkDone += std::min(units, Maximum - state.WorkDone);
-			return state.WorkDone <= state.Specification.Limits.InstructionsPerCall;
+			state.TotalWork += std::min(units, Maximum - state.TotalWork);
+			const bool within = state.WorkDone <= state.Specification.Limits.InstructionsPerCall;
+			state.BudgetExceeded = state.BudgetExceeded || !within;
+			return within;
 		}
 
 		std::string WorkLimitMessage(const ScriptEngineState& state)
@@ -329,6 +338,7 @@ namespace Gambit
 			if (state.CallDepth++ == 0)
 			{
 				state.WorkDone = 0;
+				state.BudgetExceeded = false;
 				s_UnattributedWork = 0;
 				lua_sethook(state.Lua, &WatchdogHook, LUA_MASKCOUNT, HookInterval);
 			}
@@ -360,8 +370,17 @@ namespace Gambit
 			lua_pushnil(lua);
 			lua_setfield(lua, LUA_REGISTRYINDEX, TracebackKey);
 
+			const bool isolated = limited && state.IsolationDepth != 0 && state.CallDepth == state.IsolationDepth;
+			uint64_t outerWork = 0;
+			bool outerExceeded = false;
 			if (limited)
 			{
+				if (isolated)
+				{
+					AddWork(state, 0); // what the outer call did is its own
+					outerWork = std::exchange(state.WorkDone, 0);
+					outerExceeded = std::exchange(state.BudgetExceeded, false);
+				}
 				BeginCall(state);
 			}
 			const int status = [&] {
@@ -371,6 +390,11 @@ namespace Gambit
 			if (limited)
 			{
 				EndCall(state);
+				if (isolated)
+				{
+					state.WorkDone = outerWork;
+					state.BudgetExceeded = outerExceeded;
+				}
 			}
 			lua_remove(lua, functionIndex);
 			if (status == LUA_OK)
@@ -891,6 +915,37 @@ end
 		}
 	}
 
+	Bindings::ScopedIsolatedCalls::ScopedIsolatedCalls(ScriptEngine& engine) noexcept
+		: m_Engine(engine)
+	{
+		ScriptEngineState& state = GetState(engine.GetLuaState());
+		m_Previous = std::exchange(state.IsolationDepth, state.CallDepth);
+	}
+
+	Bindings::ScopedIsolatedCalls::~ScopedIsolatedCalls()
+	{
+		GetState(m_Engine.GetLuaState()).IsolationDepth = m_Previous;
+	}
+
+	void Bindings::AbortRunningCall(ScriptEngine& engine, lua_State* thread) noexcept
+	{
+		ScriptEngineState& state = GetState(engine.GetLuaState());
+		state.WorkDone = std::numeric_limits<uint64_t>::max();
+		state.BudgetExceeded = true;
+		TightenWatchdog(state.Lua);
+		TightenWatchdog(thread);
+	}
+
+	bool Bindings::IsCallBudgetExceeded(const ScriptEngine& engine) noexcept
+	{
+		return GetState(engine.GetLuaState()).BudgetExceeded;
+	}
+
+	uint64_t Bindings::GetTotalScriptWork(const ScriptEngine& engine) noexcept
+	{
+		return GetState(engine.GetLuaState()).TotalWork;
+	}
+
 	ScriptEngine& GetScriptEngine(lua_State* state) noexcept
 	{
 		return *GetState(state).Owner;
@@ -1029,9 +1084,13 @@ end
 
 	Result<void> ScriptEngine::LoadScripts()
 	{
+		return LoadScripts(m_State->Specification.ScriptsDirectory);
+	}
+
+	Result<void> ScriptEngine::LoadScripts(std::string_view directory)
+	{
 		ScriptEngineState& state = *m_State;
 		const VFS* files = state.Specification.Files;
-		const std::string& directory = state.Specification.ScriptsDirectory;
 		if (files == nullptr || !files->Exists(directory))
 		{
 			return {};
@@ -1052,7 +1111,9 @@ end
 				continue;
 			}
 			++scripts;
-			if (const std::optional<std::string> module = ModuleOfPath(directory, entry.Path); module.has_value())
+			if (const std::optional<std::string> module =
+			        ModuleOfPath(state.Specification.ScriptsDirectory, entry.Path);
+			    module.has_value())
 			{
 				PushLoaded(state.Lua, *module);
 				const bool loaded = !lua_isnil(state.Lua, -1);

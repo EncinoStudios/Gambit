@@ -9,6 +9,8 @@ const uint ShadowFilterPcss = 1u;
 const float GoldenAngle = 2.39996323;
 // The steepest slope that the slope-scaled bias grows with.
 const float MaxBiasSlope = 5.0;
+// The furthest that a sample is lifted off a curved surface (LiftOffSurface), times its distance from the receiver.
+const float MaxLift = 3.0;
 // The widest filter of a cascade, as a share of the map (ShadowFilterCap): the margin the maps have around the view.
 const float CascadeFilterCap = 1.0 / 32.0;
 
@@ -78,6 +80,49 @@ float GatherLit(texture2DArray maps, vec2 uv, float layer, float reference)
 	return mix(mix(lit.w, lit.z, f.x), mix(lit.x, lit.y, f.x), f.y);
 }
 
+// The point of a surface that a filter asks about. The filter reaches beyond the point's triangle, and where the mesh
+// is hollow its neighbours stand above the plane of the triangle: a filter that only followed the plane would find them
+// in the way and darken a smooth surface along the edges of its triangles.
+struct Receiver
+{
+	vec3 Position;
+	vec3 Normal;     // of the triangle, towards the viewer
+	vec3 MeshNormal; // interpolated between the vertices, on the same side
+	float Rise;      // how steeply neighbours may stand above the triangle's plane; 0 on flat and hard-edged surfaces
+	float Curvature; // how much the mesh's normal turns per unit of distance
+};
+
+// The receiver of a pixel of a mesh; `meshNormal` is interpolated between the vertices. Takes derivatives.
+Receiver MakeReceiver(vec3 position, vec3 faceNormal, vec3 meshNormal)
+{
+	Receiver receiver = Receiver(position, faceNormal, faceNormal, 0.0, 0.0);
+	vec3 normal = normalize(meshNormal);
+	vec3 turnX = dFdx(normal);
+	vec3 turnY = dFdy(normal);
+	vec3 stepX = dFdx(position);
+	vec3 stepY = dFdy(position);
+	// Half way between two triangles the mesh's normal is half way between theirs, so the other one is turned from
+	// this one by twice the angle between the two. (False without a normal, which leaves the triangle's plane.)
+	float cosine = dot(normal, faceNormal);
+	if (abs(cosine) > 1e-3)
+	{
+		receiver.MeshNormal = cosine > 0.0 ? normal : -normal;
+		receiver.Rise = 2.0 * sqrt(max(1.0 - cosine * cosine, 0.0)) / abs(cosine);
+		receiver.Curvature = sqrt(dot(turnX, turnX) / max(dot(stepX, stepX), 1e-20)
+			+ dot(turnY, turnY) / max(dot(stepY, stepY), 1e-20));
+	}
+	return receiver;
+}
+
+// How far towards the light a sample moves to be clear of the neighbouring triangles, which the maps do not tell from
+// something in the way. `offset` is the sample's distance from the receiver across the light, `along` that on the
+// receiver's plane.
+float LiftOffSurface(Receiver receiver, float offset, float along, float NoL)
+{
+	float rise = along * (receiver.Rise + 0.5 * receiver.Curvature * along);
+	return min(rise / max(NoL, 1e-3), MaxLift * offset);
+}
+
 // A point's place in a map: texture coordinates and depth.
 vec3 ProjectShadow(mat4 worldToShadow, vec3 position)
 {
@@ -91,34 +136,59 @@ bool InsideMap(vec2 uv)
 	return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
 }
 
-// How far along the light a filter's sample has to move to stay on the receiver's plane.
-float PlaneShift(vec3 offset, vec3 normal, float NoL)
+// How far along the sun's direction the planes at the receiver go up per unit along the filter's two axes: that of the
+// triangle and that of the mesh's normal. Of a plane that faces away from the sun, the other one's.
+struct SunSlopes
 {
-	// A surface that faces away from the light has no plane to follow.
+	vec2 Triangle;
+	vec2 Mesh;
+};
+
+SunSlopes FindSunSlopes(Receiver receiver, vec3 toSun, vec3 tangent, vec3 bitangent)
+{
+	float NoL = dot(receiver.Normal, toSun);
+	float meshNoL = dot(receiver.MeshNormal, toSun);
+	vec2 triangle = -vec2(dot(tangent, receiver.Normal), dot(bitangent, receiver.Normal)) / max(NoL, 1e-4);
+	vec2 mesh = -vec2(dot(tangent, receiver.MeshNormal), dot(bitangent, receiver.MeshNormal)) / max(meshNoL, 1e-4);
 	if (NoL <= 0.0)
 	{
-		return 0.0;
+		triangle = meshNoL > 0.0 ? mesh : vec2(0.0);
 	}
-	return -dot(offset, normal) / max(NoL, 1e-4);
+	if (meshNoL <= 0.0)
+	{
+		mesh = triangle;
+	}
+	return SunSlopes(triangle, mesh);
 }
 
-// The share of the sun that cascade `index` lets through to `position` on a surface with the normal `normal`.
-float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
+// How far towards the sun a filter's sample has to move to stay on the receiver's surface. It follows the plane of the
+// triangle, but not down beyond that of the mesh's normal: a triangle that the sun only grazes ends before its plane
+// leads far below the neighbours.
+float SurfaceShift(Receiver receiver, SunSlopes slopes, vec2 disk, float NoL)
+{
+	float shift = max(dot(disk, slopes.Triangle), dot(disk, slopes.Mesh));
+	float offset = length(disk);
+	return shift + LiftOffSurface(receiver, offset, length(vec2(offset, shift)), NoL);
+}
+
+// The share of the sun that cascade `index` lets through to the receiver.
+float SampleCascade(uint index, Receiver receiver, float rotation)
 {
 	ShadowSlice slice = u_Slices.Slices[index];
 	float texel = slice.Params.x;
 	float range = slice.Params.y;
 	vec3 toSun = u_Shadow.SunDirection.xyz;
-	float NoL = dot(normal, toSun);
+	float NoL = dot(receiver.Normal, toSun);
 	float cosine = clamp(NoL, 0.0, 1.0);
 	float sine = sqrt(1.0 - cosine * cosine);
 	float slope = min(sine / max(cosine, 1e-3), MaxBiasSlope);
-	vec3 origin = position + normal * (u_Shadow.Bias.z * texel * sine);
+	vec3 origin = receiver.Position + receiver.Normal * (u_Shadow.Bias.z * texel * sine);
 	float bias = texel * (u_Shadow.Bias.x + u_Shadow.Bias.y * slope) / range + slice.Params.w;
 
 	vec3 tangent;
 	vec3 bitangent;
 	Basis(toSun, tangent, bitangent);
+	SunSlopes slopes = FindSunSlopes(receiver, toSun, tangent, bitangent);
 	float cap = CascadeFilterCap * float(textureSize(sampler2DArray(u_CascadeMaps, u_ShadowSampler), 0).x) * texel;
 	float radius = min(u_Shadow.Sun.z, cap);
 	float layer = float(index);
@@ -137,8 +207,8 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 		{
 			vec2 disk = VogelDisk(i, searches, rotation) * search;
 			vec3 offset = tangent * disk.x + bitangent * disk.y;
-			vec3 at =
-				ProjectShadow(slice.WorldToShadow, origin + offset + toSun * PlaneShift(offset, normal, NoL));
+			vec3 shift = offset + toSun * SurfaceShift(receiver, slopes, disk, NoL);
+			vec3 at = ProjectShadow(slice.WorldToShadow, origin + shift);
 			if (!InsideMap(at.xy))
 			{
 				continue;
@@ -166,7 +236,8 @@ float SampleCascade(uint index, vec3 position, vec3 normal, float rotation)
 	{
 		vec2 disk = VogelDisk(i, count, rotation) * radius;
 		vec3 offset = tangent * disk.x + bitangent * disk.y;
-		vec3 at = ProjectShadow(slice.WorldToShadow, origin + offset + toSun * PlaneShift(offset, normal, NoL));
+		vec3 shift = offset + toSun * SurfaceShift(receiver, slopes, disk, NoL);
+		vec3 at = ProjectShadow(slice.WorldToShadow, origin + shift);
 		if (InsideMap(at.xy))
 		{
 			lit += GatherLit(u_CascadeMaps, at.xy, layer, at.z + bias);
@@ -201,22 +272,21 @@ float CascadeBlendWeight(uint index, float viewDepth)
 	return band > 0.0 ? clamp((viewDepth - (end - band)) / band, 0.0, 1.0) : 0.0;
 }
 
-// The share of the sun that reaches `position` (1 lit, 0 in shadow). `normal` is the surface's geometric normal,
-// towards the viewer; `pixel` the pixel being shaded.
-float SunVisibility(vec3 position, vec3 normal, vec2 pixel)
+// The share of the sun that reaches the receiver (1 lit, 0 in shadow); `pixel` is the pixel being shaded.
+float SunVisibility(Receiver receiver, vec2 pixel)
 {
-	float viewDepth = -(u_Frame.View * vec4(position, 1.0)).z;
+	float viewDepth = -(u_Frame.View * vec4(receiver.Position, 1.0)).z;
 	uint index = SelectCascade(viewDepth);
 	if (index >= uint(u_Shadow.Sun.x))
 	{
 		return 1.0;
 	}
 	float rotation = 2.0 * 3.14159265 * InterleavedGradientNoise(pixel);
-	float visibility = SampleCascade(index, position, normal, rotation);
+	float visibility = SampleCascade(index, receiver, rotation);
 	float blend = CascadeBlendWeight(index, viewDepth);
 	if (blend > 0.0)
 	{
-		visibility = mix(visibility, SampleCascade(index + 1u, position, normal, rotation), blend);
+		visibility = mix(visibility, SampleCascade(index + 1u, receiver, rotation), blend);
 	}
 	float fadeLength = max(u_Shadow.Range.z - u_Shadow.Range.y, 1e-4);
 	return mix(visibility, 1.0, clamp((viewDepth - u_Shadow.Range.y) / fadeLength, 0.0, 1.0));
@@ -261,25 +331,33 @@ LocalSample ProjectLocal(uint base, bool spot, vec3 lightPosition, vec3 position
 	return result;
 }
 
-// Moves a sample of the filter along its ray from the light to the receiver's plane, so that it lies on the surface
-// itself. False when the ray misses the plane or meets it far behind the receiver: such a sample would compare the
-// surface with itself at a place where it is seen at too flat an angle for the bias. That happens where the filter is
-// wider than the light is high above the surface.
-bool MoveToReceiver(vec3 lightPosition, vec3 receiver, vec3 normal, inout vec3 point)
+// Moves a sample of the filter along its ray from the light to the receiver's surface, so that it lies on the surface
+// itself; `position` is the receiver's, moved off its surface by the normal bias. False when the ray misses the
+// triangle's plane or meets it far behind the receiver: such a sample would compare the surface with itself at a place
+// where it is seen at too flat an angle for the bias. That happens where the filter is wider than the light is high
+// above the surface.
+bool MoveToReceiver(vec3 lightPosition, Receiver receiver, vec3 position, inout vec3 point)
 {
-	float height = dot(lightPosition - receiver, normal);
-	float descent = dot(lightPosition - point, normal);
+	float height = dot(lightPosition - position, receiver.Normal);
+	float descent = dot(lightPosition - point, receiver.Normal);
 	if (height <= 0.0 || descent < 0.5 * height)
 	{
 		return false;
 	}
+	float offset = distance(point, position);
 	point = lightPosition + (point - lightPosition) * (height / descent);
+	vec3 toLight = lightPosition - point;
+	float far = length(toLight);
+	float lift = LiftOffSurface(receiver, offset, distance(point, position), height / far);
+	point += toLight * min(lift / far, 0.5);
 	return true;
 }
 
-// The share of a point or spot light that reaches `position`. `shadow` is the light's Shadow member.
-float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position, vec3 normal, vec2 pixel)
+// The share of a point or spot light that reaches the receiver. `shadow` is the light's Shadow member.
+float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, Receiver receiver, vec2 pixel)
 {
+	vec3 position = receiver.Position;
+	vec3 normal = receiver.Normal;
 	uint base = uint(shadow.x);
 	vec3 toLight = normalize(lightPosition - position);
 	float cosine = clamp(dot(normal, toLight), 0.0, 1.0);
@@ -319,7 +397,7 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 		{
 			vec2 disk = VogelDisk(i, searches, rotation) * search;
 			vec3 point = origin + tangent * disk.x + bitangent * disk.y;
-			if (!MoveToReceiver(lightPosition, origin, normal, point))
+			if (!MoveToReceiver(lightPosition, receiver, origin, point))
 			{
 				continue;
 			}
@@ -352,7 +430,7 @@ float LocalVisibility(vec4 shadow, bool spot, vec3 lightPosition, vec3 position,
 	{
 		vec2 disk = VogelDisk(i, count, rotation) * radius;
 		vec3 point = origin + tangent * disk.x + bitangent * disk.y;
-		if (!MoveToReceiver(lightPosition, origin, normal, point))
+		if (!MoveToReceiver(lightPosition, receiver, origin, point))
 		{
 			continue;
 		}

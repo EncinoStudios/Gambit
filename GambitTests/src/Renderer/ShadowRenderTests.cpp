@@ -4,6 +4,7 @@
 #include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
 
+#include "Gambit/Renderer/MeshUtils.h"
 #include "Gambit/Renderer/Passes/ShadowPass.h"
 
 #include <algorithm>
@@ -89,6 +90,26 @@ namespace
 	float Visibility(const Image& shadowed, const Image& open, float x, float z)
 	{
 		return GroundScene::ValueAt(shadowed, x, z) / GroundScene::ValueAt(open, x, z);
+	}
+
+	// The ground as hills and hollows 0.4 units deep with smooth normals, steepest at 27 degrees, of `cells` by `cells`
+	// quads.
+	MeshData MakeHills(uint32_t cells)
+	{
+		MeshData mesh = MeshFactory::CreatePlane(glm::vec2(GroundScene::Extent), cells);
+		constexpr float Turns = 2.5f; // radians per unit
+		constexpr float Height = 0.2f;
+		for (size_t vertex = 0; vertex < mesh.Positions.size(); ++vertex)
+		{
+			glm::vec3& position = mesh.Positions[vertex];
+			const float x = Turns * position.x;
+			const float z = Turns * position.z;
+			position.y = Height * std::sin(x) * std::cos(z);
+			mesh.Normals[vertex] = glm::normalize(glm::vec3(
+				-Turns * Height * std::cos(x) * std::cos(z), 1.0f, Turns * Height * std::sin(x) * std::sin(z)));
+		}
+		MeshUtils::ComputeBounds(mesh);
+		return mesh;
 	}
 }
 
@@ -200,6 +221,104 @@ TEST_CASE("Renderer: lit surfaces do not shadow themselves at any angle of the s
 			// The ground alone: it is in every cascade's map and must not darken itself anywhere (no acne, no seams).
 			CHECK(LargestDifference(ground.Render(), open) < 0.005f);
 		}
+	}
+}
+
+// The filter reaches from one triangle to the next, and in a hollow the next one stands above the plane of the first.
+// The maps cannot tell that from something in the way, which darkened every hollow along the edges of its triangles.
+TEST_CASE("Renderer: smooth meshes do not shadow themselves along their triangles" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	GroundScene ground(device);
+	const auto add = [&ground](const MeshData& mesh) {
+		const AssetHandle handle(ground.Fixture.NextHandle++);
+		ground.Fixture.Project.Assets.RegisterBuiltinAsset(
+			handle, AssetType::Mesh, std::format("Test/{}", handle.ToString()),
+			[mesh] { return Ref<Asset>(CreateRef<MeshSource>(mesh)); });
+		return handle;
+	};
+	MaterialData sheet;
+	sheet.BaseColor = glm::vec4(0.8f, 0.8f, 0.8f, 1.0f);
+	sheet.Roughness = 1.0f;
+	sheet.DoubleSided = true;
+	const AssetHandle doubleSided = ground.Fixture.AddMaterial(sheet);
+	const glm::mat4 above = ground.View.View;
+	const glm::mat4 below = glm::lookAtRH(glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+	const AssetHandle coarse = add(MakeHills(32));
+	const AssetHandle fine = add(MakeHills(64));
+	const AssetHandle ball = add(MeshFactory::CreateSphere(3.0f, 24, 12));
+	struct Case
+	{
+		std::string_view Name;
+		AssetHandle Mesh;
+		AssetHandle Material;
+		bool Below; // seen and lit from there: the back of the triangles
+		float Softness;
+	};
+	const auto check = [&](const Case& at) {
+		CAPTURE(at.Name);
+		CAPTURE(at.Softness);
+		ground.Scene.DrawItems = { MakeDraw(at.Mesh, glm::mat4(1.0f), { at.Material }) };
+		ground.View.View = at.Below ? below : above;
+		const Image shadowed = ground.Render();
+		const Image open = ground.RenderUnshadowed();
+		float darkest = 1.0f;
+		for (uint32_t y = 0; y < GroundScene::Pixels; ++y)
+		{
+			for (uint32_t x = 0; x < GroundScene::Pixels; ++x)
+			{
+				// (Not where the light only grazes the surface.)
+				if (open.GetPixel(x, y).g > 0.05f)
+				{
+					darkest = std::min(darkest, shadowed.GetPixel(x, y).g / open.GetPixel(x, y).g);
+				}
+			}
+		}
+		CHECK(darkest > 0.96f);
+	};
+	for (const bool local : { false, true })
+	{
+		CAPTURE(local);
+		for (const Case& at : {
+				 Case{ "coarse", coarse, ground.White, false, 0.03f },
+				 Case{ "coarse", coarse, ground.White, false, 0.1f },
+				 Case{ "coarse, double-sided", coarse, doubleSided, false, 0.1f },
+				 Case{ "coarse, from below", coarse, doubleSided, true, 0.1f },
+				 Case{ "fine", fine, ground.White, false, 0.1f },
+				 Case{ "fine", fine, ground.White, false, 0.2f },
+				 Case{ "ball", ball, ground.White, false, 0.1f },
+			 })
+		{
+			ground.Clear();
+			const float side = at.Below ? -1.0f : 1.0f;
+			if (local)
+			{
+				ground.Scene.PointLights.push_back(MakeBulb(glm::vec3(3.0f, side * 7.0f, 2.0f), 5000.0f));
+				ground.Scene.PointLights[0].Light.ShadowSoftness = at.Softness;
+			}
+			else
+			{
+				ground.AddSun(glm::vec3(-0.5f, -side, -0.3f));
+				ground.Scene.DirectionalLights[0].Light.ShadowSoftness = at.Softness;
+			}
+			check(at);
+		}
+	}
+
+	// What stands in a hollow still casts a shadow from its foot on: the hollow's middle is at (-0.63, 0).
+	ground.Clear();
+	ground.View.View = above;
+	ground.AddSun(glm::vec3(1.0f, -1.0f, 0.0f));
+	ground.Scene.DrawItems = { MakeDraw(coarse, glm::mat4(1.0f), { ground.White }) };
+	ground.Add(
+		PrimitiveMesh::Cube,
+		glm::translate(glm::mat4(1.0f), glm::vec3(-0.68f, 0.3f, 0.0f))
+			* glm::scale(glm::mat4(1.0f), glm::vec3(0.1f, 1.2f, 0.8f)));
+	const Image shadowed = ground.Render();
+	for (float x = -0.57f; x < -0.1f; x += 0.0625f)
+	{
+		CAPTURE(x);
+		CHECK(GroundScene::ValueAt(shadowed, x, 0.0f) < 0.02f);
 	}
 }
 

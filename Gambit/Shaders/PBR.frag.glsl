@@ -40,6 +40,7 @@ void main()
 	{
 		faceNormal = -faceNormal;
 	}
+	Receiver receiver = MakeReceiver(v_WorldPosition, faceNormal, v_Normal);
 
 	vec4 baseColor = u_Material.BaseColor * v_Color * Sample(u_BaseColorTexture, u_BaseColorSampler);
 	if (u_Material.AlphaMode == AlphaModeMask && baseColor.a < u_Material.AlphaCutoff)
@@ -107,9 +108,9 @@ void main()
 		if (receivesShadows && light.Shadow.x >= 0.0 && attenuation > 0.0 && dot(N, L) > 0.0)
 		{
 			float visibility = type == LightTypeDirectional
-				? SunVisibility(v_WorldPosition, faceNormal, gl_FragCoord.xy)
-				: LocalVisibility(light.Shadow, type == LightTypeSpot, light.PositionType.xyz, v_WorldPosition,
-					faceNormal, gl_FragCoord.xy);
+				? SunVisibility(receiver, gl_FragCoord.xy)
+				: LocalVisibility(light.Shadow, type == LightTypeSpot, light.PositionType.xyz, receiver,
+					gl_FragCoord.xy);
 			attenuation *= mix(1.0, visibility, light.Spot.z);
 		}
 		color += EvaluateBRDF(N, V, L, diffuseColor, f0, roughness, balance) * light.Color.rgb * attenuation;

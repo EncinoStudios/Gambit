@@ -313,7 +313,6 @@ TEST_CASE("Renderer: golden image of a baked cloth" * doctest::test_suite("gpu")
 	RenderDrawItem item = MakeDraw(mesh, glm::mat4(1.0f), { fixture.AddMaterial(cloth) });
 	item.Entity = UUID(7);
 	item.Cache = RenderVertexCache{ played, 1.0, 1.0, false };
-	item.ReceiveShadows = false; // its shadow on the floor is what is looked at
 	scene.DrawItems.push_back(item);
 	CameraComponent camera;
 	camera.Near = 0.1f;

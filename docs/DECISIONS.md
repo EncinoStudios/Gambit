@@ -945,3 +945,13 @@ they differ: the flag's edges are 4.6 % too short on average in the middle of th
 So the blended frames are projected back: edges to their lengths, pins and colliders as in the simulation, from the blended
 pose, with an effect that fades in and out with the blend, so that neither end of it shows. No frame of a looped cache may differ from a
 free one in how much its edges are compressed by more than a small, tested bound.
+
+**D-154 Shadow filters follow smooth surfaces (T34 review; to be confirmed; extends D-059, D-092).** A filter that follows the plane of the receiver's
+triangle finds the neighbouring triangles in its way where the mesh is hollow: they stand above that plane, and every hollow of a smooth mesh
+got dark lines along its edges, whichever side is seen and however it is animated. The mesh's normal says how the surface goes
+on: half way between two triangles it is half way between theirs. So each sample is lifted towards the light by as much as a neighbour can stand
+above the plane (twice the angle between the mesh's normal and the triangle's, plus half the curvature that the normal's derivatives give, at most three
+times the sample's distance), and does not follow the triangle's plane below that of the mesh's normal. Flat and hard-edged surfaces have no
+such angle and keep the filter of D-092. The price is a little light next to the foot of what stands on a strongly curved surface. The cause was in every
+smooth mesh, so five more golden images changed: the lines on the pillow of `MorphedMeshes` are gone, and the terminators of the spheres (`RendererSphereGrid`,
+`RendererSmaaOff`, `RendererSmaaOn`) and the joints of `SkinnedRigWalkWave` are smoother by a few hundred pixels at most.

@@ -134,7 +134,7 @@ what is behind (`SrcAlpha`, `1 - SrcAlpha`) without depth writes. Double-sided m
 draw back faces with the whole tangent frame flipped. Point and spot lights fall off with the inverse square, windowed to
 zero at `Range`; spot cones fade between the inner and outer angle.
 
-## Shadows and ambient occlusion (D-058, D-059, D-069, D-092, D-093)
+## Shadows and ambient occlusion (D-058, D-059, D-069, D-092, D-093, D-154)
 
 - **Settings.** The project's `Rendering.Shadows` / `Rendering.AmbientOcclusion`, or a `RenderSettings` component that
   replaces both, sets the anti-aliasing and picks a debug view. `ShadowSettings`: `Enabled`, `CascadeCount` (1..4), `SplitLambda` (0 even,
@@ -152,7 +152,9 @@ zero at `Range`; spot cones fade between the inner and outer angle.
   noisy soft shadows: more samples, or a shorter `Distance` (finer texels). Softness is capped at 1/32 of a cascade's
   side (1/16 of a local map's), so very soft shadows get narrower in the near cascades. PCF has one width everywhere, so
   it also darkens a lit crease (a wall that faces the sun and the ground before it) by up to half within
-  `ShadowSoftness` of the corner; PCSS does not.
+  `ShadowSoftness` of the corner; PCSS does not. In the hollows of smooth meshes (normals shared between triangles) the
+  filter follows the surface instead (D-154), so what stands closer than `ShadowSoftness` above a strongly curved one
+  shades it less there.
 - **Limits.** One sun casts; occlusion is screen-space (what is off screen or hidden behind something does not
   occlude). World positions are floats: more than about 10 km from the origin they are coarser than the texels of the
   nearest cascade, and shadow edges crawl again when the camera moves. A spot light has one map, whose texels grow with

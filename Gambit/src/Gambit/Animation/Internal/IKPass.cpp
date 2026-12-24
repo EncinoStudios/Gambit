@@ -90,9 +90,27 @@ namespace Gambit::Internal
 				{
 					m_Component->Rotations[joints[index]] = locals[index].Rotation;
 				}
-				// What is below them moved along: children come after their parents.
-				m_Known[joints.front()] = 0;
-				for (size_t joint = joints.front() + size_t{ 1 }; joint < m_Known.size(); ++joint)
+				Forget(joints.front());
+			}
+
+			// Moves and turns one joint.
+			void SetLocal(uint32_t joint, const JointPose& local)
+			{
+				if (m_Component != nullptr)
+				{
+					m_Component->Translations[joint] = local.Translation;
+					m_Component->Rotations[joint] = local.Rotation;
+					Forget(joint);
+				}
+			}
+
+		private:
+			// The matrices of the joint and of all below it are no longer right.
+			void Forget(uint32_t first)
+			{
+				m_Known[first] = 0;
+				// Children come after their parents.
+				for (size_t joint = first + size_t{ 1 }; joint < m_Known.size(); ++joint)
 				{
 					const int32_t parent = m_Skin->GetJoints()[joint].Parent;
 					if (parent >= 0 && m_Known[static_cast<size_t>(parent)] == 0)
@@ -102,7 +120,6 @@ namespace Gambit::Internal
 				}
 			}
 
-		private:
 			Ref<Skeleton> m_Skin;
 			PoseComponent* m_Component = nullptr;
 			std::vector<glm::mat4> m_Model;
@@ -125,6 +142,8 @@ namespace Gambit::Internal
 			Entity Owner;
 			UUID Id;
 			LivePose* Pose = nullptr;
+			// Of its limbs with FromPose: where the pose has their End.
+			std::vector<glm::mat4> Kept;
 		};
 
 		// A path of joints of one skeleton, ready for a solver.
@@ -149,7 +168,7 @@ namespace Gambit::Internal
 				: m_World(world), m_Animation(animation)
 			{}
 
-			void Run()
+			void Run(bool offsets)
 			{
 				Collect<LookAtComponent>();
 				Collect<ChainIKComponent>();
@@ -157,6 +176,14 @@ namespace Gambit::Internal
 				std::ranges::sort(m_Characters, {}, &Character::Id);
 				const auto [first, last] = std::ranges::unique(m_Characters, {}, &Character::Id);
 				m_Characters.erase(first, last);
+				for (Character& character : m_Characters)
+				{
+					KeepPlaces(character);
+				}
+				if (offsets)
+				{
+					OffsetJoints();
+				}
 				std::vector<std::vector<uint32_t>> needs;
 				for (const Character& character : m_Characters)
 				{
@@ -178,7 +205,7 @@ namespace Gambit::Internal
 					const UUID id = entity.GetUUID();
 					if (LivePose* pose = PoseOf(entity, id))
 					{
-						m_Characters.push_back({ entity, id, pose });
+						m_Characters.push_back({ entity, id, pose, {} });
 					}
 					else
 					{
@@ -205,6 +232,53 @@ namespace Gambit::Internal
 			{
 				m_Animation.Report(
 					std::format("entity '{}' ({}): {}", entity.GetName(), entity.GetUUID().ToString(), problem));
+			}
+
+			// ---- Before IK (D-146) ----
+
+			// Remembers what limbs with FromPose hold on to.
+			static void KeepPlaces(Character& character)
+			{
+				const auto* component = character.Owner.TryGetComponent<TwoBoneIKComponent>();
+				if (component == nullptr || std::ranges::none_of(component->Limbs, &IKLimb::FromPose))
+				{
+					return;
+				}
+				character.Kept.resize(component->Limbs.size(), glm::mat4(1.0f));
+				for (size_t index = 0; index < component->Limbs.size(); ++index)
+				{
+					const IKLimb& limb = component->Limbs[index];
+					const std::optional<uint32_t> end =
+						limb.FromPose ? character.Pose->GetSkin().FindJoint(limb.End) : std::nullopt;
+					if (end)
+					{
+						character.Kept[index] = character.Pose->GetModel(*end);
+					}
+				}
+			}
+
+			// Applies the overrides that are offsets, of every animator.
+			void OffsetJoints()
+			{
+				for (const entt::entity handle : m_World.View<AnimatorComponent>())
+				{
+					const Entity entity(handle, &m_World);
+					const UUID id = entity.GetUUID();
+					for (const JointOverride& change : m_Animation.GetState(id).Overrides)
+					{
+						LivePose* pose = change.Offset ? PoseOf(entity, id) : nullptr;
+						if (pose == nullptr || change.Joint >= pose->GetSkin().GetJointCount())
+						{
+							continue;
+						}
+						const int32_t parent = pose->GetSkin().GetJoints()[change.Joint].Parent;
+						JointPose local = pose->GetLocal(change.Joint);
+						ApplyOffset(
+							parent >= 0 ? pose->GetModel(static_cast<uint32_t>(parent)) : glm::mat4(1.0f), local,
+							change);
+						pose->SetLocal(change.Joint, local);
+					}
+				}
 			}
 
 			// ---- Where things are in this tick ----
@@ -366,9 +440,9 @@ namespace Gambit::Internal
 				}
 				if (const auto* limbs = owner.TryGetComponent<TwoBoneIKComponent>())
 				{
-					for (const IKLimb& limb : limbs->Limbs)
+					for (size_t index = 0; index < limbs->Limbs.size(); ++index)
 					{
-						Bend(character, limb);
+						Bend(character, limbs->Limbs[index], index);
 					}
 				}
 			}
@@ -385,19 +459,34 @@ namespace Gambit::Internal
 				return joint;
 			}
 
+			// Whether a target has a place and a rotation to give; numbers that are none are reported.
+			[[nodiscard]] bool
+			RequireFinite(const Character& character, std::string_view component, const IKTarget& target)
+			{
+				const bool finite = IsFinite(target);
+				if (!finite)
+				{
+					Report(character.Owner, std::format("its {} has a target that is not finite", component));
+				}
+				return finite;
+			}
+
+			// The rotation of a target; one of no length is none.
+			[[nodiscard]] static glm::quat TurnOf(const IKTarget& target)
+			{
+				return glm::dot(target.Rotation, target.Rotation) > 1e-12f ? DMath::Normalize(target.Rotation)
+																		   : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+			}
+
 			// Where the target is in the world in this tick; nothing when it has none to give.
 			[[nodiscard]] std::optional<glm::mat4>
 			Evaluate(const Character& character, std::string_view component, const IKTarget& target)
 			{
-				if (!IsFinite(target))
+				if (!RequireFinite(character, component, target))
 				{
-					Report(character.Owner, std::format("its {} has a target that is not finite", component));
 					return std::nullopt;
 				}
-				const glm::quat turn = glm::dot(target.Rotation, target.Rotation) > 1e-12f
-					? DMath::Normalize(target.Rotation)
-					: glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-				const glm::mat4 local = ComposeTransform(target.Position, turn, glm::vec3(1.0f));
+				const glm::mat4 local = ComposeTransform(target.Position, TurnOf(target), glm::vec3(1.0f));
 				if (!target.Entity.IsValid())
 				{
 					return local;
@@ -629,7 +718,7 @@ namespace Gambit::Internal
 				}
 			}
 
-			void Bend(const Character& character, const IKLimb& limb)
+			void Bend(const Character& character, const IKLimb& limb, size_t index)
 			{
 				if (limb.End.empty() && !limb.Target.Entity.IsValid())
 				{
@@ -677,7 +766,20 @@ namespace Gambit::Internal
 					Report(character.Owner, "its TwoBoneIK has a value that is not a number");
 					return;
 				}
-				const std::optional<glm::mat4> target = Evaluate(character, "TwoBoneIK", limb.Target);
+				if (limb.FromPose && limb.Target.Entity.IsValid())
+				{
+					Report(character.Owner, "its TwoBoneIK has a limb with FromPose and a target entity: either or");
+					return;
+				}
+				std::optional<glm::mat4> target;
+				if (!limb.FromPose)
+				{
+					target = Evaluate(character, "TwoBoneIK", limb.Target);
+				}
+				else if (RequireFinite(character, "TwoBoneIK", limb.Target))
+				{
+					target = PlaceOf(character).World * character.Kept[index];
+				}
 				const std::optional<glm::mat4> pole =
 					limb.UsePole ? Evaluate(character, "TwoBoneIK", limb.Pole) : std::nullopt;
 				const float weight = std::clamp(limb.Weight, 0.0f, 1.0f);
@@ -688,30 +790,41 @@ namespace Gambit::Internal
 				const Place& place = PlaceOf(character);
 				TwoBoneGoal goal;
 				goal.Mid = *middle;
-				goal.Target = glm::vec3(*place.IntoModel * (*target)[3]);
+				goal.Target = limb.FromPose
+					? glm::vec3(character.Kept[index][3]) + glm::mat3(*place.IntoModel) * limb.Target.Position
+					: glm::vec3(*place.IntoModel * (*target)[3]);
 				goal.Softness = limb.Softness;
 				if (pole)
 				{
 					goal.Pole = glm::vec3(*place.IntoModel * (*pole)[3]);
 				}
+				// A limb that holds on to a place it has not been moved from stays as it is, bit for bit.
+				const bool still = limb.FromPose && limb.Target.Position == glm::vec3(0.0f) && !pole
+					&& limb.Softness <= 0.0f && character.Pose->GetModel(*end) == character.Kept[index];
 				ReadPath(character);
 				IKChain& chain = m_Path.Chain;
-				if (!SolveTwoBoneIK(chain, m_Path.Rest, goal))
+				if (!still)
 				{
-					Report(
-						character.Owner,
-						std::format("its TwoBoneIK has a bone of no length above '{}'", joints[*end].Name));
-					return;
+					if (!SolveTwoBoneIK(chain, m_Path.Rest, goal))
+					{
+						Report(
+							character.Owner,
+							std::format("its TwoBoneIK has a bone of no length above '{}'", joints[*end].Name));
+						return;
+					}
+					BlendRotations(chain.Joints, m_Original, weight);
 				}
-				BlendRotations(chain.Joints, m_Original, weight);
+				const glm::quat turn = limb.FromPose ? TurnOf(limb.Target) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
 				const float turned = weight * std::clamp(limb.RotationWeight, 0.0f, 1.0f);
+				const bool turns = turned > 0.0f && !(still && turn == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 				glm::vec3 translation(0.0f);
 				glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 				glm::vec3 scale(1.0f);
-				if (turned > 0.0f && DecomposeTransform(*target, translation, rotation, scale))
+				if (turns && DecomposeTransform(*target, translation, rotation, scale))
 				{
 					const size_t last = chain.Joints.size() - 1;
 					const glm::quat kept = chain.Joints[last].Rotation;
+					rotation = limb.FromPose ? DMath::Normalize(turn * rotation) : rotation;
 					SetJointWorldRotation(chain, last, glm::mat3(place.World), rotation);
 					glm::quat& wanted = chain.Joints[last].Rotation;
 					if (turned < 1.0f)
@@ -734,8 +847,8 @@ namespace Gambit::Internal
 		};
 	}
 
-	void SolveIK(World& world, AnimationWorld& animation)
+	void CorrectPoses(World& world, AnimationWorld& animation, bool offsets)
 	{
-		Pass(world, animation).Run();
+		Pass(world, animation).Run(offsets);
 	}
 }

@@ -70,8 +70,10 @@ The root motion joint is the first joint of the skin; when the clips move the ar
 A joint is its name or its number from 1. `Animation.GetJointLocal` (relative to the parent joint), `GetJointModel`
 (relative to the animator's entity) and `GetJointWorld` read the last pose; `SetJointLocal` and `SetJointModel` override
 it for one tick, so call them every tick to hold a joint. A new animator
-gets its `Pose` component in its first `Animation` phase; until then the joint functions give the rest pose. Made before the animation update of a tick they apply to the
-sampled pose; made after it (`LateUpdate`), they change the pose at once. `BoneAttachment` keeps an entity at a joint.
+gets its `Pose` component in its first `Animation` phase; until then the joint functions give the rest pose. Made before
+the animation update of a tick they apply to the sampled pose; made after it (`LateUpdate`), they change the pose at once.
+`Animation.OffsetJoint` does not replace what the clips do but adds to it: it moves and turns a joint in the space of the
+animator's entity, on top of its pose, for one tick (D-146). `BoneAttachment` keeps an entity at a joint.
 
 ## Inverse kinematics
 
@@ -99,8 +101,11 @@ component data like any other: the inspector, commands, scene files and tweens (
 - **Targets** are a place in the world, or an entity with an offset (and rotation) in its space. They are of the current
   tick: parents and the joints that props hang on are followed on demand, and a character whose target hangs on another
   one is solved after it (in a circle, the smallest UUID first).
-- **Order:** clips, then `SetJointLocal` / `SetJointModel`, then `LookAt`, `ChainIK`, `TwoBoneIK`, each list from first to
-  last. What should come after IK is set in `LateUpdate`.
+- **Relative to the pose:** a limb with `FromPose` has no `Target` but holds on to where the clips have its joint, moved by
+  `Offset` along the axes of the world and turned by `Rotation` on top of the joint's own (with `RotationWeight`). That
+  place is taken before joints are offset, so lowering the hips with `OffsetJoint` leaves the feet where they were (D-146).
+- **Order:** clips, then `SetJointLocal` / `SetJointModel`, then `OffsetJoint`, then `LookAt`, `ChainIK`, `TwoBoneIK`, each
+  list from first to last. What should come after IK is set in `LateUpdate`.
 - Solvers turn joints and never change lengths. `Weight` 0 leaves the pose as it is; `RotationWeight` turns the end of a
   limb (a foot, a hand) to the target's rotation. Out of reach, a limb points at the target.
 - A look-at follows up to `MaxAngle` and stays there; a target further behind lets the head turn back to the pose, so that
@@ -115,10 +120,12 @@ the target (scales above the chain do no harm; two-bone IK stays exact either wa
 of a target that another pose within them would reach, and jump from one pose to another while the target moves: give the
 chain more `Iterations`, or split it.
 
-**Foot placement.** `Projects/FeatureTest/Scripts/FootPlacement.lua` is the example: in `Update` it casts a ray under each
-foot, lowers the hips to the lower ground and sets a two-bone limb per foot with the ground's height and slope. It is for
-a character that stands; keeping the lift of a walk clip's feet needs the pose before IK, which scripts cannot read, so a
-walking character fades the limbs' `Weight` out while a foot is in the air.
+**Foot placement.** `Projects/FeatureTest/Scripts/FootPlacement.lua` is the example, for characters that stand, walk or
+climb stairs. After physics has moved the character it casts a ray under each foot. The height of the ground there, against
+the plane the character stands on, is the `Offset` of the foot's limb with `FromPose`, the slope its `Rotation`, and the
+lower of the two offsets moves the hips with `OffsetJoint`. So a foot that the clip lifts is lifted above a slope as
+well, and on flat ground the pose is the clip's, bit for bit. Where the ground jumps, at a step, feet and hips follow at a limited speed;
+heights are kept in the world for that, as the character jumps up the step, too.
 
 ## Morph targets
 
@@ -145,7 +152,7 @@ culled by mistake. Physics does not see morphs.
 ## Order in a tick
 
 `PrePhysics`: tweens. `Animation`: time advances and events are collected, layers are sampled and blended, overrides
-apply, then IK. `Transform`: bone attachments, then world transforms. Clips that move entities write `Transform` in `Animation`,
+apply, then offsets of joints, then IK. `Transform`: bone attachments, then world transforms. Clips that move entities write `Transform` in `Animation`,
 so physics bodies follow one tick later.
 
 ## Tweens

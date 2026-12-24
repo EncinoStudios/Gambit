@@ -166,6 +166,9 @@ namespace Gambit
 		std::string End;
 		std::string Mid;  // empty: the parent of End
 		std::string Root; // empty: the parent of Mid
+		// The target is where the pose has End, before joints were offset and IK turned any (D-146): Target.Position
+		// moves it along the axes of the world, Target.Rotation turns it there, and Target.Entity is null.
+		bool FromPose = false;
 		IKTarget Target;
 		bool UsePole = false;
 		IKTarget Pole;               // Mid bends towards it (its rotation says nothing)

@@ -47,6 +47,8 @@ namespace Gambit
 
 	// Applies one override to the locals of a skeleton.
 	void ApplyOverride(const Skeleton& skeleton, std::span<JointPose> pose, const JointOverride& change);
+	// The same for an offset, on one joint: `parent` is the matrix of what the joint is relative to.
+	void ApplyOffset(const glm::mat4& parent, JointPose& local, const JointOverride& change);
 	// The pose a PoseComponent holds (empty when its arrays do not have `jointCount` entries).
 	[[nodiscard]] std::vector<JointPose> ReadPose(const PoseComponent& component, size_t jointCount);
 	void WritePose(PoseComponent& component, AssetHandle skeleton, std::span<const JointPose> pose);

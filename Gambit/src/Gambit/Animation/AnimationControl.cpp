@@ -2,7 +2,9 @@
 
 #include "Gambit/Animation/AnimationControl.h"
 
+#include "Gambit/Animation/IK.h"
 #include "Gambit/Asset/AssetManager.h"
+#include "Gambit/Math/DMath.h"
 
 #include <cmath>
 
@@ -299,6 +301,31 @@ namespace Gambit
 		return model[joint];
 	}
 
+	void ApplyOffset(const glm::mat4& parent, JointPose& local, const JointOverride& change)
+	{
+		const glm::mat3 axes(parent);
+		const float determinant = glm::determinant(axes);
+		if (!std::isfinite(determinant) || determinant == 0.0f)
+		{
+			return; // a parent without extent: nothing moves the joint
+		}
+		// No offset leaves the joint bit for bit as it is.
+		glm::vec3 translation(0.0f);
+		glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
+		glm::vec3 scale(1.0f);
+		if (change.Rotation && *change.Rotation != glm::quat(1.0f, 0.0f, 0.0f, 0.0f)
+		    && DecomposeTransform(parent * local.GetMatrix(), translation, rotation, scale))
+		{
+			IKChain joint{ parent, { local } };
+			SetJointWorldRotation(joint, 0, glm::mat3(1.0f), DMath::Normalize(*change.Rotation * rotation));
+			local.Rotation = joint.Joints.front().Rotation;
+		}
+		if (change.Translation && *change.Translation != glm::vec3(0.0f))
+		{
+			local.Translation += glm::inverse(axes) * *change.Translation;
+		}
+	}
+
 	void ApplyOverride(const Skeleton& skeleton, std::span<JointPose> pose, const JointOverride& change)
 	{
 		if (change.Joint >= pose.size())
@@ -306,7 +333,7 @@ namespace Gambit
 			return;
 		}
 		JointPose& local = pose[change.Joint];
-		if (!change.ModelSpace)
+		if (!change.ModelSpace && !change.Offset)
 		{
 			local.Translation = change.Translation.value_or(local.Translation);
 			local.Rotation = change.Rotation.value_or(local.Rotation);
@@ -315,6 +342,12 @@ namespace Gambit
 		}
 		std::vector<glm::mat4> model(pose.size());
 		ComputeModelMatrices(skeleton, pose, model);
+		const int32_t parent = skeleton.GetJoints()[change.Joint].Parent;
+		if (change.Offset)
+		{
+			ApplyOffset(parent >= 0 ? model[static_cast<size_t>(parent)] : glm::mat4(1.0f), local, change);
+			return;
+		}
 		JointPose wanted;
 		if (!DecomposeTransform(model[change.Joint], wanted.Translation, wanted.Rotation, wanted.Scale))
 		{
@@ -323,7 +356,6 @@ namespace Gambit
 		wanted.Translation = change.Translation.value_or(wanted.Translation);
 		wanted.Rotation = change.Rotation.value_or(wanted.Rotation);
 		wanted.Scale = change.Scale.value_or(wanted.Scale);
-		const int32_t parent = skeleton.GetJoints()[change.Joint].Parent;
 		glm::mat4 matrix = wanted.GetMatrix();
 		if (parent >= 0)
 		{

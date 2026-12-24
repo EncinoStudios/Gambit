@@ -99,6 +99,9 @@ namespace Gambit
 			.Field("End", &IKLimb::End)
 			.Field("Mid", &IKLimb::Mid, Attr::Tooltip{ "Empty: the parent of End" })
 			.Field("Root", &IKLimb::Root, Attr::Tooltip{ "Empty: the parent of Mid" })
+			.Field(
+				"FromPose", &IKLimb::FromPose,
+				Attr::Tooltip{ "The target is where the pose has End, moved and turned by Target in the world's axes" })
 			.Field("Target", &IKLimb::Target)
 			.Field("UsePole", &IKLimb::UsePole)
 			.Field("Pole", &IKLimb::Pole)

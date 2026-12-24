@@ -906,3 +906,10 @@ throw the head from one shoulder to the other in one tick. So from halfway betwe
 to where the pose looks, all the way for a target straight behind: every path of a target gives a path of the head without a jump.
 A free `ChainIK` straightens gently over the last tenth of its length for the same reason; with limits its passes can still change
 sides in a jump, as there may be several poses that fit.
+
+**D-148 Details of corrections relative to the pose (T15 review; to be confirmed; extends D-146).** In the component a limb with `FromPose` uses
+`Target.Position` as its `Offset` and `Target.Rotation` as its `Rotation`; a target entity besides it is a problem (D-113). A limb whose place has
+not moved and that has no offset, pole or softness does not touch the pose, so it is the clip's bit for bit. `OffsetJoint` has
+no scale, adds up in the order of the calls, turns a joint where it is, is not shown in edit mode (as other overrides) and, made in `LateUpdate`, changes the pose
+at once. Offsets of all animators apply before any IK, so a target on another character sees that character with its offsets.
+The foot placement example runs in `PostPhysics`: in `Update` the character has not been moved yet, and its feet would jump for a tick when it climbs a step.

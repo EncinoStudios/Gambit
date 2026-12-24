@@ -500,3 +500,209 @@ TEST_CASE("Animation: the targets of a duplicated character are the duplicate's 
 	CHECK(copied.UsePole);
 	CHECK(copied.End == "Hand.L");
 }
+
+namespace
+{
+	JointOverride Offset(
+		AnimationScene& scene, std::string_view joint, const std::optional<glm::vec3>& translation,
+		const std::optional<glm::quat>& rotation = {})
+	{
+		JointOverride change;
+		change.Joint = scene.Joint(joint);
+		change.Translation = translation;
+		change.Rotation = rotation;
+		change.Offset = true;
+		return change;
+	}
+
+	IKLimb LimbFromPose(std::string_view end, const glm::vec3& offset = glm::vec3(0.0f))
+	{
+		IKLimb limb = Limb(end, offset);
+		limb.FromPose = true;
+		limb.RotationWeight = 1.0f;
+		return limb;
+	}
+
+	// Whether two animators have the same pose, bit for bit but for the sign of a zero.
+	bool SamePose(Entity a, Entity b)
+	{
+		const PoseComponent& first = a.GetComponent<PoseComponent>();
+		const PoseComponent& second = b.GetComponent<PoseComponent>();
+		return first.Translations == second.Translations && first.Rotations == second.Rotations
+			&& first.Scales == second.Scales;
+	}
+
+	void CheckSamePlace(const glm::mat4& a, const glm::mat4& b, float tolerance)
+	{
+		for (int column = 0; column < 4; ++column)
+		{
+			CHECK(glm::length(a[column] - b[column]) <= tolerance);
+		}
+	}
+}
+
+TEST_CASE("Animation: a joint is offset on top of its pose, after the overrides, for one tick")
+{
+	AnimationScene plain;
+	AnimationScene scene;
+	plain.Play("walk");
+	scene.Play("walk");
+	const auto offset = [&](const JointOverride& change) {
+		REQUIRE(OverrideJoint(*scene.Scene, scene.Animator, change).HasValue());
+	};
+	const auto model = [](AnimationScene& from, std::string_view joint) {
+		return JointWorld(*from.Scene, from.Animator, joint);
+	};
+	const glm::quat turn = Turned({ 0.0f, 0.0f, 1.0f }, 25.0f);
+	plain.Step(1, 0.1f);
+	offset(Offset(scene, "Hips", glm::vec3(0.1f, -0.2f, 0.05f)));
+	offset(Offset(scene, "LowerArm.L", glm::vec3(0.0f, 0.03f, 0.02f), turn));
+	scene.Step(1, 0.1f);
+	// The hips and all below them moved; the lower arm moved and turned in the animator's space, whatever its parents
+	// do.
+	const glm::mat4 lowered = glm::translate(glm::mat4(1.0f), { 0.1f, -0.2f, 0.05f });
+	CheckSamePlace(model(scene, "Foot.R"), lowered * model(plain, "Foot.R"), 1e-5f);
+	const glm::mat4 before = lowered * model(plain, "LowerArm.L");
+	const glm::vec3 joint = glm::vec3(before[3]);
+	const glm::mat4 turned = glm::translate(glm::mat4(1.0f), joint + glm::vec3(0.0f, 0.03f, 0.02f))
+		* glm::mat4_cast(turn) * glm::translate(glm::mat4(1.0f), -joint) * before;
+	CheckSamePlace(model(scene, "LowerArm.L"), turned, 1e-5f);
+
+	// They add up, count for one tick, and one of nothing changes nothing.
+	plain.Step(1, 0.1f);
+	offset(Offset(scene, "Head", glm::vec3(0.0f, 0.1f, 0.0f), turn));
+	offset(Offset(scene, "Head", glm::vec3(0.0f, 0.1f, 0.0f), turn));
+	scene.Step(1, 0.1f);
+	CheckSamePlace(model(scene, "Hips"), model(plain, "Hips"), 0.0f);
+	CHECK(glm::length(glm::vec3(model(scene, "Head")[3] - model(plain, "Head")[3]) - glm::vec3(0, 0.2f, 0)) <= 1e-5f);
+	CheckSamePlace(
+		glm::mat4(glm::mat3(model(scene, "Head"))),
+		glm::mat4_cast(turn * turn) * glm::mat4(glm::mat3(model(plain, "Head"))), 1e-5f);
+	plain.Step(1, 0.1f);
+	offset(Offset(scene, "Hips", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+	scene.Step(1, 0.1f);
+	CHECK(SamePose(scene.Animator, plain.Animator));
+
+	// An override made later in the same tick still comes first.
+	offset(Offset(scene, "Hips", glm::vec3(0.0f, -0.2f, 0.0f)));
+	JointOverride place;
+	place.Joint = scene.Joint("Hips");
+	place.Translation = glm::vec3(0.0f, 1.5f, 0.0f);
+	offset(place);
+	scene.Step(1, 0.1f);
+	CHECK(glm::length(scene.Local("Hips").Translation - glm::vec3(0.0f, 1.3f, 0.0f)) <= 1e-6f);
+
+	// Edit mode shows the pose without them, as without other overrides.
+	AnimationScene edited;
+	edited.Step(1, 0.1f, SimulationMode::Edit);
+	const JointPose hips = edited.Local("Hips");
+	REQUIRE(
+		OverrideJoint(*edited.Scene, edited.Animator, Offset(edited, "Hips", glm::vec3(0.0f, -0.2f, 0.0f))).HasValue());
+	edited.Step(1, 0.1f, SimulationMode::Edit);
+	CHECK(edited.Local("Hips") == hips);
+}
+
+TEST_CASE("Animation: a limb with FromPose keeps the feet of a clip where they are while the hips move")
+{
+	for (const glm::vec3 scale : { glm::vec3(1.0f), glm::vec3(2.0f), glm::vec3(-1.5f, 1.5f, 1.5f) })
+	{
+		AnimationScene plain;
+		AnimationScene scene;
+		const auto prepare = [&](AnimationScene& each) {
+			TransformComponent& transform = each.Animator.GetComponent<TransformComponent>();
+			transform.Translation = { 3.0f, -1.0f, 2.0f };
+			transform.Rotation = Turned({ 0.0f, 1.0f, 0.0f }, 70.0f);
+			transform.Scale = scale;
+			each.Play("walk");
+		};
+		prepare(plain);
+		prepare(scene);
+		// The left foot stays where the clip has it, the right one stands higher, tilted about an axis of the world.
+		const glm::quat tilt = Turned({ 1.0f, 0.0f, 0.0f }, 20.0f);
+		Limbs(scene.Animator) = { LimbFromPose("Foot.L"), LimbFromPose("Foot.R", { 0.0f, 0.05f, 0.0f }) };
+		Limbs(scene.Animator)[1].Target.Rotation = tilt;
+		for (int tick = 0; tick < 10; ++tick)
+		{
+			REQUIRE(OverrideJoint(*scene.Scene, scene.Animator, Offset(scene, "Hips", glm::vec3(0.02f, -0.1f, 0.0f)))
+			            .HasValue());
+			plain.Step(1, 0.1f);
+			scene.Step(1, 0.1f);
+			INFO("tick ", tick, " scale ", scale.x);
+			CheckSamePlace(
+				JointWorld(*scene.Scene, scene.Animator, "Foot.L"), JointWorld(*plain.Scene, plain.Animator, "Foot.L"),
+				2e-4f);
+			const glm::mat4 right = JointWorld(*plain.Scene, plain.Animator, "Foot.R");
+			const glm::mat4 actual = JointWorld(*scene.Scene, scene.Animator, "Foot.R");
+			CHECK(glm::length(glm::vec3(actual[3] - right[3]) - glm::vec3(0.0f, 0.05f, 0.0f)) <= 1e-4f);
+			CheckSamePlace(glm::mat4(glm::mat3(actual)), glm::mat4_cast(tilt) * glm::mat4(glm::mat3(right)), 2e-4f);
+		}
+		CHECK(scene.Scene->GetProblems().empty());
+	}
+}
+
+TEST_CASE("Animation: a limb with FromPose that nothing moved leaves the clip bit for bit")
+{
+	AnimationScene plain;
+	AnimationScene scene;
+	plain.Play("walk");
+	scene.Play("walk");
+	Limbs(scene.Animator) = { LimbFromPose("Foot.L"), LimbFromPose("Foot.R"), LimbFromPose("Hand.L") };
+	for (int tick = 0; tick < 5; ++tick)
+	{
+		plain.Step(1, 0.1f);
+		scene.Step(1, 0.1f);
+		CHECK(SamePose(scene.Animator, plain.Animator));
+	}
+
+	// A look-at that turns the chest takes the (bent) arm along; the hand stays where the clip and overrides have it.
+	JointOverride bent;
+	bent.Joint = scene.Joint("LowerArm.L");
+	bent.Rotation = Turned({ 0.0f, 1.0f, 0.0f }, -80.0f);
+	REQUIRE(OverrideJoint(*plain.Scene, plain.Animator, bent).HasValue());
+	REQUIRE(OverrideJoint(*scene.Scene, scene.Animator, bent).HasValue());
+	LookAtAim aim;
+	aim.Joints = { { "Chest", 1.0f } };
+	aim.Target.Position = { 1.0f, 1.5f, 2.0f };
+	scene.Animator.AddComponent<LookAtComponent>().Aims = { aim };
+	plain.Step(1, 0.1f);
+	scene.Step(1, 0.1f);
+	CHECK_FALSE(SameRotation(scene.Local("Chest").Rotation, plain.Local("Chest").Rotation, 0.1f));
+	CheckSamePlace(
+		JointWorld(*scene.Scene, scene.Animator, "Hand.L"), JointWorld(*plain.Scene, plain.Animator, "Hand.L"), 1e-4f);
+
+	// It has no other target.
+	CHECK(scene.Scene->GetProblems().empty());
+	Limbs(scene.Animator)[0].Target.Entity = scene.Animator.GetUUID();
+	Limbs(scene.Animator)[1].Target.Position.x = std::numeric_limits<float>::quiet_NaN();
+	scene.Step(1, 0.1f);
+	CHECK(Mentions(scene.Scene->GetProblems(), "FromPose and a target entity"));
+	CHECK(Mentions(scene.Scene->GetProblems(), "not finite"));
+}
+
+TEST_CASE("Animation: offsets and limbs with FromPose in copies, hashes and edit mode")
+{
+	AnimationScene scene;
+	scene.Play("walk");
+	Limbs(scene.Animator) = { LimbFromPose("Foot.L", { 0.0f, 0.1f, 0.0f }) };
+	scene.Step(2, 0.1f);
+	const uint64_t settled = scene.Scene->ComputeStateHash();
+	// An offset made between two ticks waits in the copy, too.
+	REQUIRE(
+		OverrideJoint(*scene.Scene, scene.Animator, Offset(scene, "Hips", glm::vec3(0.0f, -0.1f, 0.0f))).HasValue());
+	const Scope<World> copy = World::Copy(*scene.Scene);
+	scene.Start(*copy);
+	CHECK(copy->ComputeStateHash() == settled);
+	for (int tick = 0; tick < 3; ++tick)
+	{
+		scene.Step(1, 0.1f);
+		copy->Tick(TimeStep(0.1f), SimulationMode::Play);
+		REQUIRE(copy->ComputeStateHash() == scene.Scene->ComputeStateHash());
+	}
+
+	AnimationScene edited;
+	edited.Step(1, 0.1f, SimulationMode::Edit);
+	const glm::vec3 foot = JointAt(*edited.Scene, edited.Animator, "Foot.L");
+	Limbs(edited.Animator) = { LimbFromPose("Foot.L", { 0.0f, 0.1f, 0.0f }) };
+	edited.Step(2, 0.1f, SimulationMode::Edit);
+	CHECK(glm::length(JointAt(*edited.Scene, edited.Animator, "Foot.L") - foot - glm::vec3(0.0f, 0.1f, 0.0f)) <= 1e-4f);
+}

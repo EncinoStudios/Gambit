@@ -138,8 +138,9 @@ namespace Gambit
 				}
 				std::ranges::sort(ids);
 				animation.Keep(ids);
-				// IK follows on the poses of all animators: a target may hang on another character (D-139).
-				Internal::SolveIK(world, animation);
+				// Offsets of joints and IK follow on the poses of all animators: a target may hang on another character
+				// (D-139, D-146).
+				Internal::CorrectPoses(world, animation, advance);
 				if (advance)
 				{
 					animation.DropOverrides();
@@ -243,7 +244,10 @@ namespace Gambit
 					{
 						for (const JointOverride& change : state.Overrides)
 						{
-							ApplyOverride(*rig.Skin, joints, change);
+							if (!change.Offset)
+							{
+								ApplyOverride(*rig.Skin, joints, change);
+							}
 						}
 					}
 					PoseComponent& pose = world.GetRegistry().get_or_emplace<PoseComponent>(entity.GetHandle());

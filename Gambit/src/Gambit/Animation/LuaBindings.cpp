@@ -297,10 +297,11 @@ namespace Gambit
 			return { ScriptVec3(translation), ScriptQuat(rotation), ScriptVec3(scale) };
 		}
 
-		JointOverride ReadOverride(const sol::object& value, std::string_view function)
+		JointOverride
+		ReadOverride(const sol::object& value, std::initializer_list<std::string_view> known, std::string_view function)
 		{
 			const std::string what = std::format("{}: transform", function);
-			const sol::table table = RequireOptions(value, what, { "Translation", "Rotation", "Scale" });
+			const sol::table table = RequireOptions(value, what, known);
 			JointOverride change;
 			if (const std::optional<ScriptVec3> translation = GetOptionalArgument<ScriptVec3>(
 					table.raw_get<sol::object>("Translation"), what + ".Translation", "a Vec3"))
@@ -331,10 +332,21 @@ namespace Gambit
 			bool modelSpace, std::string_view function)
 		{
 			const Target target = Resolve(engine, entity, function, JointWork);
-			JointOverride change = ReadOverride(transform, function);
+			JointOverride change = ReadOverride(transform, { "Translation", "Rotation", "Scale" }, function);
 			change.Joint = RequireJoint(target, joint, function);
 			change.ModelSpace = modelSpace;
 			Unwrap(OverrideJoint(*target.Scene, target.Self, change), function);
+		}
+
+		void OffsetJoint(
+			ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint, const sol::object& offset)
+		{
+			constexpr std::string_view Function = "Animation.OffsetJoint";
+			const Target target = Resolve(engine, entity, Function, JointWork);
+			JointOverride change = ReadOverride(offset, { "Translation", "Rotation" }, Function);
+			change.Joint = RequireJoint(target, joint, Function);
+			change.Offset = true;
+			Unwrap(OverrideJoint(*target.Scene, target.Self, change), Function);
 		}
 
 		void BindJointFunctions(ScriptBindingContext& context, sol::table& table)
@@ -374,6 +386,9 @@ namespace Gambit
 			};
 			table["SetJointModel"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object transform) {
 				SetJoint(*engine, entity, joint, transform, true, "Animation.SetJointModel");
+			};
+			table["OffsetJoint"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object offset) {
+				OffsetJoint(*engine, entity, joint, offset);
 			};
 		}
 
@@ -536,9 +551,11 @@ namespace Gambit
 			ThrowScriptError("{}: expected a Vec3 or an Entity, got {}", what, GetLuaTypeName(value));
 		}
 
-		// Applies Target, Offset and Rotation of the options to a goal; `required` for one that has none yet.
+		// Applies Target, Offset and Rotation of the options to a goal; `required` for one that has none yet. A goal
+		// `fromPose` takes an Offset without a Target (D-146).
 		void ReadTarget(
-			ScriptEngine& engine, const sol::table& table, IKTarget& target, bool required, std::string_view what)
+			ScriptEngine& engine, const sol::table& table, IKTarget& target, bool required, std::string_view what,
+			bool fromPose = false)
 		{
 			const sol::object place = table.raw_get<sol::object>("Target");
 			if (place.valid())
@@ -547,11 +564,11 @@ namespace Gambit
 			}
 			else if (required)
 			{
-				ThrowScriptError("{}: a new goal needs a Target (a Vec3 or an Entity)", what);
+				ThrowScriptError("{}: the goal needs a Target (a Vec3 or an Entity)", what);
 			}
 			if (const std::optional<glm::vec3> offset = ReadVector(table, "Offset", what))
 			{
-				if (!target.Entity.IsValid())
+				if (!target.Entity.IsValid() && !fromPose)
 				{
 					ThrowScriptError("{}.Offset is for a Target that is an Entity", what);
 				}
@@ -641,14 +658,29 @@ namespace Gambit
 			const std::string end = JointName(target, joint, Function);
 			const sol::table table = ReadIKOptions(
 				engine, options,
-				{ "Target", "Offset", "Rotation", "Pole", "Mid", "Root", "Weight", "RotationWeight", "Softness" },
+				{ "Target", "FromPose", "Offset", "Rotation", "Pole", "Mid", "Root", "Weight", "RotationWeight",
+			      "Softness" },
 				what);
 			size_t index = 0;
 			IKLimb limb = Find(
 				target.Self, &TwoBoneIKComponent::Limbs, [&](const IKLimb& each) { return each.End == end; }, index);
 			const bool added = limb.End.empty();
 			limb.End = end;
-			ReadTarget(engine, table, limb.Target, added, what);
+			const std::optional<bool> fromPose =
+				GetOptionalArgument<bool>(table.raw_get<sol::object>("FromPose"), what + ".FromPose", "a boolean");
+			const bool placed = table.raw_get<sol::object>("Target").valid();
+			if (fromPose.value_or(false) && placed)
+			{
+				ThrowScriptError("{}: FromPose is given in place of a Target, not with one", what);
+			}
+			// A limb goes from one kind of target to the other by naming the new one.
+			const bool changes = fromPose.value_or(false) ? !limb.FromPose : limb.FromPose && (placed || fromPose);
+			if (changes)
+			{
+				limb.FromPose = !limb.FromPose;
+				limb.Target = IKTarget();
+			}
+			ReadTarget(engine, table, limb.Target, (added || changes) && !limb.FromPose, what, limb.FromPose);
 			if (const sol::object pole = table.raw_get<sol::object>("Pole"); pole.valid())
 			{
 				if (pole.is<bool>() && !pole.as<bool>())
@@ -1162,15 +1194,24 @@ namespace Gambit
 				"Like SetJointLocal, relative to the animator's entity.",
 				"Animation.SetJointModel(hero, \"Hand.R\", { Translation = Vec3(0, 1, 0.5) })");
 			function(
+				"Animation.OffsetJoint",
+				"Animation.OffsetJoint(entity: Entity, joint: string|integer, offset: { Translation?: Vec3, Rotation?: "
+				"Quat })",
+				"Moves and turns a joint on top of its pose for one tick, in the space of the animator's entity: call "
+				"it every tick to hold it. Offsets add up, and apply after SetJointLocal and SetJointModel and before "
+				"IK.",
+				"Animation.OffsetJoint(hero, \"Hips\", { Translation = Vec3(0, -0.1, 0) })");
+			function(
 				"Animation.SetTwoBoneIK",
 				"Animation.SetTwoBoneIK(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, "
-				"Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, Root?: "
-				"string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer",
+				"FromPose?: boolean, Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, "
+				"Root?: string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer",
 				"Bends the two bones above `joint` (a hand, a foot) so that it is at Target: a place in the world, or "
-				"an entity to follow, Offset in its space. Adds or changes the element of the TwoBoneIK component for "
-				"that joint (a new one needs a Target) and returns its number; what the options do not name stays. "
-				"The knee or elbow bends towards Pole (false: as the pose bends it). RotationWeight turns the joint to "
-				"the target's rotation.",
+				"an entity to follow, Offset in its space. With FromPose the target is where the pose has the joint "
+				"before OffsetJoint and IK, moved by Offset along the axes of the world and turned by Rotation. Adds "
+				"or changes the element of the TwoBoneIK component for that joint (a new one needs a Target or "
+				"FromPose) and returns its number; what the options do not name stays. The knee or elbow bends "
+				"towards Pole (false: as the pose bends it). RotationWeight turns the joint to the target's rotation.",
 				"Animation.SetTwoBoneIK(hero, \"Foot.L\", { Target = Vec3(0.2, 0.3, 0.5), RotationWeight = 1 })");
 			function(
 				"Animation.SetChainIK",

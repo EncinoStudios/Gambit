@@ -8,7 +8,8 @@ namespace Gambit
 
 namespace Gambit::Internal
 {
-	// Applies the IK components of every active animator to its Pose (D-139), an animator whose targets hang on another
-	// one after that one. Part of the Animation phase, after the clips and overrides.
-	void SolveIK(World& world, AnimationWorld& animation);
+	// What changes the poses of the active animators relative to what clips and overrides give (part of the Animation
+	// phase, after these): first, with `offsets`, the overrides that are offsets (D-146), then the IK components
+	// (D-139), an animator whose targets hang on another one after that one.
+	void CorrectPoses(World& world, AnimationWorld& animation, bool offsets);
 }

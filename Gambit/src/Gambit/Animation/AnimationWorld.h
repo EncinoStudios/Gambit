@@ -41,6 +41,9 @@ namespace Gambit
 		std::optional<glm::quat> Rotation;
 		std::optional<glm::vec3> Scale;
 		bool ModelSpace = false; // relative to the animator's entity instead of the parent joint
+		// On top of what the joint has instead of in its place (D-146), in the space of the animator's entity: moved by
+		// Translation, turned by Rotation where it is; Scale says nothing.
+		bool Offset = false;
 	};
 
 	// An entity that clips move (a glTF node that is no joint). The channels a clip has curves for are held by it; the

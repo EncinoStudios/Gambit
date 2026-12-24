@@ -2153,6 +2153,16 @@ Seconds within the clip the layer plays (or fades to).
 local time = Animation.GetTime(hero)
 ```
 
+### Animation.OffsetJoint
+
+`Animation.OffsetJoint(entity: Entity, joint: string|integer, offset: { Translation?: Vec3, Rotation?: Quat })`
+
+Moves and turns a joint on top of its pose for one tick, in the space of the animator's entity: call it every tick to hold it. Offsets add up, and apply after SetJointLocal and SetJointModel and before IK.
+
+```lua
+Animation.OffsetJoint(hero, "Hips", { Translation = Vec3(0, -0.1, 0) })
+```
+
 ### Animation.Play
 
 `Animation.Play(entity: Entity, clip: string, options?: { Layer?: string, Fade?: number, Loop?: boolean, Speed?: number }) -> integer`
@@ -2255,9 +2265,9 @@ Animation.SetTime(hero, 0.5)
 
 ### Animation.SetTwoBoneIK
 
-`Animation.SetTwoBoneIK(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, Root?: string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer`
+`Animation.SetTwoBoneIK(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, FromPose?: boolean, Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, Root?: string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer`
 
-Bends the two bones above `joint` (a hand, a foot) so that it is at Target: a place in the world, or an entity to follow, Offset in its space. Adds or changes the element of the TwoBoneIK component for that joint (a new one needs a Target) and returns its number; what the options do not name stays. The knee or elbow bends towards Pole (false: as the pose bends it). RotationWeight turns the joint to the target's rotation.
+Bends the two bones above `joint` (a hand, a foot) so that it is at Target: a place in the world, or an entity to follow, Offset in its space. With FromPose the target is where the pose has the joint before OffsetJoint and IK, moved by Offset along the axes of the world and turned by Rotation. Adds or changes the element of the TwoBoneIK component for that joint (a new one needs a Target or FromPose) and returns its number; what the options do not name stays. The knee or elbow bends towards Pole (false: as the pose bends it). RotationWeight turns the joint to the target's rotation.
 
 ```lua
 Animation.SetTwoBoneIK(hero, "Foot.L", { Target = Vec3(0.2, 0.3, 0.5), RotationWeight = 1 })

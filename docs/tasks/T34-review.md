@@ -46,5 +46,7 @@ Evidence: each fix has a regression test that was seen to fail without it. Commi
 - **Fine cloth.** 20 000 vertices in a strong wind crumple, and edges reach 2.4 times their length (2.0 with 60 substeps): a step carries a correction only so
   many edges far. The command warns, the guide says to stay near 5000. A solver with several levels would be a task of its own.
 - Vertices collide, edges and faces do not: a box corner can come through a coarse cloth. No self-collision (D-152).
-- The lift of D-154 lets a little light in at the foot of what stands on a strongly curved surface.
+- The lift of D-154 lets a little light in at the foot of what stands on a strongly curved surface, and in the deepest folds of a coarse cloth: some triangles
+  of the flag (19 x 13 vertices) show small wedges there, up to a third lighter than the shadow around them. The same poses with twice as
+  many vertices along each side hardly have them, with four times as many none.
 - Changing between two caches is a cut (T27). No real GPU was available here.

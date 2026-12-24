@@ -1,0 +1,417 @@
+{
+  "Version": 1,
+  "Name": "Audio",
+  "Seed": 1,
+  "Settings": {},
+  "Entities": [
+    {
+      "UUID": "0x3B12394E5522ED9B",
+      "Components": {
+        "Camera": {
+          "Projection": "Perspective",
+          "VerticalFOV": 60.0,
+          "Near": 0.1,
+          "Far": 1000.0,
+          "OrthoSize": 10.0,
+          "Primary": true,
+          "ClearColor": [
+            0.05,
+            0.05,
+            0.06,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Main Camera"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            2.0,
+            6.0
+          ],
+          "Rotation": [
+            -0.12218326,
+            0.0,
+            0.0,
+            0.9925075
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x6B4FB683C6CA095D",
+      "Components": {
+        "DirectionalLight": {
+          "Color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "Illuminance": 100000.0,
+          "CastShadows": true,
+          "ShadowFilter": "PCF",
+          "ShadowSoftness": 0.03,
+          "LightAngularDiameter": 0.53
+        },
+        "Tag": {
+          "Name": "Sun"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            3.0,
+            0.0
+          ],
+          "Rotation": [
+            -0.4122563,
+            -0.30596012,
+            -0.14925738,
+            0.84507716
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x1006663BD6C409E6",
+      "Components": {
+        "Environment": {
+          "Environment": "0x0000000000000000",
+          "Intensity": 10000.0,
+          "Rotation": 0.0,
+          "SkyboxVisible": true,
+          "SkyboxBlur": 0.0
+        },
+        "Tag": {
+          "Name": "Sky"
+        }
+      }
+    },
+    {
+      "UUID": "0xD6058C45430C55EE",
+      "Components": {
+        "Tag": {
+          "Name": "Rig"
+        },
+        "Transform": {
+          "Translation": [
+            2.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x3B0E647F96D93367",
+      "Parent": "0xD6058C45430C55EE",
+      "Components": {
+        "Animator": {
+          "Skeleton": "0x6A820F83B7F8AA29",
+          "Clips": [
+            "0x2AA67B7B06127478",
+            "0x7DEF0D857B08A8D6",
+            "0x4468EFAA92BE7F3A",
+            "0xE4E88E978F6492DE",
+            "0x672AB65F85EF9212"
+          ],
+          "Layers": [
+            {
+              "Name": "Base",
+              "Clip": "0x2AA67B7B06127478",
+              "Time": 0.0,
+              "Speed": 1.0,
+              "Weight": 1.0,
+              "BlendMode": "Override",
+              "Mask": {
+                "Include": [],
+                "Exclude": [],
+                "Weights": []
+              },
+              "Loop": true,
+              "Playing": true,
+              "Fade": {
+                "TargetClip": "0x0000000000000000",
+                "Time": 0.0,
+                "Speed": 1.0,
+                "Loop": true,
+                "Duration": 0.0,
+                "Elapsed": 0.0
+              }
+            }
+          ],
+          "RootMotion": "Ignore",
+          "RootMotionJoint": ""
+        },
+        "Footsteps": {
+          "Sound": "Assets/Audio/Step.wav",
+          "Steps": 0,
+          "Volume": 0.8
+        },
+        "Tag": {
+          "Name": "Armature"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x1ABAE3ECCF70E60E",
+      "Parent": "0x3B0E647F96D93367",
+      "Components": {
+        "BoneAttachment": {
+          "Animator": "0x3B0E647F96D93367",
+          "Joint": "Hand.R",
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "Tag": {
+          "Name": "Hand.R"
+        },
+        "Transform": {
+          "Translation": [
+            -0.74,
+            1.4499999,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x65753474B47CCEEF",
+      "Parent": "0x1ABAE3ECCF70E60E",
+      "Components": {
+        "MeshRenderer": {
+          "Mesh": "0xBD43FF793066C46A",
+          "SubmeshIndex": -1,
+          "MaterialOverrides": [],
+          "CastShadows": true,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Tag": {
+          "Name": "Torch"
+        },
+        "Transform": {
+          "Translation": [
+            -0.1,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            0.05,
+            0.25,
+            0.05
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x5CF84DF66D4E17D8",
+      "Parent": "0x3B0E647F96D93367",
+      "Components": {
+        "MeshRenderer": {
+          "Mesh": "0x3E193A900AF4B40A",
+          "SubmeshIndex": -1,
+          "MaterialOverrides": [],
+          "CastShadows": true,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "SkinnedMesh": {
+          "Animator": "0x3B0E647F96D93367"
+        },
+        "Tag": {
+          "Name": "Body"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x88EAC67153500A7D",
+      "Parent": "0x3B0E647F96D93367",
+      "Components": {
+        "MeshRenderer": {
+          "Mesh": "0xBD43FF793066C46A",
+          "SubmeshIndex": -1,
+          "MaterialOverrides": [],
+          "CastShadows": true,
+          "ReceiveShadows": true,
+          "Visible": true
+        },
+        "Tag": {
+          "Name": "Spinner"
+        },
+        "Transform": {
+          "Translation": [
+            0.0,
+            2.1,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            0.2,
+            0.05,
+            0.05
+          ]
+        }
+      }
+    },
+    {
+      "UUID": "0x00000000000AD001",
+      "Components": {
+        "MusicPlan": {
+          "At": 4.0,
+          "Fade": 2.0,
+          "First": "Assets/Audio/Day.ogg",
+          "Next": "Assets/Audio/Night.ogg",
+          "Started": false,
+          "Switched": false,
+          "Volume": 0.4
+        },
+        "Tag": {
+          "Name": "Music"
+        }
+      }
+    },
+    {
+      "UUID": "0x00000000000AD002",
+      "Components": {
+        "AudioSource": {
+          "Clip": "0x8C14BFEB3842CD03",
+          "Playing": true,
+          "Time": 0.0,
+          "Loop": true,
+          "Volume": 0.8,
+          "Pitch": 1.0,
+          "Bus": "SFX",
+          "Spatial": true,
+          "DistanceModel": "Inverse",
+          "MinDistance": 4.0,
+          "MaxDistance": 60.0,
+          "Rolloff": 1.0,
+          "Doppler": 1.0,
+          "Priority": 128
+        },
+        "PassBy": {
+          "Velocity": [
+            5.0,
+            0.0,
+            0.0
+          ]
+        },
+        "Tag": {
+          "Name": "Hummer"
+        },
+        "Transform": {
+          "Translation": [
+            -20.0,
+            0.0,
+            0.0
+          ],
+          "Rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "Scale": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      }
+    }
+  ]
+}

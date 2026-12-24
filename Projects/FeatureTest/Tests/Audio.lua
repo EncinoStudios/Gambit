@@ -113,3 +113,36 @@ Test("Audio: what cannot be asked for is an error", { Tags = { "audio" }, Run = 
 	t:ExpectError(function() Audio.Stop(e, -1) end, "fade must be")
 	t:ExpectError(function() Audio.Seek(e, -1) end, "seconds must be")
 end })
+
+local Scene = "Scenes/Audio.gscene"
+
+Test("Audio: the sound scene has music that crosses over, footsteps of the walking rig and a source passing by",
+	{ Scene = Scene, Tags = { "audio" }, Run = function(t)
+		local walker = t.World:Find("Armature")
+		local hummer = t.World:Find("Hummer")
+		local steps, ended = 0, 0
+		for _ = 1, 480 do
+			t:Tick(1)
+			for _, event in ipairs(t.World:Events("AudioFinished")) do
+				ended = ended + 1
+			end
+		end
+		steps = walker:Get("Footsteps").Steps
+		t:ExpectEq(steps, 16) -- two a second of walking
+		t:ExpectTrue(ended >= 15) -- each step is a tenth of a second long
+		t:ExpectTrue(t.World:Find("Music"):Get("MusicPlan").Switched)
+		t:ExpectNear(hummer:Get("Transform").Translation.x, 20, 0.01)
+		t:ExpectTrue(hummer:Get("AudioSource").Playing)
+		t:ExpectNear(Audio.PlayMusic("Assets/Audio/Night.ogg"):GetTime(), 4, 0.05)
+	end })
+
+Test("Audio: only sounds that persist go on in a new scene", { Tags = { "audio" }, Run = function(t)
+	local stays = Audio.PlayOneShot(Hum, { Loop = true, Persist = true })
+	local goes = Audio.PlayOneShot(Hum, { Loop = true })
+	t:Tick(5)
+	t.World:LoadScene("Scenes/Main.gscene")
+	t:Tick(5)
+	t:ExpectTrue(stays:IsPlaying())
+	t:ExpectFalse(goes:IsPlaying())
+	t:ExpectNear(stays:GetTime(), 9 / 60, 1e-6)
+end })

@@ -531,3 +531,48 @@ TEST_CASE("Audio: a mixer refuses rates and voices it cannot have")
 	CHECK_FALSE(AudioMixer::Create({ .MaxVoices = 0 }));
 	CHECK_FALSE(AudioMixer::Create({ .MaxVoices = 1000 }));
 }
+
+TEST_CASE("Audio: a thousand sources and sixty-four voices (scale)" * doctest::test_suite("slow"))
+{
+	const auto milliseconds = [](std::chrono::steady_clock::time_point since) {
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
+	};
+	AudioWorldFixture fixture;
+	const AssetHandle clip = fixture.AddClip("Clip.wav", std::vector<float>(8000, 0.01f), Json::object(), 1, Rate);
+	for (int index = 0; index < 1000; ++index)
+	{
+		Entity source = fixture.AddSource(clip);
+		source.GetComponent<AudioSourceComponent>().Loop = true;
+		source.GetComponent<AudioSourceComponent>().Pitch = 1.0f + 0.001f * static_cast<float>(index % 7);
+		source.GetComponent<TransformComponent>().Translation.x = static_cast<float>(index % 50);
+	}
+	fixture.Tick();
+
+	AudioWorld& audio = fixture.Audio();
+	auto start = std::chrono::steady_clock::now();
+	for (int tick = 0; tick < 100; ++tick)
+	{
+		audio.Advance(fixture.Scene, AudioWorldFixture::Step);
+	}
+	const double advance = milliseconds(start) / 100;
+	AudioScene scene;
+	Result<Scope<AudioMixer>> created = AudioMixer::Create({ .SampleRate = 48000, .MaxVoices = 64 });
+	REQUIRE(created);
+	const Scope<AudioMixer> mixer = std::move(*created);
+	start = std::chrono::steady_clock::now();
+	for (int tick = 0; tick < 100; ++tick)
+	{
+		ExtractAudioScene(fixture.Scene, scene);
+		mixer->Update(scene);
+	}
+	const double follow = milliseconds(start) / 100;
+	std::vector<float> output(2 * 48000);
+	start = std::chrono::steady_clock::now();
+	mixer->Render(output.data(), 48000);
+	const double render = milliseconds(start);
+	CHECK(mixer->GetStats().Voices == 64);
+	CHECK(mixer->GetStats().Silenced == 936);
+	MESSAGE(
+		"1000 sources: ", advance, " ms a tick in the simulation, ", follow,
+		" ms to extract and update the mixer; 64 voices: ", render, " ms per second of 48 kHz output");
+}

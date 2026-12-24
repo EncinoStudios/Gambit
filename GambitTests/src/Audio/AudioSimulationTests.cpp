@@ -392,3 +392,26 @@ TEST_CASE("Audio: distance models, panning and Doppler follow their formulas")
 	moving.Velocity = { 0.0f, 0.0f, -34.3f };
 	CHECK(ComputeDopplerPitch(moving, ahead, glm::vec3(0.0f), 1.0f, 343.0f) == doctest::Approx(1.1f));
 }
+
+TEST_CASE("Audio: the project's settings set the buses and are checked")
+{
+	AudioSettings settings;
+	settings.MusicVolume = 0.25f;
+	TestWorld world;
+	AudioSetup setup;
+	setup.Settings = settings;
+	REQUIRE(AttachAudio(*world.Scene, setup));
+	CHECK(AudioWorld::Find(*world.Scene)->GetBusVolume(AudioBus::Music) == 0.25f);
+	CHECK(AudioWorld::Find(*world.Scene)->GetBusVolume(AudioBus::SFX) == 1.0f);
+
+	CHECK(ValidateAudioSettings(settings));
+	for (const auto change :
+	     { +[](AudioSettings& s) { s.MaxVoices = 0; }, +[](AudioSettings& s) { s.MaxVoices = MaxAudioVoices + 1; },
+	       +[](AudioSettings& s) { s.SFXVolume = -1.0f; }, +[](AudioSettings& s) { s.MasterVolume = std::nanf(""); },
+	       +[](AudioSettings& s) { s.DopplerFactor = -1.0f; }, +[](AudioSettings& s) { s.SpeedOfSound = 0.0f; } })
+	{
+		AudioSettings wrong;
+		change(wrong);
+		CHECK_FALSE(ValidateAudioSettings(wrong));
+	}
+}

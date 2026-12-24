@@ -94,7 +94,7 @@ Footsteps follow the markers of the walk clip (`docs/guides/Animation.md`):
 ```lua
 for _, event in ipairs(world:Events("AnimationEvent")) do
     if event.Name == "Footstep" then
-        Audio.PlayOneShot("Assets/Audio/Step.wav", { Position = event.Entity.WorldPosition })
+        Audio.PlayOneShot("Assets/Audio/Step.wav", { Position = event.Entity:WorldPosition() })
     end
 end
 ```
@@ -116,6 +116,9 @@ Project settings (`Audio` in the `.gproject`):
 
 The player's own volumes (`AudioOutput::SetPlayerVolume`) multiply on top and are invisible to scripts.
 `--no-audio` (`ApplicationSpecification::EnableAudio`) turns mixing off.
+
+`Projects/FeatureTest/Scenes/Audio.gscene` (scripts in `Scripts/Sound.lua`) has all of it: music that crosses over,
+footsteps of the walking rig and a humming source that passes the listener.
 
 ## Listening without ears
 

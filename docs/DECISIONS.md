@@ -857,7 +857,7 @@ key per frame works. One compute pass per frame, before the shadow pass, writes 
 pass reads them as if they were the mesh, then skins them. Weights are interpolated between ticks like poses. Each target keeps the
 box of its deltas, so the bounds of a deformed draw are cheap and never too small. The CPU keeps no deformed copy: physics does not see morphs.
 
-**D-141 Vertex caches and baked cloth (decided for T34).** A `VertexCache` asset (`.gvcache`) holds positions and normals per frame: 16 bits per
+**D-141 Vertex caches and baked cloth (T34; confirmed).** A `VertexCache` asset (`.gvcache`) holds positions and normals per frame: 16 bits per
 axis within the bounds of the frame, octahedral normals, each frame compressed by itself, so any frame can be reached. The `VertexCache`
 component (cache, time, speed, loop, playing) is simulation state like a layer (D-118). The compute pass of D-140 decodes and interpolates
 two frames instead of the vertex shaders; tangents follow the turn of the normal. A mesh is deformed by a cache or by morph targets,
@@ -865,7 +865,7 @@ not both. The cloth baker is a command (`cloth.bake`, D-051): extended position-
 `Random`, the same bytes on every run, vertices at one place welded, and an option that blends the end into the start for loops.
 It does not handle collisions of the cloth with itself.
 
-**D-142 What else a model brings (decided for T34).** Nodes whose names end in `_COL` (triangle mesh), `_CONVEXCOL`, `_BOXCOL`, `_SPHERECOL` or
+**D-142 What else a model brings (T34; confirmed).** Nodes whose names end in `_COL` (triangle mesh), `_CONVEXCOL`, `_BOXCOL`, `_SPHERECOL` or
 `_CAPSULECOL` become colliders and are not drawn (`ImportColliders`, on: nobody uses these names by accident). Lights
 (`KHR_lights_punctual`) and cameras are imported on request (`ImportLights`, `ImportCameras`, off: exporters add the ones of the default
 scene). An imported camera is never the primary one.
@@ -919,13 +919,13 @@ that divides by zero does not make a face vanish. A mesh whose deltas (40 bytes 
 shader of one buffer (`MaxStorageBufferRange`, 128 MB guaranteed) is drawn without its targets, with a warning. Splitting it over
 several buffers waits until a project needs it.
 
-**D-150 Details of colliders by name (T34; needs confirmation; extends D-142).** A number appended after a dot (`Crate_BOXCOL.001`,
+**D-150 Details of colliders by name (T34; confirmed; extends D-142).** A number appended after a dot (`Crate_BOXCOL.001`,
 as Blender makes names unique) does not count for the suffix. Box, sphere and capsule are fitted around the vertices in the
 node's space; a capsule lies along the longest side of their box and is a sphere when nothing straight is left. A side of no
 size gets 1 mm. A skinned node is no collider and stays drawn, with a warning. Lights with negative or endless numbers and
 cameras that describe no view are left out, with a warning.
 
-**D-151 Vertex cache format and playback (T34; needs confirmation; extends D-141).** Vertex i of a cache is source vertex i of the
+**D-151 Vertex cache format and playback (T34; confirmed; extends D-141).** Vertex i of a cache is source vertex i of the
 mesh: the vertices of the file the mesh came from (glTF accessors in order), not those the importer splits for tangents or flat
 normals, so that a pipeline can write caches without knowing the importer (`MeshData::SourceVertices`). A frame is 10 bytes per
 vertex, stored as byte planes of differences, in one LZ4 block; all blocks are checked when the file is loaded, under the budget of
@@ -933,9 +933,15 @@ D-131. A looped cache of n frames lasts n frame times (the last goes on to the f
 last. `Animation.PlayCache` adds the component, `StopCache` removes it; a cache that does not fit its mesh, on a model drawn whole or
 on a mesh with morph targets is a problem (D-113), and with morph targets the cache is used.
 
-**D-152 Cloth baking (T34; needs confirmation; extends D-141).** `cloth.bake` is a position-based solver with a fixed number
+**D-152 Cloth baking (T34; confirmed; extends D-141).** `cloth.bake` is a position-based solver with a fixed number
 of small steps per frame: vertices welded by position, edges and quad diagonals as distance constraints, bending along
 straight pairs of edges, a strain limit and tethers to the pins, colliders pushing vertices out (no self-collision, no
 edge or face collision). It works in the space of the mesh. A loop blends its first quarter from what followed its end.
 Long commands report progress through `EditorContext`, whose handler cancels by returning false (the command fails and
 writes nothing). The same arguments give the same bytes on every platform (D-011, D-015).
+
+**D-153 A closed loop keeps the cloth's size (decided for the T34 review; extends D-152).** Blending two poses of a cloth point by point shrinks it where
+they differ: the flag's edges are 4.6 % too short on average in the middle of the blend and a twentieth of them 20 %, which reads as breathing.
+So the blended frames are projected back: edges to their lengths, pins and colliders as in the simulation, from the blended
+pose, with an effect that fades in and out with the blend, so that neither end of it shows. No frame of a looped cache may differ from a
+free one in how much its edges are compressed by more than a small, tested bound.

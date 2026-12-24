@@ -421,4 +421,30 @@ namespace Gambit::CommandSupport
 	{
 		return std::format("0x{:016X}", value);
 	}
+
+	Result<const AssetRecord*> FindAsset(EditorContext& context, std::string_view text)
+	{
+		const AssetManager& assets = context.GetProject()->GetAssets();
+		const AssetRecord* record = nullptr;
+		if (text.starts_with("0x") || text.starts_with("0X"))
+		{
+			const std::optional<UUID> handle = UUID::Parse(text);
+			if (!handle.has_value())
+			{
+				return MakeCommandError(
+					CommandErrorCode::InvalidArguments, std::format("'{}' is not an asset handle", text));
+			}
+			record = assets.Find(*handle);
+		}
+		else
+		{
+			record = assets.FindByPath(text);
+		}
+		if (record == nullptr)
+		{
+			return MakeCommandError(
+				CommandErrorCode::NotFound, std::format("there is no asset '{}' (asset.list shows the assets)", text));
+		}
+		return record;
+	}
 }

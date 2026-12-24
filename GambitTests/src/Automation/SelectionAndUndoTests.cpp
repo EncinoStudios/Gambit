@@ -187,7 +187,7 @@ TEST_CASE("Automation: every undoable command has an undo test")
 	// or the session itself: those changes have no undo (D-054).
 	CHECK(
 		mutating
-		== std::set<std::string>{ "asset.import", "bulk.write-csv", "comment.add", "comment.delete", "comment.reopen",
-	                              "comment.reply", "comment.resolve", "prefab.create", "project.new", "redo",
-	                              "scene.close", "scene.new", "scene.save", "undo" });
+		== std::set<std::string>{ "asset.import", "bulk.write-csv", "cloth.bake", "comment.add", "comment.delete",
+	                              "comment.reopen", "comment.reply", "comment.resolve", "prefab.create", "project.new",
+	                              "redo", "scene.close", "scene.new", "scene.save", "undo" });
 }

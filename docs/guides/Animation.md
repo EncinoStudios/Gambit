@@ -152,6 +152,53 @@ culled by mistake. Physics does not see morphs. Every vertex that a target moves
 targets together need more than the device shows a shader at once (128 MB on the smallest, gigabytes on most) is drawn
 without them, with a warning.
 
+## Vertex caches and baked cloth
+
+A vertex cache (`.gvcache`, D-141) holds where every vertex of one mesh is in every frame: cloth, a soft body, water in a
+glass, anything a tool computed. The `VertexCache` component plays it on the mesh of the entity's `MeshRenderer`; `Time`,
+`Speed`, `Loop` and `Playing` are its fields, so gameplay, tweens and saved scenes hold them, and copies of an entity play
+at their own times.
+
+```lua
+Animation.PlayCache(flag, "Assets/Cloth/Flag.gvcache", { Speed = 1.5 })
+Animation.StopCache(flag)
+```
+
+The same compute pass as for morph targets decodes the two frames around the drawn time, so only those are on the GPU,
+and the draw is culled by the frames' bounds. A cache fits one mesh (the same number of source vertices); it does not fit
+a model drawn whole, and a mesh with morph targets draws the cache instead of them. Such problems are reported like other
+animation problems. Physics does not see a cache. The file format is in [FileFormats](FileFormats.md#vertex-caches-gvcache),
+so a pipeline can write it.
+
+### Baking cloth
+
+`cloth.bake` simulates a mesh of the project and writes the cache:
+
+```sh
+gambit cloth.bake --mesh Assets/Cloth/Flag.gltf --path Assets/Cloth/Flag.gvcache \
+  --wind '[9, 0, 0.8]' --gust 0.5 --drag 3 --bend-stiffness 0.6 \
+  --pin-boxes '[{"min": [-0.01, -2, -1], "max": [0.01, 1, 1]}]'
+```
+
+- **Space.** Everything is in the space of the mesh, in metres and seconds, gravity included: bake for the orientation
+  the entity will have. Scale is not applied.
+- **Mesh.** Vertices at one position move as one (the splits of UV seams and hard edges stay together, hard edges stay
+  hard). Edges keep their length, the other diagonal of each quad is held as firmly as the one that is there, and pairs
+  of edges that go straight on resist bending. A grid with evenly sized quads cut in alternating directions behaves best.
+  Skinned meshes and meshes with morph targets are refused.
+- **Pins** stay where the mesh has them: `pinAbove` (a height), `pinBoxes`, `pinColor` (vertex colour).
+- **Wind** is the velocity of the air; `gust` varies it (from `seed`), `drag` is how fast it takes the cloth along.
+- **Colliders** are planes, spheres, capsules and boxes, at a `position` and `rotation`, or moving along `keys`. In a
+  loop their keys cover one duration and end where they begin. Only vertices collide: keep them a `thickness` away, and
+  use a finer mesh where a small collider slips between them.
+- **Loops** (the default): `warmup` lets the cloth settle, the gusts repeat with the duration, and the first
+  `blendFrames` fade from what followed the last frame.
+- The cloth does not collide with itself.
+
+The same arguments give the same file, byte for byte, on every platform. A host can show progress and cancel
+(`EditorContext::SetProgressHandler`); a cancelled bake writes nothing. A fine mesh stretches further than `maxStretch`
+with the default substeps (the command says by how much): 5041 vertices reach 13 percent with 20 and 7 with 40.
+
 ## Order in a tick
 
 `PrePhysics`: tweens. `Animation`: time advances and events are collected, layers are sampled and blended, overrides
@@ -195,6 +242,11 @@ entities (Release, one core; measured with the 17-joint test rig and one layer).
 target and 2.8 ms with four, about 0.2 ms of it on the CPU. These are numbers of Mesa's software renderer on four cores,
 where the compute pass runs on the CPU: a GPU is many times faster. A morphed entity keeps its own copy of the mesh's
 positions and attributes (72 bytes per vertex) until it has not been drawn for 120 frames.
+
+A vertex cache of 5041 vertices and 120 frames is 5.3 MB (10 bytes per vertex and frame before compression, which gains
+little on moving cloth), loads in 5 ms and bakes in 7 s with the default 20 substeps (13 s with 40). Playing it costs one
+frame decode (0.03 ms) per new cache frame, an upload of 60 KB and a dispatch: 0.1 to 0.2 ms of CPU per drawn frame and
+0.3 to 0.6 ms until Mesa's software renderer is done (Release, four cores). The simulation only advances a time.
 
 ## C++
 

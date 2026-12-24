@@ -72,6 +72,12 @@ gambit sim run --ticks 120 --components Transform    # headless; deterministic s
   `undo`/`redo` only work inside one session (a batch or the editor); to revert a saved change, edit again or use git.
 - Files are text: commit scenes (`Scenes/*.gscene`), data (`Data/*.csv`), `*.meta` and `Comments/` like source.
 
+## Bake cloth
+
+`gambit cloth.bake --mesh <mesh or model> --path Assets/<name>.gvcache` simulates the mesh and writes a vertex cache;
+give pins (`--pin-above`, `--pin-boxes`) or colliders, or it only falls. Arguments: `gambit help cloth.bake`, and
+`docs/guides/Animation.md`. Play it with a `VertexCache` component or `Animation.PlayCache`.
+
 ## Leave comments (D-052)
 
 Use comments for open questions, follow-ups and review notes instead of burying them in chat or in code comments. They are

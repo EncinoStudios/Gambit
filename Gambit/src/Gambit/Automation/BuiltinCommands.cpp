@@ -12,6 +12,7 @@ namespace Gambit
 		Commands::RegisterComponentCommands(registry);
 		Commands::RegisterEditCommands(registry);
 		Commands::RegisterAssetCommands(registry);
+		Commands::RegisterClothCommands(registry);
 		Commands::RegisterDataCommands(registry);
 		Commands::RegisterBulkCommands(registry);
 		Commands::RegisterSimulationCommands(registry);

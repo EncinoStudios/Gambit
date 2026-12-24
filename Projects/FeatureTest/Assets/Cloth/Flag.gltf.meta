@@ -1,0 +1,18 @@
+{
+  "Version": 1,
+  "Handle": "0x183C40573A3432A5",
+  "Type": "Model",
+  "ImportSettings": {},
+  "SubAssets": [
+    {
+      "Key": "Material/Flag",
+      "Type": "Material",
+      "Handle": "0x7575AA79576B925B"
+    },
+    {
+      "Key": "Mesh/Flag",
+      "Type": "Mesh",
+      "Handle": "0xA498F6A7BB2C7EFE"
+    }
+  ]
+}

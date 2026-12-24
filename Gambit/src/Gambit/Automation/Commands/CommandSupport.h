@@ -68,6 +68,8 @@ namespace Gambit::CommandSupport
 
 	// The assets of the open project; null when no project is open.
 	[[nodiscard]] const AssetManager* FindAssets(const EditorContext& context);
+	// The asset with this project path or handle (0x...) of the open project.
+	[[nodiscard]] Result<const AssetRecord*> FindAsset(EditorContext& context, std::string_view text);
 
 	// The component type `name`, or the error that lists the available ones.
 	[[nodiscard]] Result<const ComponentInfo*> FindComponentType(const TypeRegistry& types, std::string_view name);

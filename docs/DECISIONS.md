@@ -932,3 +932,10 @@ vertex, stored as byte planes of differences, in one LZ4 block; all blocks are c
 D-131. A looped cache of n frames lasts n frame times (the last goes on to the first), one that does not loop n - 1 and holds the
 last. `Animation.PlayCache` adds the component, `StopCache` removes it; a cache that does not fit its mesh, on a model drawn whole or
 on a mesh with morph targets is a problem (D-113), and with morph targets the cache is used.
+
+**D-152 Cloth baking (T34; needs confirmation; extends D-141).** `cloth.bake` is a position-based solver with a fixed number
+of small steps per frame: vertices welded by position, edges and quad diagonals as distance constraints, bending along
+straight pairs of edges, a strain limit and tethers to the pins, colliders pushing vertices out (no self-collision, no
+edge or face collision). It works in the space of the mesh. A loop blends its first quarter from what followed its end.
+Long commands report progress through `EditorContext`, whose handler cancels by returning false (the command fails and
+writes nothing). The same arguments give the same bytes on every platform (D-011, D-015).

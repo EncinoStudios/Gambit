@@ -28,6 +28,7 @@ namespace Gambit
 		void RegisterComponentCommands(CommandRegistry& registry);
 		void RegisterEditCommands(CommandRegistry& registry);
 		void RegisterAssetCommands(CommandRegistry& registry);
+		void RegisterClothCommands(CommandRegistry& registry);
 		void RegisterDataCommands(CommandRegistry& registry);
 		void RegisterBulkCommands(CommandRegistry& registry);
 		void RegisterSimulationCommands(CommandRegistry& registry);

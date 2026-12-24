@@ -78,7 +78,7 @@ gambit help [<command>]
   mind your shell's quoting of JSON; `--args` and `batch` files avoid the problem.
 - The command runs, and when it **succeeded** every scene and data table it changed is **saved** (`saved Scenes/Main.gscene`);
   a failed command saves nothing. `--dry-run` runs the command in memory and saves nothing; commands that write files right
-  away (`writes-files`: `project.new`, `scene.save`, `asset.import`, `prefab.create`, `bulk.write-csv`) refuse.
+  away (`writes-files`: `project.new`, `scene.save`, `asset.import`, `prefab.create`, `bulk.write-csv`, `cloth.bake`) refuse.
   Comment commands work in memory in a dry run.
 - A scene that loaded with data this build cannot read (an unknown component, field or member: a script component whose
   script is not loaded, a component from a newer engine) is **not saved over**: the save fails with `conflict` and names the
@@ -126,6 +126,7 @@ A batch may start with `project.new` and no `--project`. Hosts run batches with 
 | Components | `component.add`, `component.remove`, `component.get`, `component.set` (partial values; `mergeKey` for drags), `component.types` |
 | Selection, history | `selection.get`, `selection.set` (replace, add, remove), `undo`, `redo` (`steps`) |
 | Assets | `asset.list`, `asset.info` (import settings, dependencies; of a model the clips with durations and events, the skeletons with their joints, the meshes with their bounds, the colliders, lights and cameras it brings, and which node gets the `Animator`), `asset.import` (copies a file in and writes its `.meta`; `overwrite` keeps the handle), `prefab.create`, `prefab.instantiate` (a prefab or a model) |
+| Cloth | `cloth.bake` (simulate a mesh and write a vertex cache; [Animation](Animation.md#baking-cloth)) |
 | Data tables | `data.tables`, `data.get` (table, row or cell), `data.set`, `data.add-row`, `data.remove-row` |
 | Bulk | `bulk.get`, `bulk.set` (`mergeKey` for drags of several entities), `bulk.export-csv` (text), `bulk.write-csv` (a file), `bulk.import-csv` |
 | Simulation, log | `sim.run`, `log.read` |
@@ -157,7 +158,7 @@ Notes on behaviour that is easy to get wrong:
   the `api.*` commands return.
 - `log.read` returns the host's recent log messages (`level`, `contains`, `count`); pass the `lastSequence` of one call as
   `after` to read on.
-- `asset.import` and `prefab.create` write files at once and are not undoable; scene, component, entity and data-table edits
+- `asset.import`, `prefab.create` and `cloth.bake` write files at once and are not undoable; scene, component, entity and data-table edits
   are undoable. Replacing a file (`overwrite`) keeps its handle, so references stay valid, and its import settings unless
   `importSettings` is given. An open scene or data table of the replaced file is closed, so that it is read again from the
   new file; when it has unsaved changes the command refuses with `conflict` instead (`bulk.write-csv` too).

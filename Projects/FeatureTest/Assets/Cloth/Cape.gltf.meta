@@ -1,0 +1,18 @@
+{
+  "Version": 1,
+  "Handle": "0x50B74E7412F2484B",
+  "Type": "Model",
+  "ImportSettings": {},
+  "SubAssets": [
+    {
+      "Key": "Material/Cape",
+      "Type": "Material",
+      "Handle": "0x3CE4318F4FE9E612"
+    },
+    {
+      "Key": "Mesh/Cape",
+      "Type": "Mesh",
+      "Handle": "0x6F64FC0A0655F932"
+    }
+  ]
+}

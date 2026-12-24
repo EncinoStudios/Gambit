@@ -201,6 +201,16 @@ namespace Gambit
 			std::string_view path, std::optional<uint64_t> seed = std::nullopt,
 			const ScriptAttachOptions& scripts = {}) const;
 
+		// A long command reports how far it is (0..1) and what it does; returning false asks it to stop, which leaves
+		// nothing written. The editor shows it and offers to cancel; without a handler nothing stops.
+		using ProgressHandler = std::function<bool(float fraction, std::string_view activity)>;
+		void SetProgressHandler(ProgressHandler handler) { m_Progress = std::move(handler); }
+		// False: stop.
+		[[nodiscard]] bool ReportProgress(float fraction, std::string_view activity) const
+		{
+			return !m_Progress || m_Progress(fraction, activity);
+		}
+
 		void SetPlayController(Ref<IPlayController> controller) { m_PlayController = std::move(controller); }
 		[[nodiscard]] IPlayController* GetPlayController() const noexcept { return m_PlayController.get(); }
 		[[nodiscard]] PlayState GetPlayState() const;
@@ -224,5 +234,6 @@ namespace Gambit
 		Ref<RingBufferSink> m_LogBuffer;
 		WorldSetup m_SimulationSetup;
 		Ref<IPlayController> m_PlayController;
+		ProgressHandler m_Progress;
 	};
 }

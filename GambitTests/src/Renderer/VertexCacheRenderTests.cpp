@@ -1,8 +1,10 @@
 #include <doctest/doctest.h>
 
 #include "Renderer/RenderFixture.h"
+#include "TestUtils/Golden.h"
 #include "TestUtils/GpuTest.h"
 
+#include "Gambit/Animation/ClothBaker.h"
 #include "Gambit/Renderer/MeshFactory.h"
 #include "Gambit/Renderer/Passes/MorphPass.h"
 #include "Gambit/Renderer/RenderResources.h"
@@ -252,4 +254,74 @@ TEST_CASE(
 	const auto [ignored, ignoredStats] = draw(wrong, 1.0f);
 	CHECK(ignoredStats.DeformedMeshes == 0);
 	CHECK(differences(plain, ignored) == 0);
+}
+
+TEST_CASE("Renderer: golden image of a baked cloth" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RenderFixture fixture(device, Size, Size);
+	// A square cloth let fall onto a ball on the floor, as it lies after a second.
+	MeshData sheet = MeshFactory::CreatePlane(glm::vec2(1.6f), 24);
+	for (glm::vec3& position : sheet.Positions)
+	{
+		position.y += 0.9f;
+	}
+	sheet.Bounds.Min.y += 0.9f;
+	sheet.Bounds.Max.y += 0.9f;
+	for (Submesh& submesh : sheet.Submeshes)
+	{
+		submesh.Bounds = sheet.Bounds;
+	}
+	ClothSettings settings;
+	settings.Frames = 31;
+	settings.Loop = false;
+	settings.Warmup = 0.0f;
+	ClothCollider floor;
+	floor.Shape = ClothColliderShape::Plane;
+	ClothCollider ball;
+	ball.Position = { 0.0f, 0.4f, 0.0f };
+	ball.Radius = 0.4f;
+	settings.Colliders = { floor, ball };
+	const Result<std::optional<ClothBake>> baked = BakeCloth(sheet, settings);
+	REQUIRE((baked.HasValue() && baked->has_value()));
+	const Result<std::vector<std::byte>> file =
+		EncodeVertexCache((*baked)->VertexCount, settings.FrameRate, (*baked)->Positions, (*baked)->Normals);
+	REQUIRE(file.HasValue());
+	const Result<Ref<VertexCache>> cache = VertexCache::Parse(*file);
+	REQUIRE(cache.HasValue());
+
+	const AssetHandle mesh(fixture.NextHandle++);
+	fixture.Project.Assets.RegisterBuiltinAsset(
+		mesh, AssetType::Mesh, "Test/Sheet", [sheet] { return Ref<Asset>(CreateRef<MeshSource>(sheet)); });
+	const AssetHandle played(fixture.NextHandle++);
+	fixture.Project.Assets.RegisterBuiltinAsset(
+		played, AssetType::VertexCache, "Test/Draped", [cache = *cache] { return Ref<Asset>(cache); });
+	MaterialData cloth;
+	cloth.BaseColor = glm::vec4(0.7f, 0.12f, 0.08f, 1.0f);
+	cloth.Roughness = 0.85f;
+	cloth.DoubleSided = true;
+	MaterialData stone;
+	stone.BaseColor = glm::vec4(0.55f, 0.55f, 0.55f, 1.0f);
+
+	RenderScene scene;
+	scene.Rendering.Tonemap = Tonemapper::None;
+	scene.DirectionalLights.push_back(MakeSun(glm::vec3(-0.5f, -0.8f, -0.35f), 2.5f));
+	scene.Environment = fixture.AmbientSky(0.3f);
+	const AssetHandle grey = fixture.AddMaterial(stone);
+	scene.DrawItems.push_back(
+		MakeDraw(MeshFactory::GetHandle(PrimitiveMesh::Plane), Place(glm::vec3(0.0f), 4.0f), { grey }));
+	RenderDrawItem item = MakeDraw(mesh, glm::mat4(1.0f), { fixture.AddMaterial(cloth) });
+	item.Entity = UUID(7);
+	item.Cache = RenderVertexCache{ played, 1.0, 1.0, false };
+	item.ReceiveShadows = false; // its shadow on the floor is what is looked at
+	scene.DrawItems.push_back(item);
+	CameraComponent camera;
+	camera.Near = 0.1f;
+	camera.Far = 20.0f;
+	camera.VerticalFOV = 40.0f;
+	camera.ClearColor = glm::vec4(0.55f, 0.65f, 0.75f, 1.0f);
+	const SceneRenderStats stats =
+		fixture.Render(scene, MakeView(glm::vec3(1.6f, 1.6f, 2.3f), glm::vec3(0.0f, 0.3f, 0.0f), camera, 1.0f));
+	CHECK(stats.DeformedMeshes == 1);
+	CheckGoldenTexture(device, fixture.Target, "ClothOnBall");
 }

@@ -8,6 +8,7 @@
 #include "Gambit/Renderer/GltfImporter.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshFactory.h"
+#include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/Texture.h"
 
 namespace Gambit
@@ -17,6 +18,7 @@ namespace Gambit
 		RegisterTextureTypes(registry);
 		RegisterMaterialTypes(registry);
 		RegisterEnvironmentTypes(registry);
+		RegisterModelTypes(registry);
 		RegisterRenderComponents(registry);
 	}
 

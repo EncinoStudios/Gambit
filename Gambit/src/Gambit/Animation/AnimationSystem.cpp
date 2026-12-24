@@ -173,6 +173,11 @@ namespace Gambit
 					if (!node.HoldsWeights && !node.BaseWeights.empty())
 					{
 						node.BaseWeights = ReadWeights(world, animation, node.Entity);
+						node.MeshTargets = node.BaseWeights.size();
+					}
+					else if (node.HoldsWeights)
+					{
+						AddNewTargets(world, animation, node);
 					}
 					rig.Rest.push_back(node.Base);
 					rig.RestWeights.push_back(node.BaseWeights);
@@ -312,6 +317,35 @@ namespace Gambit
 				}
 			}
 
+			// A reloaded mesh may have targets that the entity had no weight for when a clip took its weights: they go
+			// back to the mesh's own, not to nothing.
+			static void AddNewTargets(World& world, AnimationWorld& animation, AnimatedNode& node)
+			{
+				const Ref<MeshSource> mesh = FindMesh(world, animation, node.Entity);
+				if (mesh == nullptr || mesh->GetData().MorphWeights.size() <= node.MeshTargets)
+				{
+					return;
+				}
+				const std::vector<float>& defaults = mesh->GetData().MorphWeights;
+				node.BaseWeights.resize(std::max(node.BaseWeights.size(), defaults.size()), 0.0f);
+				std::copy(
+					defaults.begin() + static_cast<std::ptrdiff_t>(node.MeshTargets), defaults.end(),
+					node.BaseWeights.begin() + static_cast<std::ptrdiff_t>(node.MeshTargets));
+				node.MeshTargets = defaults.size();
+			}
+
+			static Ref<MeshSource> FindMesh(World& world, AnimationWorld& animation, UUID id)
+			{
+				const Entity entity = world.TryGetEntity(id);
+				const auto* renderer =
+					entity ? world.GetRegistry().try_get<MeshRendererComponent>(entity.GetHandle()) : nullptr;
+				AssetManager* assets = animation.GetAssets();
+				return assets != nullptr && renderer != nullptr && renderer->Mesh.IsValid()
+						&& assets->GetType(renderer->Mesh) == AssetType::Mesh
+					? assets->GetAsset<MeshSource>(renderer->Mesh)
+					: nullptr;
+			}
+
 			// The morph weights of an entity as they are drawn: those of its MorphWeights, the mesh's default ones
 			// beyond them.
 			static std::vector<float> ReadWeights(World& world, AnimationWorld& animation, UUID id)
@@ -322,12 +356,7 @@ namespace Gambit
 					return {};
 				}
 				const auto* component = world.GetRegistry().try_get<MorphWeightsComponent>(entity.GetHandle());
-				const auto* renderer = world.GetRegistry().try_get<MeshRendererComponent>(entity.GetHandle());
-				AssetManager* assets = animation.GetAssets();
-				const Ref<MeshSource> mesh = assets != nullptr && renderer != nullptr && renderer->Mesh.IsValid()
-						&& assets->GetType(renderer->Mesh) == AssetType::Mesh
-					? assets->GetAsset<MeshSource>(renderer->Mesh)
-					: nullptr;
+				const Ref<MeshSource> mesh = FindMesh(world, animation, id);
 				const std::span<const float> set =
 					component != nullptr ? std::span<const float>(component->Weights) : std::span<const float>();
 				return mesh != nullptr ? MeshUtils::ResolveMorphWeights(mesh->GetData().MorphWeights, set)
@@ -407,6 +436,7 @@ namespace Gambit
 						if (base.empty())
 						{
 							base = ReadWeights(world, animation, target.GetUUID());
+							rig.Nodes[*found].MeshTargets = base.size();
 							base.resize(std::max<size_t>(base.size(), track.Weights->Width), 0.0f);
 							rig.RestWeights[rig.GetJointCount() + *found] = base;
 						}

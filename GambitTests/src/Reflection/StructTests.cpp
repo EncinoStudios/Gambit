@@ -99,6 +99,7 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	                                 "LookAtAim",
 	                                 "LookAtJoint",
 	                                 "Material",
+	                                 "ModelImportSettings",
 	                                 "PhysicsCollisionRule",
 	                                 "PhysicsSettings",
 	                                 "ProjectDirectories",
@@ -112,8 +113,8 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	                                 "TriggerExit",
 	                                 "TweenFinished",
 	                                 "TweenTrack" });
-	CHECK(registry.GetStructs()[26] == layer.get());
-	CHECK(registry.GetStructs()[27] == stats.get());
+	CHECK(registry.GetStructs()[27] == layer.get());
+	CHECK(registry.GetStructs()[28] == stats.get());
 
 	CHECK(stats->GetName() == "TestStats");
 	REQUIRE(stats->GetFields().size() == 3);
@@ -165,7 +166,7 @@ TEST_CASE("Reflection: structs are registered with their fields and defaults")
 	TypeRegistry other;
 	RegisterEngineTypes(other);
 	CHECK(other.FindStruct("TestStats") == nullptr);
-	CHECK(other.GetStructs().size() == 31);
+	CHECK(other.GetStructs().size() == 32);
 }
 
 TEST_CASE("Reflection: struct fields are read and written through FieldValue")

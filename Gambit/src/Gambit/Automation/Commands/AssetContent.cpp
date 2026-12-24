@@ -121,6 +121,63 @@ namespace Gambit::CommandSupport
 			return list;
 		}
 
+		// The nodes that became colliders, lights and cameras, as the import settings asked (D-142).
+		void DescribeExtras(const Model& model, Json& json)
+		{
+			Json colliders = Json::array();
+			Json lights = Json::array();
+			Json cameras = Json::array();
+			for (const ModelNode& node : model.GetNodes())
+			{
+				const auto add = [&node](Json& list, std::string_view kind) {
+					Json entry = Json::object();
+					entry["node"] = node.Name;
+					entry["type"] = std::string(kind);
+					list.push_back(std::move(entry));
+				};
+				if (node.MeshCollider)
+				{
+					add(colliders, "Mesh");
+				}
+				if (node.HullCollider)
+				{
+					add(colliders, "ConvexHull");
+				}
+				if (node.BoxCollider)
+				{
+					add(colliders, "Box");
+				}
+				if (node.SphereCollider)
+				{
+					add(colliders, "Sphere");
+				}
+				if (node.CapsuleCollider)
+				{
+					add(colliders, "Capsule");
+				}
+				if (node.DirectionalLight)
+				{
+					add(lights, "Directional");
+				}
+				if (node.PointLight)
+				{
+					add(lights, "Point");
+				}
+				if (node.SpotLight)
+				{
+					add(lights, "Spot");
+				}
+				if (node.Camera)
+				{
+					add(cameras,
+					    node.Camera->Projection == ProjectionType::Perspective ? "Perspective" : "Orthographic");
+				}
+			}
+			json["colliders"] = std::move(colliders);
+			json["lights"] = std::move(lights);
+			json["cameras"] = std::move(cameras);
+		}
+
 		Json DescribeModel(AssetManager& assets, const Model& model)
 		{
 			// Animation.Play names the entity with the Animator, so say which node that is.
@@ -147,6 +204,7 @@ namespace Gambit::CommandSupport
 			json["skeletons"] = DescribeSubAssets<Skeleton>(assets, model, DescribeSkeleton);
 			json["clips"] = DescribeSubAssets<AnimationClip>(assets, model, DescribeClip);
 			json["animators"] = std::move(animators);
+			DescribeExtras(model, json);
 			return json;
 		}
 	}

@@ -16,12 +16,13 @@ namespace Gambit
 	// - Textures: "Texture/<name>", sRGB when a material uses them as base color or emissive, linear otherwise (a
 	//   texture used both ways becomes two, the linear one keyed "<name> (Linear)"); filters and wrap modes come from
 	//   the glTF sampler.
-	// - Nodes: the default scene's hierarchy with transforms, meshes, cameras and KHR_lights_punctual lights.
+	// - Nodes: the default scene's hierarchy with transforms and meshes; cameras, KHR_lights_punctual lights and
+	//   colliders by name as the ModelImportSettings ask (D-142). Lengths are metres, as glTF says.
 	// - Skins and animations (D-116): "Skeleton/<skin name>" sub-assets, skinned meshes bound to them (one mesh per
 	//   skin it is drawn with) and "AnimationClip/<name>" sub-assets, with events from the animation's extras and from
 	//   the sidecar "<model>.ganim". docs/guides/Animation.md has the details.
 	// Names that are missing or shared become "#<index>". Files that require other extensions are refused; morph
-	// targets and GPU instancing are not imported (a warning says so).
+	// GPU instancing is not imported (a warning says so).
 	class GltfImporter final : public IAssetImporter
 	{
 	public:

@@ -2,8 +2,38 @@
 
 #include "Gambit/Renderer/Model.h"
 
+#include "Gambit/Reflection/TypeRegistry.h"
+#include "Gambit/Serialization/FieldSerializer.h"
+
 namespace Gambit
 {
+	Result<ModelImportSettings>
+	ParseModelImportSettings(const TypeRegistry& types, const Json& settings, LoadReport& report)
+	{
+		const Ref<const StructInfo> info = types.FindStruct<ModelImportSettings>();
+		GB_CORE_VERIFY(info != nullptr, "the TypeRegistry lacks the renderer types (RegisterEngineTypes)");
+		ModelImportSettings parsed;
+		if (Result<void> read = StructFromJson(*info, settings, &parsed, "/ImportSettings", report); !read)
+		{
+			return read.GetError();
+		}
+		return parsed;
+	}
+
+	void RegisterModelTypes(TypeRegistry& registry)
+	{
+		registry.RegisterStruct<ModelImportSettings>("ModelImportSettings")
+			.Field(
+				"ImportColliders", &ModelImportSettings::ImportColliders,
+				Attr::Tooltip{ "Nodes named ..._COL, _CONVEXCOL, _BOXCOL, _SPHERECOL or _CAPSULECOL become colliders" })
+			.Field(
+				"ImportLights", &ModelImportSettings::ImportLights,
+				Attr::Tooltip{ "The lights of the file become light components" })
+			.Field(
+				"ImportCameras", &ModelImportSettings::ImportCameras,
+				Attr::Tooltip{ "The cameras of the file become camera components, never the primary one" });
+	}
+
 	Model::Model(std::vector<ModelNode> nodes, std::vector<SubAssetRef> subAssets, std::vector<ModelAnimator> animators)
 		: m_Nodes(std::move(nodes)), m_SubAssets(std::move(subAssets)), m_Animators(std::move(animators))
 	{

@@ -484,6 +484,70 @@ TEST_CASE("Animation: a model reloaded with other morph targets while a clip mov
 	CHECK(AnimationWorld::Find(world)->GetProblems().empty());
 }
 
+TEST_CASE("Animation: new morph targets get the mesh's weights when what a clip held goes back")
+{
+	// Targets with the default weights 0.25, 0.5, ..., which the clip moves to 3.
+	const auto file = [](int count) {
+		Quad quad;
+		Json names = Json::array();
+		std::vector<float> defaults;
+		for (int target = 0; target < count; ++target)
+		{
+			quad.Target(Json{ { "POSITION", quad.Vectors(std::vector<float>(12, 1.0f)) } });
+			names.push_back(std::format("T{}", target));
+			defaults.push_back(0.25f * static_cast<float>(target + 1));
+		}
+		std::vector<float> keys = defaults;
+		keys.insert(keys.end(), static_cast<size_t>(count), 3.0f);
+		Json& document = quad.Gltf.Document;
+		document["meshes"][0]["extras"] = { { "targetNames", names } };
+		document["meshes"][0]["weights"] = defaults;
+		const int times = quad.Gltf.Accessor<float>({ 0, 1 }, GltfBuilder::Float, "SCALAR");
+		const int weights = quad.Gltf.Accessor<float>(keys, GltfBuilder::Float, "SCALAR");
+		document["animations"] = Json::array(
+			{ Json{ { "name", "swell" },
+		            { "samplers", Json::array({ Json{ { "input", times }, { "output", weights } } }) },
+		            { "channels",
+		              Json::array({ Json{ { "sampler", 0 },
+		                                  { "target", Json{ { "node", 0 }, { "path", "weights" } } } } }) } } });
+		return quad;
+	};
+	RendererProject project;
+	Quad first = file(2);
+	const Result<Ref<Asset>> loaded = first.Load(project);
+	REQUIRE(loaded.HasValue());
+	World world(project.Types.Registry);
+	REQUIRE(ModelUtils::Instantiate(world, *std::static_pointer_cast<Model>(*loaded)).HasValue());
+	REQUIRE(AttachAnimation(world, { &project.Assets }).HasValue());
+	Entity quad = world.FindEntityByName("Quad");
+	Entity animator;
+	for (const entt::entity entity : world.View<AnimatorComponent>())
+	{
+		animator = Entity(entity, &world);
+	}
+	REQUIRE((quad && animator));
+	quad.GetComponent<MorphWeightsComponent>().Weights = { 0.75f, -1.0f }; // gameplay's, before the clip takes them
+	PlayOptions options;
+	options.Loop = false;
+	REQUIRE(PlayClip(world, animator, animator.GetComponent<AnimatorComponent>().Clips.at(0), options).HasValue());
+	const auto step = [&world] { world.Tick(TimeStep(0.5f), SimulationMode::Play); };
+	step();
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 3.0f, 3.0f });
+
+	project.Directory.WriteFile("Assets/Q.gltf", file(4).Gltf.Text());
+	REQUIRE(project.Assets.ReloadAsset(project.Assets.GetHandle("Assets/Q.gltf")).HasValue());
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 3.0f, 3.0f, 3.0f, 3.0f });
+	// Half faded out, the new targets are halfway to the mesh's own weights.
+	animator.GetComponent<AnimatorComponent>().Layers.at(0).Weight = 0.5f;
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 1.875f, 1.0f, 1.875f, 2.0f });
+	animator.GetComponent<AnimatorComponent>().Layers.at(0).Weight = 0.0f;
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 0.75f, -1.0f, 0.75f, 1.0f });
+}
+
 TEST_CASE("Animation: morph weights resolve against the mesh: missing ones are the defaults, extra ones nothing")
 {
 	MorphScene scene;

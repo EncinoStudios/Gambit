@@ -5,6 +5,7 @@
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/Internal/GltfBudget.h"
+#include "Gambit/Renderer/Internal/GltfColliders.h"
 #include "Gambit/Renderer/Internal/GltfRig.h"
 #include "Gambit/Renderer/Material.h"
 #include "Gambit/Renderer/MeshUtils.h"
@@ -253,8 +254,8 @@ namespace Gambit
 		class GltfImport
 		{
 		public:
-			GltfImport(const AssetLoadContext& context, cgltf_data& data)
-				: m_Context(context), m_Data(data), m_Budget(data)
+			GltfImport(const AssetLoadContext& context, cgltf_data& data, const ModelImportSettings& settings)
+				: m_Context(context), m_Data(data), m_Settings(settings), m_Budget(data)
 			{}
 
 			[[nodiscard]] Result<Ref<Asset>> Run()
@@ -278,6 +279,10 @@ namespace Gambit
 				{
 					return layout.GetError();
 				}
+				if (m_Settings.ImportColliders)
+				{
+					MakeColliders(layout->Nodes);
+				}
 				std::vector<SubAssetRef> subAssets;
 				for (const std::vector<SubAssetRef>* list :
 				     { &m_Textures, &m_Materials, &m_Meshes, &layout->Skeletons, &layout->Clips })
@@ -298,6 +303,34 @@ namespace Gambit
 
 		private:
 			void Warn(std::string message) { m_Context.Report.Warn("", std::move(message)); }
+
+			// Nodes named as colliders collide with their mesh instead of drawing it (D-142).
+			void MakeColliders(std::vector<ModelNode>& nodes)
+			{
+				for (ModelNode& node : nodes)
+				{
+					const std::optional<Internal::ColliderSuffix> suffix = Internal::FindColliderSuffix(node.Name);
+					if (!suffix)
+					{
+						continue;
+					}
+					if (!node.Mesh.IsValid())
+					{
+						Warn(std::format("node '{}' is named as a collider but has no mesh", node.Name));
+						continue;
+					}
+					if (node.Skin >= 0)
+					{
+						Warn(std::format(
+							"node '{}' is skinned, which a collider cannot follow; it is drawn", node.Name));
+						continue;
+					}
+					const auto mesh = std::ranges::find(m_Meshes, node.Mesh, &SubAssetRef::Handle);
+					GB_CORE_VERIFY(mesh != m_Meshes.end(), "a node draws a mesh that was not imported");
+					Internal::MakeCollider(
+						node, *suffix, static_cast<const MeshSource&>(*mesh->Object).GetData(), m_Context.Report);
+				}
+			}
 
 			void ReportIgnoredFeatures()
 			{
@@ -1535,11 +1568,11 @@ namespace Gambit
 				{
 					node.MorphWeights = StartWeights(gltfNode, index);
 				}
-				if (gltfNode.camera != nullptr)
+				if (gltfNode.camera != nullptr && m_Settings.ImportCameras)
 				{
-					node.Camera = ConvertCamera(*gltfNode.camera);
+					node.Camera = ConvertCamera(*gltfNode.camera, node.Name);
 				}
-				if (gltfNode.light != nullptr)
+				if (gltfNode.light != nullptr && m_Settings.ImportLights)
 				{
 					ConvertLight(*gltfNode.light, node);
 				}
@@ -1563,7 +1596,8 @@ namespace Gambit
 				return weights;
 			}
 
-			static CameraComponent ConvertCamera(const cgltf_camera& gltfCamera)
+			// The camera of a node; none, with a warning, when its numbers describe no view.
+			std::optional<CameraComponent> ConvertCamera(const cgltf_camera& gltfCamera, const std::string& node)
 			{
 				CameraComponent camera;
 				camera.Primary = false;
@@ -1586,14 +1620,36 @@ namespace Gambit
 						camera.Far = perspective.zfar;
 					}
 				}
+				const bool view = camera.Projection == ProjectionType::Orthographic
+					? std::isfinite(camera.OrthoSize) && camera.OrthoSize > 0.0f
+					: camera.VerticalFOV > 0.0f && camera.VerticalFOV < 180.0f && camera.Near > 0.0f;
+				if (!(view && std::isfinite(camera.Near) && std::isfinite(camera.Far) && camera.Far > camera.Near))
+				{
+					Warn(std::format("the camera of node '{}' describes no view; it is not imported", node));
+					return std::nullopt;
+				}
 				return camera;
 			}
 
 			// KHR_lights_punctual: lux for directional lights, candela for point and spot lights (whose lumens are
 			// 4 pi times that), ranges in meters (undefined means unlimited), half cone angles in radians.
-			static void ConvertLight(const cgltf_light& light, ModelNode& node)
+			void ConvertLight(const cgltf_light& light, ModelNode& node)
 			{
 				const glm::vec3 color = glm::make_vec3(light.color);
+				const std::array<float, 7> numbers = { color.x,
+					                                   color.y,
+					                                   color.z,
+					                                   light.intensity,
+					                                   light.range,
+					                                   light.spot_inner_cone_angle,
+					                                   light.spot_outer_cone_angle };
+				if (!std::ranges::all_of(numbers, [](float value) { return std::isfinite(value) && value >= 0.0f; }))
+				{
+					Warn(std::format(
+						"the light of node '{}' has a number that is negative or not finite; it is not imported",
+						node.Name));
+					return;
+				}
 				switch (light.type)
 				{
 					case cgltf_light_type_directional:
@@ -1615,6 +1671,7 @@ namespace Gambit
 
 			const AssetLoadContext& m_Context;
 			cgltf_data& m_Data;
+			ModelImportSettings m_Settings;
 			Internal::GltfBudget m_Budget;
 			std::vector<TextureUse> m_TextureUses;
 			std::vector<std::string> m_TextureKeys;
@@ -1632,6 +1689,12 @@ namespace Gambit
 
 	Result<Ref<Asset>> GltfImporter::Load(const AssetLoadContext& context) const
 	{
+		const Result<ModelImportSettings> settings =
+			ParseModelImportSettings(context.Types, context.Metadata.ImportSettings, context.Report);
+		if (!settings)
+		{
+			return AddSource(AssetMetadata::GetMetaPath(context.Record.Path), settings.GetError());
+		}
 		Result<Buffer> bytes = context.Vfs.ReadBinary(context.Record.Path);
 		if (!bytes)
 		{
@@ -1675,6 +1738,6 @@ namespace Gambit
 		{
 			return Error::Format("the glTF data is inconsistent: {}", Describe(valid));
 		}
-		return GltfImport(context, *data).Run();
+		return GltfImport(context, *data, *settings).Run();
 	}
 }

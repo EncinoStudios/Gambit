@@ -454,3 +454,27 @@ TEST_CASE("Automation: prefab.instantiate adds a model with its animator")
 	const Json body = fixture.Succeed("entity.get", J(R"({"entity": "Body"})"));
 	CHECK(body.at("components").at("SkinnedMesh").at("Animator") == armature.at("uuid"));
 }
+
+TEST_CASE("Automation: asset.info lists the colliders, lights and cameras of a model (D-142)")
+{
+	AutomationFixture fixture;
+	fixture.CreateProject();
+	const auto models = std::filesystem::path(GB_TEST_ASSETS_DIR) / "Models";
+	Import(fixture, models / "Shapes.glb", "Assets/Shapes.glb");
+	const auto content = [&fixture] {
+		return fixture.Succeed("asset.info", J(R"({"asset": "Assets/Shapes.glb"})")).at("content");
+	};
+	CHECK(content().at("lights").empty());
+	CHECK(content().at("cameras").empty());
+	CHECK(content().at("colliders").empty());
+
+	Json arguments = J(R"({"path": "Assets/Shapes.glb", "overwrite": true,
+		"importSettings": {"ImportLights": true, "ImportCameras": true}})");
+	arguments["source"] = (models / "Shapes.glb").string();
+	fixture.Succeed("asset.import", arguments);
+	const Json after = content();
+	REQUIRE(after.at("lights").size() == 2);
+	CHECK(after.at("lights")[0] == J(R"({"node": "Sun", "type": "Directional"})"));
+	CHECK(after.at("lights")[1] == J(R"({"node": "Torch", "type": "Spot"})"));
+	CHECK(after.at("cameras") == J(R"([{"node": "TopView", "type": "Orthographic"}])"));
+}

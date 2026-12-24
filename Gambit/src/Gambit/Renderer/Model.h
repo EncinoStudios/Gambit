@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Gambit/Asset/Asset.h"
+#include "Gambit/Core/Result.h"
 #include "Gambit/Math/Math.h"
+#include "Gambit/Physics/Components/PhysicsComponents.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Serialization/Json.h"
 
 #include <cstdint>
 #include <optional>
@@ -11,6 +14,26 @@
 
 namespace Gambit
 {
+	class TypeRegistry;
+
+	// How a model file is imported: the ImportSettings of its .meta file, the reflected struct "ModelImportSettings"
+	// (D-142).
+	struct ModelImportSettings
+	{
+		bool ImportColliders = true; // nodes named ..._COL and the like become colliders and are not drawn
+		bool ImportLights = false;   // KHR_lights_punctual; exporters add those of their default scene
+		bool ImportCameras = false;  // never the primary one
+
+		friend bool operator==(const ModelImportSettings&, const ModelImportSettings&) = default;
+	};
+
+	// The import settings of a .meta file (missing members take their defaults, unknown ones are warnings).
+	[[nodiscard]] Result<ModelImportSettings>
+	ParseModelImportSettings(const TypeRegistry& types, const Json& settings, LoadReport& report);
+
+	// Registers the struct "ModelImportSettings".
+	void RegisterModelTypes(TypeRegistry& registry);
+
 	// One node of a model's hierarchy: a transform relative to its parent and what hangs at it.
 	struct ModelNode
 	{
@@ -28,6 +51,12 @@ namespace Gambit
 		std::optional<DirectionalLightComponent> DirectionalLight;
 		std::optional<PointLightComponent> PointLight;
 		std::optional<SpotLightComponent> SpotLight;
+		// Colliders by name (D-142): a node has at most one, and then no Mesh.
+		std::optional<MeshColliderComponent> MeshCollider;
+		std::optional<ConvexHullColliderComponent> HullCollider;
+		std::optional<BoxColliderComponent> BoxCollider;
+		std::optional<SphereColliderComponent> SphereCollider;
+		std::optional<CapsuleColliderComponent> CapsuleCollider;
 		// A skinned mesh (D-116): the index in Model::GetAnimators() of the animator whose space its vertices are in
 		// (the node's own transform does not move them); -1 for everything else.
 		int32_t Skin = -1;

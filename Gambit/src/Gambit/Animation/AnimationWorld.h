@@ -56,6 +56,7 @@ namespace Gambit
 		bool HoldsRotation = false;
 		bool HoldsScale = false;
 		std::vector<float> BaseWeights; // the same for morph weights: empty for an entity no clip gives any
+		size_t MeshTargets = 0;         // the targets its mesh had then: a reloaded one may have more
 		bool HoldsWeights = false;
 
 		[[nodiscard]] bool IsHeld() const noexcept

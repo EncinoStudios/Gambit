@@ -918,3 +918,9 @@ The foot placement example runs in `PostPhysics`: in `Update` the character has 
 that divides by zero does not make a face vanish. A mesh whose deltas (40 bytes each) or vertices do not fit into what the device shows a
 shader of one buffer (`MaxStorageBufferRange`, 128 MB guaranteed) is drawn without its targets, with a warning. Splitting it over
 several buffers waits until a project needs it.
+
+**D-150 Details of colliders by name (T34; needs confirmation; extends D-142).** A number appended after a dot (`Crate_BOXCOL.001`,
+as Blender makes names unique) does not count for the suffix. Box, sphere and capsule are fitted around the vertices in the
+node's space; a capsule lies along the longest side of their box and is a sphere when nothing straight is left. A side of no
+size gets 1 mm. A skinned node is no collider and stays drawn, with a warning. Lights with negative or endless numbers and
+cameras that describe no view are left out, with a warning.

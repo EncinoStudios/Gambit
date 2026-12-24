@@ -128,6 +128,8 @@ TEST_CASE("Renderer: a .gltf with an external buffer and images imports as a mod
 	project.Assets.Scan();
 	const AssetHandle handle = project.Assets.GetHandle(CubePath);
 	REQUIRE(project.Assets.GetType(handle) == AssetType::Model);
+	REQUIRE(project.Assets.SetImportSettings(handle, Json{ { "ImportLights", true }, { "ImportCameras", true } })
+	            .HasValue());
 	const Ref<Model> model = project.Assets.GetAsset<Model>(handle);
 	REQUIRE(model != nullptr);
 
@@ -304,6 +306,8 @@ TEST_CASE("Renderer: a binary glTF imports strips, fans, quantized data, lights 
 	project.CopyTestAsset("Models/Shapes.glb", ShapesPath);
 	project.Assets.Scan();
 	const AssetHandle handle = project.Assets.GetHandle(ShapesPath);
+	REQUIRE(project.Assets.SetImportSettings(handle, Json{ { "ImportLights", true }, { "ImportCameras", true } })
+	            .HasValue());
 	const ScopedLogCapture log;
 	const Ref<Model> model = project.Assets.GetAsset<Model>(handle);
 	REQUIRE(model != nullptr);
@@ -704,6 +708,10 @@ TEST_CASE("Renderer: ModelUtils::Instantiate turns a model's nodes into entities
 	RendererProject project;
 	project.CopyTexturedCube();
 	project.Assets.Scan();
+	REQUIRE(project.Assets
+	            .SetImportSettings(
+					project.Assets.GetHandle(CubePath), Json{ { "ImportLights", true }, { "ImportCameras", true } })
+	            .HasValue());
 	const Ref<Model> model = project.Assets.GetAsset<Model>(project.Assets.GetHandle(CubePath));
 	REQUIRE(model != nullptr);
 

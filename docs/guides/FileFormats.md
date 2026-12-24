@@ -147,7 +147,8 @@ does not break references:
 
 `ImportSettings` belong to the importer of the type (textures: the reflected struct `TextureImportSettings`,
 `{ "Srgb": true, "GenerateMips": true, "Filter": "Linear", "WrapU": "Repeat", "WrapV": "Repeat" }`, `Filter` also
-`Nearest`, wraps also `ClampToEdge` and `MirroredRepeat`; missing members take these defaults). Files that contain
+`Nearest`, wraps also `ClampToEdge` and `MirroredRepeat`; glTF models: `ModelImportSettings`,
+`{ "ImportColliders": true, "ImportLights": false, "ImportCameras": false }`; missing members take these defaults). Files that contain
 assets (glTF models, D-038) list them with their handles, so that re-importing keeps references to them:
 
 ```json
@@ -223,7 +224,20 @@ or base64 data URIs, `.glb` files embedded ones. The file is a `Model` asset; it
 sub-assets keyed by their glTF names (D-038), meshes with one submesh per triangle primitive. Extensions: see D-045.
 Morph targets (POSITION, NORMAL and TANGENT deltas, sparse accessors, `extras.targetNames`, node and mesh `weights`,
 weight animations) are imported, only the vertices they move; other target attributes are ignored with a warning.
-Generate test files with `tools/gen_test_gltf.py`.
+Lengths are metres and +Y is up, as glTF says; nothing is scaled. Generate test files with `tools/gen_test_gltf.py`.
+
+The import settings (D-142, D-150) say what else becomes of a node:
+
+- `ImportColliders` (on): a node whose name ends in `_COL` (triangle mesh), `_CONVEXCOL` (convex hull), `_BOXCOL`,
+  `_SPHERECOL` or `_CAPSULECOL` becomes a collider and is not drawn. A number that a tool appends to keep names unique
+  (`.001`) does not count. Box, sphere and capsule are fitted around the mesh's vertices in the node's space: the box
+  around them, the sphere about the box's centre through the farthest vertex, the capsule along the box's longest side (a
+  sphere when there is no straight part). Morph targets do not collide; a skinned node is drawn, with a warning. The
+  collider is static until the node or one above it gets a `RigidBody`.
+- `ImportLights` (off): `KHR_lights_punctual` lights (lux, candela turned into lumens, range 0 is unlimited).
+- `ImportCameras` (off): cameras, never the primary one.
+
+`gambit asset import --import-settings '{"ImportLights": true}' ...` sets them; `asset info` lists what came of them.
 
 ## CSV data tables
 

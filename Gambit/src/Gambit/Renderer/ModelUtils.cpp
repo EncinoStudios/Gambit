@@ -94,6 +94,26 @@ namespace Gambit::ModelUtils
 			{
 				entity.AddComponent<SpotLightComponent>(*node.SpotLight);
 			}
+			if (node.MeshCollider.has_value())
+			{
+				entity.AddComponent<MeshColliderComponent>(*node.MeshCollider);
+			}
+			if (node.HullCollider.has_value())
+			{
+				entity.AddComponent<ConvexHullColliderComponent>(*node.HullCollider);
+			}
+			if (node.BoxCollider.has_value())
+			{
+				entity.AddComponent<BoxColliderComponent>(*node.BoxCollider);
+			}
+			if (node.SphereCollider.has_value())
+			{
+				entity.AddComponent<SphereColliderComponent>(*node.SphereCollider);
+			}
+			if (node.CapsuleCollider.has_value())
+			{
+				entity.AddComponent<CapsuleColliderComponent>(*node.CapsuleCollider);
+			}
 			const Entity nodeParent = node.Parent >= 0 ? entities[static_cast<size_t>(node.Parent)] : root;
 			const Result<void> attached = world.SetParent(entity, nodeParent);
 			GB_CORE_VERIFY(

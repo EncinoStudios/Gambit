@@ -8,7 +8,7 @@ follows. Decisions: D-100 to D-115.
 `Box`, `Sphere`, `Capsule`, `Cylinder`, `ConvexHull` (a mesh or inline points) and `Mesh` colliders give an entity its
 shape; `RigidBody` makes it `Dynamic`, `Kinematic` or `Static`. Without a `RigidBody` colliders are static. Colliders of
 child entities that have no body of their own join their parent's (compound). Mesh colliders are for static and kinematic
-bodies. `Transform` scale is part of the shape (spheres: largest axis; capsules, cylinders: larger of X and Z, and Y).
+bodies. A model brings colliders for nodes named `..._COL`, `_BOXCOL` and the like (`FileFormats.md`). `Transform` scale is part of the shape (spheres: largest axis; capsules, cylinders: larger of X and Z, and Y).
 
 - Dynamic: moved by gravity, contacts, joints and `Physics.AddForce` / `AddImpulse`. Writing its `Transform` teleports it.
 - Kinematic: moved by its velocity, or by writing its `Transform` (it pushes what is in the way).

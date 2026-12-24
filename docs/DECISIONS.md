@@ -996,5 +996,19 @@ sizes count against a budget as in D-131.
 
 **D-161 miniaudio is patched (T16; extends D-003, D-160; to be confirmed).** dr_flac, part of miniaudio 0.11.25 (the latest
 release), reads outside its buffers when a seek in a damaged FLAC stream leaves the header of one frame over the samples of
-another; a test with random damage crashed on it. `ThirdParty/patches/miniaudio.patch` adds one check to the read. A
-decoder of the engine also reads nothing more after a seek that failed.
+another; a test with random damage crashed on it. `ThirdParty/patches/miniaudio.patch` adds one check to the read, and
+one to the seek, whose step could be computed as 0 by 0. A decoder of the engine also reads nothing more after a seek
+that failed.
+
+**D-162 Streams are decoded by the mixer's thread (T16; changes D-160; to be confirmed).** miniaudio's own streaming
+belongs to its resource manager, which reads files itself and decodes on threads whose progress a caller cannot wait for:
+a rendering would not give the same samples twice (D-159). A streamed clip instead keeps its compressed bytes (read
+through the VFS when it is loaded) and each voice decodes it into a ring of 0.68 s: with a device on one thread of the
+mixer, in pulled rendering inside `Render`. miniaudio is built without its resource manager.
+
+**D-163 What the mixer takes from the simulation (T16; extends D-157, D-158; to be confirmed).** A voice jumps when it is
+more than 0.1 s from the simulation's `Time`, measured without the Doppler effect: the effect changes the pitch that is
+heard, not where the sound is, so a source that moves would otherwise jump again and again; over a long approach the
+heard place drifts from `Time` until the sound starts anew. Voices go to the sounds by priority (higher first), then
+loudness, and a sound that has one keeps it against one up to 10 % louder. The limiter has no look-ahead: its gain drops
+at once, returns in about 100 ms and keeps the output within 0.98.

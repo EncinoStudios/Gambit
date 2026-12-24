@@ -120,9 +120,9 @@ namespace Gambit
 
 		// ---- Sources. The entity must have an AudioSource; `fade` is in seconds. ----
 
-		void Play(World& world, Entity entity, float fade = 0.0f); // from the start
-		void Stop(Entity entity, float fade = 0.0f);               // Time goes back to 0
-		void Pause(Entity entity, float fade = 0.0f);              // Time stays
+		void Play(Entity entity, float fade = 0.0f);  // from the start
+		void Stop(Entity entity, float fade = 0.0f);  // Time goes back to 0
+		void Pause(Entity entity, float fade = 0.0f); // Time stays
 		void Resume(Entity entity, float fade = 0.0f);
 		void Seek(Entity entity, double seconds);
 

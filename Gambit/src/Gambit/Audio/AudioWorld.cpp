@@ -222,9 +222,8 @@ namespace Gambit
 
 	// ---- Sources ----
 
-	void AudioWorld::Play(World& world, Entity entity, float fade)
+	void AudioWorld::Play(Entity entity, float fade)
 	{
-		static_cast<void>(world);
 		AudioSourceComponent& source = entity.GetComponent<AudioSourceComponent>();
 		source.Playing = true;
 		source.Time = 0.0;

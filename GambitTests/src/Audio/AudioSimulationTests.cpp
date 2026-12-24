@@ -140,10 +140,10 @@ TEST_CASE("Audio: stop, pause, resume and seek, with and without fades")
 	CHECK(TimeOf(source) == 0.0);
 	CHECK(fixture.Finished().empty()); // stopped is not finished
 
-	audio.Play(fixture.Scene, source);
+	audio.Play(source);
 	fixture.Tick(3);
 	CHECK(TimeOf(source) == 2 * Tick);
-	audio.Play(fixture.Scene, source);
+	audio.Play(source);
 	CHECK(TimeOf(source) == 0.0);
 }
 
@@ -255,7 +255,7 @@ TEST_CASE("Audio: a clip reloaded or removed while it plays")
 	CHECK(fixture.Finished().size() == 2);
 
 	const uint32_t next = *fixture.Audio().PlayOneShot(clip, {});
-	fixture.Audio().Play(fixture.Scene, source);
+	fixture.Audio().Play(source);
 	fixture.Tick(2);
 	ScopedLogCapture log;
 	fixture.Directory.WriteFile("Assets/Clip.wav", "no longer a sound");

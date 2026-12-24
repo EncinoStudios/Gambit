@@ -303,7 +303,7 @@ namespace Gambit
 			table["Play"] = [engine](const ScriptEntity& entity, sol::object fade) {
 				const float seconds = CheckFade(fade, "Audio.Play");
 				const Source source = RequirePlayableSource(*engine, entity, "Audio.Play");
-				source.Audio->Play(*engine->GetWorld(), source.Self, seconds);
+				source.Audio->Play(source.Self, seconds);
 			};
 			table["Stop"] = [engine](const ScriptEntity& entity, sol::object fade) {
 				const float seconds = CheckFade(fade, "Audio.Stop");

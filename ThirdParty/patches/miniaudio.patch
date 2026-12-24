@@ -7,11 +7,28 @@ decode over the header of the decoded one, and the next read trusts the new head
 header over a mono stream reads through a null pointer). The read checks that header and samples agree, and decodes the
 next frame when they do not.
 
+The binary search of dr_flac's seek also turned a ratio of nothing by nothing into an integer in a damaged stream,
+which is undefined; such a step is none.
+
 diff --git a/miniaudio.h b/miniaudio.h
-index c6d493e..0d5b6f8 100644
+index c6d493e..decf750 100644
 --- a/miniaudio.h
 +++ b/miniaudio.h
-@@ -92288,6 +92288,13 @@ MA_API ma_uint64 ma_dr_flac_read_pcm_frames_f32(ma_dr_flac* pFlac, ma_uint64 fra
+@@ -88364,7 +88364,12 @@ static ma_bool32 ma_dr_flac__seek_to_pcm_frame__binary_search_internal(ma_dr_fla
+                         if (byteRangeHi < byteRangeLo) {
+                             byteRangeHi = byteRangeLo;
+                         }
+-                        targetByte = lastSuccessfulSeekOffset + (ma_uint64)(((ma_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0f) * approxCompressionRatio);
++                        /* Gambit: the ratio of a damaged stream is not always a number (0 by 0). */
++                        float byteStep = ((ma_int64)((pcmFrameIndex-pcmRangeLo) * pFlac->channels * pFlac->bitsPerSample)/8.0f) * approxCompressionRatio;
++                        if (!(byteStep >= 0.0f && byteStep < 1.0e18f)) {
++                            byteStep = 0.0f;
++                        }
++                        targetByte = lastSuccessfulSeekOffset + (ma_uint64)byteStep;
+                         if (targetByte > byteRangeHi) {
+                             targetByte = byteRangeHi;
+                         }
+@@ -92288,6 +92293,13 @@ MA_API ma_uint64 ma_dr_flac_read_pcm_frames_f32(ma_dr_flac* pFlac, ma_uint64 fra
              if (frameCountThisIteration > pFlac->currentFLACFrame.pcmFramesRemaining) {
                  frameCountThisIteration = pFlac->currentFLACFrame.pcmFramesRemaining;
              }

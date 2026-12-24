@@ -7,10 +7,12 @@ Running log of the implementation of `T16.md`. Newest state at the top of each l
   hostile files
 - [x] b) simulation: components, `AudioWorld`, `AudioSystem`, events, problems, copies and hashes, script API, Lua
   tests. Committed together with a).
-- [ ] c) mixer: extraction, pulled rendering, buses, spatial, voices, limiter, streaming, tests on samples
+- [x] c) mixer: extraction, pulled rendering, buses, spatial, voices, limiter, streaming, tests on samples (D-162,
+  D-163)
 - [ ] d) real and null device, loss and recovery, thread sanitizer, `--no-audio`, `sim.run` with sound, settings
 - [ ] e) FeatureTest scene, guides, API docs, cost, ROADMAP `review`
-- [ ] ASan + UBSan run over `Audio: *`
+- [x] ASan + UBSan (clang) over `Audio: *` after b): clean. UBSan was off for libogg and libvorbis themselves, which
+  do pointer arithmetic on null and shift into the sign bit in correct files; ASan was on. Rerun after c) and d).
 
 ## Decisions of the simulation not written in D-157 (to be kept in the Audio guide)
 - A sound does not advance in the tick it starts in; fades run from the tick they are asked for in.

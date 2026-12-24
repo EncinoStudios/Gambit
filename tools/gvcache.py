@@ -33,6 +33,15 @@ class CacheError(Exception):
 def read_gltf(path: Path, name: str | None) -> tuple[list, list, list]:
     """The source vertices of one mesh of a .gltf or .glb file (positions, normals or an empty list) and its
     triangles, in the order the engine numbers them: the triangle primitives' POSITION accessors one after the other."""
+    try:
+        return parse_gltf(path, name)
+    except CacheError:
+        raise
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error) as error:
+        raise CacheError(f"{path}: not a valid glTF 2.0 file ({type(error).__name__}: {error})") from error
+
+
+def parse_gltf(path: Path, name: str | None) -> tuple[list, list, list]:
     data = path.read_bytes()
     binary = None
     if data[:4] == b"glTF":
@@ -64,9 +73,12 @@ def read_gltf(path: Path, name: str | None) -> tuple[list, list, list]:
     def accessor(index: int) -> list:
         item = document["accessors"][index]
         if "sparse" in item or "bufferView" not in item:
-            raise CacheError(f"{path}: sparse accessors are not supported here")
+            raise CacheError(f"{path}: compressed meshes and sparse accessors are not supported here")
         width = {"SCALAR": 1, "VEC3": 3}[item["type"]]
-        code = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[item["componentType"]]
+        kind = item["componentType"]
+        if width == 3 and kind != 5126:
+            raise CacheError(f"{path}: quantized positions and normals are not supported here: export floats")
+        code = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[kind]
         view = document["bufferViews"][item["bufferView"]]
         element = struct.calcsize(f"<{width}{code}")
         stride = view.get("byteStride", element)
@@ -96,6 +108,8 @@ def read_gltf(path: Path, name: str | None) -> tuple[list, list, list]:
             have_normals = False
         indices = ([value for (value,) in accessor(primitive["indices"])] if "indices" in primitive
                    else list(range(len(part))))
+        if any(index >= len(part) for index in indices):
+            raise CacheError(f"{path}: an index is beyond the vertices")
         triangles += [tuple(base + index for index in indices[i:i + 3]) for i in range(0, len(indices) - 2, 3)]
     if not positions:
         raise CacheError(f"{path}: the mesh has no triangles")
@@ -106,23 +120,29 @@ def read_obj(path: Path, scale: float, up: str) -> list:
     """The vertex positions of an OBJ file in metres, +Y up."""
     vertices = []
     with path.open(encoding="utf-8", errors="replace") as file:
-        for line in file:
+        for number, line in enumerate(file, 1):
             parts = line.split()
             if parts[:1] == ["v"]:
-                x, y, z = (float(part) * scale for part in parts[1:4])
+                try:
+                    x, y, z = (float(part) * scale for part in parts[1:4])
+                except ValueError:
+                    raise CacheError(f"{path}: line {number} is no vertex of three numbers") from None
+                if not all(abs(value) <= 1e6 for value in (x, y, z)):
+                    raise CacheError(f"{path}: line {number}: coordinates beyond a million metres or not finite")
                 vertices.append((x, z, -y) if up == "z" else (x, y, z))
     if not vertices:
         raise CacheError(f"{path}: no vertices")
     return vertices
 
 
-def match(sources: list, rest: list, tolerance: float) -> list:
-    """For every source vertex the rest vertex at its position (the nearest within `tolerance`)."""
+def match(sources: list, rest: list, tolerance: float) -> tuple[list, list]:
+    """For every source vertex the rest vertex at its position (the nearest within `tolerance`), and the pairs of rest
+    vertices that are both there: which of them a source vertex is cannot be told."""
     cell = max(tolerance, 1e-9)
     grid: dict = {}
     for index, position in enumerate(rest):
         grid.setdefault(tuple(math.floor(value / cell) for value in position), []).append(index)
-    result = []
+    result, twins = [], set()
     for number, position in enumerate(sources):
         key = tuple(math.floor(value / cell) for value in position)
         near = [index for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)
@@ -132,7 +152,8 @@ def match(sources: list, rest: list, tolerance: float) -> list:
             raise CacheError(f"vertex {number} of the glTF mesh at {position} has no vertex of the rest pose within "
                              f"{tolerance}: check --scale, --up, --rest and that object transforms are applied")
         result.append(best)
-    return result
+        twins.update((best, index) for index in near if index != best and rest[index] == rest[best])
+    return result, sorted(twins)
 
 
 def subtract(a: tuple, b: tuple) -> tuple:
@@ -249,19 +270,26 @@ def main() -> int:
     try:
         if not 0.0 < arguments.rate <= 1000.0:
             raise CacheError("--rate is above 0 and up to 1000")
+        if not (0.0 < arguments.scale < math.inf and 0.0 < arguments.tolerance < math.inf):
+            raise CacheError("--scale and --tolerance are above 0")
         sources, normals, triangles = read_gltf(arguments.mesh, arguments.mesh_name)
         rest = read_obj(arguments.rest, arguments.scale, arguments.up)
-        vertex_of = match(sources, rest, arguments.tolerance)
+        vertex_of, twins = match(sources, rest, arguments.tolerance)
         group = surfaces(vertex_of, normals)
         frames = []
         for path in arguments.frames:
             moved = read_obj(path, arguments.scale, arguments.up)
             if len(moved) != len(rest):
                 raise CacheError(f"{path}: {len(moved)} vertices, and the rest pose has {len(rest)}")
+            for first, second in twins:
+                if math.dist(moved[first], moved[second]) > arguments.tolerance:
+                    raise CacheError(f"{path}: vertices {first + 1} and {second + 1} are at one position in the rest "
+                                     "pose and move apart, so the glTF file's vertices there cannot be told from each "
+                                     "other: weld them, or keep the parts a little apart in the rest pose")
             positions = [moved[vertex] for vertex in vertex_of]
             frames.append((positions, compute_normals(positions, triangles, group)))
         arguments.output.write_bytes(encode(arguments.rate, frames))
-    except (CacheError, OSError, ValueError, KeyError, IndexError, struct.error) as error:
+    except (CacheError, OSError) as error:
         print(f"gvcache: {error}", file=sys.stderr)
         return 1
     print(f"Wrote {len(arguments.frames)} frames of {len(sources)} vertices to {arguments.output}")

@@ -3,9 +3,10 @@
 glTF 2.0 is the contract: a tool exports a `.glb` (or `.gltf`) and the engine reads it as it is, with no conversion step
 of its own. What a clip cannot say well, the motion of thousands of vertices, goes into a vertex cache (`.gvcache`).
 
-Per tool: [Blender](Blender.md), [Maya](Maya.md), [Houdini](Houdini.md). **None of the three was run for these guides**:
-their steps are taken from the vendors' documentation, linked there, and want checking in your version. What is stated
-about the engine and about `tools/gvcache.py` is covered by its tests.
+Per tool: [Blender](Blender.md), [Maya](Maya.md), [Houdini](Houdini.md). **Nobody has run the three tools for these
+guides.** Each says at its top what its steps were checked against: for Blender the exporters' source, for Maya the
+documentation of third-party converters, for Houdini nothing but search results. Please correct them when you have tried
+them. What is stated about the engine and about `tools/gvcache.py` is covered by its tests.
 
 ## The contract
 
@@ -15,8 +16,11 @@ about the engine and about `tools/gvcache.py` is covered by its tests.
 - **Names** become the names of sub-assets (`Mesh/Trunk`, clips, joints) and references follow them (D-038): keep them
   stable and unique between exports.
 - **Colliders** by node name: `_COL` (the triangles), `_CONVEXCOL`, `_BOXCOL`, `_SPHERECOL`, `_CAPSULECOL`
-  ([FileFormats](../guides/FileFormats.md#gltf-models-gltf-glb)). Such a node is not drawn.
-- **Lights and cameras** are left out unless the import settings ask (`ImportLights`, `ImportCameras`).
+  ([FileFormats](../guides/FileFormats.md#gltf-models-gltf-glb)). Such a node is not drawn. Digits that a tool appends to
+  keep the name unique do not count (`Crate_BOXCOL.001`, `Crate_BOXCOL2`), and a proxy fits at its node's scale. Triangles
+  (`_COL`) are for what stands still: a body that moves takes the other four.
+- **Lights and cameras** are left out unless the import settings ask (`ImportLights`, `ImportCameras`). Lights are in
+  candela and lux and shine along -Z of their node, as glTF says.
 - **Markers** (animation events) are in an animation's `extras`, or in `<model>.ganim` beside the model
   ([Animation](../guides/Animation.md#markers)).
 - **Skins.** Four influences per vertex and at most 1024 joints per skeleton; more is an import warning.
@@ -24,7 +28,7 @@ about the engine and about `tools/gvcache.py` is covered by its tests.
 - **Triangles.** Export normals and, for normal maps, tangents (MikkTSpace; missing ones are generated).
 - **Size.** A file that refers to its data over and over until it would not fit into memory is refused (256 MiB plus 64
   times the file's size).
-- Extensions the engine reads: D-045 in [DECISIONS](../DECISIONS.md). Others are ignored, or an error when the file
+- **No compression** of meshes or textures (Draco, Meshopt, WebP, KTX2). Extensions the engine reads: D-045 in [DECISIONS](../DECISIONS.md). Others are ignored, or an error when the file
   requires them.
 
 ## Checking an export
@@ -63,6 +67,7 @@ python3 tools/gvcache.py --mesh Flag.glb --rest rest.obj --rate 30 --output Flag
 
 (`--scale 0.01` for centimetres, `--up z` for +Z up; the shell must list the frames in order, so number them with
 leading zeros.) The script matches the glTF file's vertices, which the exporter split at seams and hard edges, to the
-rest pose's by position, and computes the normals. It needs only Python's standard library. Frames of a loop: the last
+rest pose's by position, and computes the normals. Parts that touch in the rest pose and come apart later cannot be told
+from each other there, which it reports. It needs only Python's standard library. Frames of a loop: the last
 is the one before the first, not a copy of it. A pipeline with its own writer follows
 [FileFormats](../guides/FileFormats.md#vertex-caches-gvcache).

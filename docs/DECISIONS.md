@@ -993,3 +993,8 @@ reported memory errors with damaged files are open. Clips are read through the V
 seconds, or by import setting) are streamed by miniaudio's own threads, which touch neither world nor assets other than through thread-safe reads.
 Import settings: `Streaming`, `LoopStart`, `LoopEnd`, `Gain`. Damaged files, endless lengths and absurd rates are refused; decoded
 sizes count against a budget as in D-131.
+
+**D-161 miniaudio is patched (T16; extends D-003, D-160; to be confirmed).** dr_flac, part of miniaudio 0.11.25 (the latest
+release), reads outside its buffers when a seek in a damaged FLAC stream leaves the header of one frame over the samples of
+another; a test with random damage crashed on it. `ThirdParty/patches/miniaudio.patch` adds one check to the read. A
+decoder of the engine also reads nothing more after a seek that failed.

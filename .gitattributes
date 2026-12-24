@@ -13,6 +13,7 @@
 *.wav binary
 *.ogg binary
 *.mp3 binary
+*.flac binary
 *.ttf binary
 *.otf binary
 *.ktx2 binary

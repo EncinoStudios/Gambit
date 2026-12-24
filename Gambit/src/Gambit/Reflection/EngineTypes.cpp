@@ -2,6 +2,8 @@
 
 #include "Gambit/Animation/Components/AnimationComponents.h"
 #include "Gambit/Asset/Components/AssetComponents.h"
+#include "Gambit/Audio/AudioSettings.h"
+#include "Gambit/Audio/Components/AudioComponents.h"
 #include "Gambit/ECS/Components/CoreComponents.h"
 #include "Gambit/Physics/Components/PhysicsComponents.h"
 #include "Gambit/Physics/PhysicsSettings.h"
@@ -18,9 +20,11 @@ namespace Gambit
 		RegisterCoreComponents(registry);
 		RegisterAssetComponents(registry);
 		RegisterPhysicsSettingsTypes(registry);
+		RegisterAudioSettingsTypes(registry);
 		RegisterProjectTypes(registry);
 		RegisterRendererTypes(registry);
 		RegisterPhysicsTypes(registry);
 		RegisterAnimationTypes(registry);
+		RegisterAudioTypes(registry);
 	}
 }

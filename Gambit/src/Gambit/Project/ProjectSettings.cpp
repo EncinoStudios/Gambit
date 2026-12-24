@@ -85,6 +85,11 @@ namespace Gambit
 			return valid;
 		}
 
+		if (Result<void> valid = ValidateAudioSettings(settings.Audio); !valid)
+		{
+			return valid;
+		}
+
 		const ProjectDirectories& directories = settings.Directories;
 		const std::pair<std::string_view, const std::string&> named[] = {
 			{ "Directories.Assets", directories.Assets },     { "Directories.Scripts", directories.Scripts },
@@ -191,6 +196,7 @@ namespace Gambit
 			.Field("InputActions", &ProjectSettings::InputActionsPath)
 			.Field("Rendering", &ProjectSettings::Rendering)
 			.Field("Export", &ProjectSettings::Export)
-			.Field("Physics", &ProjectSettings::Physics);
+			.Field("Physics", &ProjectSettings::Physics)
+			.Field("Audio", &ProjectSettings::Audio);
 	}
 }

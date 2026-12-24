@@ -12,12 +12,15 @@
 #include <lz4.h>
 #include <lz4frame.h>
 #include <mikktspace.h>
+#include <miniaudio.h>
 #include <monocypher-ed25519.h>
 #include <monocypher.h>
 #include <nlohmann/json.hpp>
 #include <nvrhi/nvrhi.h>
 #include <stb_image.h>
 #include <stb_image_write.h>
+#include <vorbis/codec.h>
+#include <vorbis/vorbisfile.h>
 #include <vulkan/vulkan_core.h>
 #include <xxhash.h>
 
@@ -303,4 +306,15 @@ TEST_CASE("ThirdParty: MikkTSpace generates tangents along +U")
 		CHECK(tangent[2] == doctest::Approx(0.0f));
 		CHECK(tangent[3] == doctest::Approx(1.0f));
 	}
+}
+
+TEST_CASE("ThirdParty: miniaudio, libogg and libvorbis are the pinned versions")
+{
+	CHECK(std::string_view(ma_version_string()) == "0.11.25");
+	CHECK(std::string_view(vorbis_version_string()).find("1.3.7") != std::string_view::npos);
+	// libogg has no version of its own to ask; its framing is what Vorbis files are read with.
+	ogg_sync_state sync;
+	REQUIRE(ogg_sync_init(&sync) == 0);
+	CHECK(ogg_sync_buffer(&sync, 16) != nullptr);
+	ogg_sync_clear(&sync);
 }

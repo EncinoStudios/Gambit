@@ -36,6 +36,8 @@ target_link_libraries(GambitTests PRIVATE
     stb::stb
     cgltf::cgltf
     mikktspace::mikktspace
+    miniaudio::miniaudio
+    vorbis::vorbisfile
     # Tests reach the Vulkan objects behind NVRHI (the validation test) and pin the headers' version.
     Vulkan::Headers)
 

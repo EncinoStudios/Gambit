@@ -3,6 +3,7 @@
 #include "Gambit/Scripting/ScriptEngine.h"
 
 #include "Gambit/Asset/SceneAsset.h"
+#include "Gambit/Audio/AudioWorld.h"
 #include "Gambit/Core/VFS.h"
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
@@ -1476,6 +1477,10 @@ end
 		if (RenderExtractionSystem* extraction = RenderExtractionSystem::Find(*world); extraction != nullptr)
 		{
 			extraction->ResetHistory(); // nothing moves from the old scene's places
+		}
+		if (AudioWorld* audio = AudioWorld::Find(*world); audio != nullptr)
+		{
+			audio->OnSceneLoad(); // sounds that persist go on
 		}
 		m_State->LoadedScenes.push_back(path);
 	}

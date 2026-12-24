@@ -156,6 +156,16 @@ TEST_CASE("Project: the project file is stable JSON")
     "MaxBodies": 10240,
     "MaxBodyPairs": 65536,
     "MaxContactConstraints": 20480
+  },
+  "Audio": {
+    "MaxVoices": 64,
+    "MasterVolume": 1.0,
+    "MusicVolume": 1.0,
+    "SFXVolume": 1.0,
+    "VoiceVolume": 1.0,
+    "UIVolume": 1.0,
+    "DopplerFactor": 1.0,
+    "SpeedOfSound": 343.0
   }
 }
 )");

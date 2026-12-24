@@ -2,6 +2,8 @@
 
 #include "Scripting/ScriptTestSupport.h"
 
+#include "Gambit/Audio/AudioSystem.h"
+#include "Gambit/Audio/LuaBindings.h"
 #include "Gambit/ECS/Systems/TransformSystem.h"
 #include "Gambit/Physics/PhysicsSystem.h"
 #include "Gambit/Scripting/ApiRegistry.h"
@@ -34,7 +36,7 @@ namespace Gambit::Tests
 		}
 	}
 
-	// The whole API of the engine in a world with physics, for tests that walk the ApiRegistry.
+	// The whole API of the engine in a world with physics and audio, for tests that walk the ApiRegistry.
 	struct ApiFixture
 	{
 		ApiRegistry Registry;
@@ -54,11 +56,16 @@ namespace Gambit::Tests
 					Bindings::PushTestContext(state, Run);
 					return sol::stack::pop<sol::object>(state);
 				});
+				context.GetLua().set_function("MakeAudioSound", [this](sol::this_state state) {
+					PushAudioSound(state, *Fixture.Engine, 1);
+					return sol::stack::pop<sol::object>(state);
+				});
 				context.GetLua().set_function(
 					"StateHash", [this] { return std::format("{:016X}", Fixture.Scene->ComputeStateHash()); });
 			});
 			REQUIRE(Fixture.Scene->GetScheduler().AddSystem(CreateScope<TransformSystem>()));
 			REQUIRE(AttachPhysics(*Fixture.Scene, {}));
+			REQUIRE(AttachAudio(*Fixture.Scene, {}));
 			ScriptEngineSpecification specification = Fixture.MakeSpecification();
 			specification.Api = &Registry;
 			Fixture.Create(std::move(specification)).FinishLoading();
@@ -74,7 +81,7 @@ local world = ...
 local entity = world:Spawn("Probe", {{ Transform = {{}} }})
 local objects = {{
 	Vec2 = Vec2(), Vec3 = Vec3(), Vec4 = Vec4(), Quat = Quat(), Color = Color(), Mat4 = Mat4(), World = world,
-	Random = world.Random, Entity = entity, Component = entity:Get("Transform"), TestContext = MakeTestContext(),
+	Random = world.Random, Entity = entity, Component = entity:Get("Transform"), TestContext = MakeTestContext(), AudioSound = MakeAudioSound(),
 	StateMachine = StateMachine.New({{ Field = "Name", Initial = "A", States = {{ A = {{}} }} }}),
 }}
 local proxy, machine = objects.Component, {{ Name = "" }}

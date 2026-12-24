@@ -1,0 +1,27 @@
+Gambit's change to miniaudio 0.11.25 (D-161), applied by CMake to a copy of the submodule
+(cmake/GambitPatchedSources.cmake). To change it: apply this patch to a copy of ThirdParty/miniaudio (git apply), edit,
+and replace the diff below with `git diff --no-index --no-prefix`-style output whose paths are a/<file> and b/<file>.
+
+dr_flac reads outside its buffers after a seek in a damaged FLAC stream: the seek reads headers of frames it does not
+decode over the header of the decoded one, and the next read trusts the new header with the old samples (a left/side
+header over a mono stream reads through a null pointer). The read checks that header and samples agree, and decodes the
+next frame when they do not.
+
+diff --git a/miniaudio.h b/miniaudio.h
+index c6d493e..0d5b6f8 100644
+--- a/miniaudio.h
++++ b/miniaudio.h
+@@ -92288,6 +92288,13 @@ MA_API ma_uint64 ma_dr_flac_read_pcm_frames_f32(ma_dr_flac* pFlac, ma_uint64 fra
+             if (frameCountThisIteration > pFlac->currentFLACFrame.pcmFramesRemaining) {
+                 frameCountThisIteration = pFlac->currentFLACFrame.pcmFramesRemaining;
+             }
++            /* Gambit: a seek can leave the header of another frame over what was decoded; do not read with it. */
++            if (channelCount != pFlac->channels || pFlac->currentFLACFrame.subframes[0].pSamplesS32 == NULL ||
++                pFlac->currentFLACFrame.header.blockSizeInPCMFrames > pFlac->maxBlockSizeInPCMFrames ||
++                pFlac->currentFLACFrame.pcmFramesRemaining > pFlac->currentFLACFrame.header.blockSizeInPCMFrames) {
++                pFlac->currentFLACFrame.pcmFramesRemaining = 0;
++                continue;
++            }
+             if (channelCount == 2) {
+                 const ma_int32* pDecodedSamples0 = pFlac->currentFLACFrame.subframes[0].pSamplesS32 + iFirstPCMFrame;
+                 const ma_int32* pDecodedSamples1 = pFlac->currentFLACFrame.subframes[1].pSamplesS32 + iFirstPCMFrame;

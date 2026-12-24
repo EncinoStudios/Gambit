@@ -2,7 +2,7 @@
 # patches and configuration live here. Every target below builds with warnings disabled.
 #
 # Wired now: glm, doctest, nlohmann_json, EnTT, glfw, xxhash, lz4, monocypher, stb, cgltf, mikktspace, Vulkan-Headers,
-# NVRHI, glslang, Lua, sol2, JoltPhysics.
+# NVRHI, glslang, Lua, sol2, JoltPhysics, miniaudio, libogg, libvorbis.
 # The remaining submodules (see ThirdParty/README.md) are wired by the task that first needs them.
 
 set(GB_THIRDPARTY_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -243,3 +243,52 @@ endif()
 target_link_libraries(gb_jolt PUBLIC Threads::Threads)
 gambit_silence_warnings(gb_jolt)
 add_library(Jolt::Jolt ALIAS gb_jolt)
+
+# miniaudio (D-158, D-160): the library in one translation unit (miniaudio.c), with only what the engine uses: the
+# devices, the engine with its node graph and the WAV, FLAC and MP3 decoders. The defines are PUBLIC: they change the
+# types that miniaudio.h declares. Only the Audio module includes the header. The platform's sound libraries are loaded
+# at run time (ALSA, PulseAudio, Core Audio), so nothing but the C runtime is linked.
+# patches/miniaudio.patch (D-161) keeps dr_flac inside its buffers on damaged files; it explains itself.
+gambit_require_submodule(miniaudio miniaudio.h)
+gambit_patched_sources(GB_MINIAUDIO_DIR "${GB_THIRDPARTY_DIR}/miniaudio"
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/miniaudio.patch" "miniaudio.c" "miniaudio.h")
+add_library(gb_miniaudio STATIC "${GB_MINIAUDIO_DIR}/miniaudio.c")
+target_include_directories(gb_miniaudio SYSTEM PUBLIC "${GB_MINIAUDIO_DIR}")
+target_compile_definitions(gb_miniaudio PUBLIC MA_NO_ENCODING MA_NO_GENERATION MA_NO_RESOURCE_MANAGER)
+# POSIX functions that strict C11 does not declare.
+set_target_properties(gb_miniaudio PROPERTIES C_EXTENSIONS ON)
+target_link_libraries(gb_miniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS} $<$<PLATFORM_ID:Linux>:m>)
+gambit_silence_warnings(gb_miniaudio)
+add_library(miniaudio::miniaudio ALIAS gb_miniaudio)
+
+# libogg and libvorbis (D-160), the decoding parts only: no encoder, no examples, no install rules. Their own CMake
+# files look for installed packages, so the targets are defined here. ogg/config_types.h is what libogg's configure step
+# would write: the fixed-width types of <stdint.h>.
+gambit_require_submodule(ogg include/ogg/ogg.h)
+set(GB_OGG_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/ogg/include")
+set(INCLUDE_INTTYPES_H 0)
+set(INCLUDE_STDINT_H 1)
+set(INCLUDE_SYS_TYPES_H 0)
+set(SIZE16 int16_t)
+set(USIZE16 uint16_t)
+set(SIZE32 int32_t)
+set(USIZE32 uint32_t)
+set(SIZE64 int64_t)
+set(USIZE64 uint64_t)
+configure_file("${GB_THIRDPARTY_DIR}/ogg/include/ogg/config_types.h.in" "${GB_OGG_INCLUDE_DIR}/ogg/config_types.h" @ONLY)
+add_library(gb_ogg STATIC "${GB_THIRDPARTY_DIR}/ogg/src/bitwise.c" "${GB_THIRDPARTY_DIR}/ogg/src/framing.c")
+target_include_directories(gb_ogg SYSTEM PUBLIC "${GB_THIRDPARTY_DIR}/ogg/include" "${GB_OGG_INCLUDE_DIR}")
+gambit_silence_warnings(gb_ogg)
+add_library(ogg::ogg ALIAS gb_ogg)
+
+gambit_require_submodule(vorbis lib/vorbisfile.c)
+set(GB_VORBIS_SOURCES
+    analysis.c bitrate.c block.c codebook.c envelope.c floor0.c floor1.c info.c lookup.c lpc.c lsp.c mapping0.c mdct.c
+    psy.c registry.c res0.c sharedbook.c smallft.c synthesis.c vorbisfile.c window.c)
+list(TRANSFORM GB_VORBIS_SOURCES PREPEND "${GB_THIRDPARTY_DIR}/vorbis/lib/")
+add_library(gb_vorbis STATIC ${GB_VORBIS_SOURCES})
+target_include_directories(gb_vorbis SYSTEM PUBLIC "${GB_THIRDPARTY_DIR}/vorbis/include")
+target_include_directories(gb_vorbis PRIVATE "${GB_THIRDPARTY_DIR}/vorbis/lib")
+target_link_libraries(gb_vorbis PUBLIC gb_ogg $<$<PLATFORM_ID:Linux>:m>)
+gambit_silence_warnings(gb_vorbis)
+add_library(vorbis::vorbisfile ALIAS gb_vorbis)

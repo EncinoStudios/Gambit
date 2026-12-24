@@ -1,0 +1,26 @@
+# T16 notes (audio)
+
+Running log of the implementation of `T16.md`. Newest state at the top of each list.
+
+## Status
+- [x] a) third party (libogg 1.3.6, libvorbis 1.3.7, miniaudio 0.11.25), `tools/gen_test_audio.py`, `AudioClip`,
+  hostile files
+- [x] b) simulation: components, `AudioWorld`, `AudioSystem`, events, problems, copies and hashes, script API, Lua
+  tests. Committed together with a).
+- [ ] c) mixer: extraction, pulled rendering, buses, spatial, voices, limiter, streaming, tests on samples
+- [ ] d) real and null device, loss and recovery, thread sanitizer, `--no-audio`, `sim.run` with sound, settings
+- [ ] e) FeatureTest scene, guides, API docs, cost, ROADMAP `review`
+- [ ] ASan + UBSan run over `Audio: *`
+
+## Decisions of the simulation not written in D-157 (to be kept in the Audio guide)
+- A sound does not advance in the tick it starts in; fades run from the tick they are asked for in.
+- A source that reaches its end: `Playing = false`, `Time = 0`, event `AudioFinished`.
+- A disabled source is silent and keeps its time; a source with a clip that cannot be loaded waits.
+- Listener: the active `AudioListener` with the smallest UUID (two are a problem), else the primary camera, else
+  the origin.
+- `World::ComputeStateHash` includes world resources that say so (`IWorldResource::HashState`); a world without
+  sound hashes as before.
+
+## Third party
+- miniaudio is compiled from a patched copy (D-161): dr_flac read through a null pointer after a seek in a damaged
+  FLAC file, found by the hostile-file test.

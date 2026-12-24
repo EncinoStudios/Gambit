@@ -88,8 +88,9 @@ namespace Gambit
 
 		Alternative ParseAlternative(std::string_view type)
 		{
-			constexpr std::array<std::string_view, 10> Objects = { "Vec2", "Vec3",   "Vec4",  "Quat",   "Color",
-				                                                   "Mat4", "Entity", "World", "Random", "FieldSpec" };
+			constexpr std::array<std::string_view, 11> Objects = { "Vec2",   "Vec3",      "Vec4",      "Quat",
+				                                                   "Color",  "Mat4",      "Entity",    "World",
+				                                                   "Random", "FieldSpec", "AudioSound" };
 			constexpr std::array<std::string_view, 4> Codes = { "Key", "MouseButton", "GamepadButton", "GamepadAxis" };
 			constexpr std::array<std::string_view, 7> Tables = {
 				"SystemDefinition",    "TestDefinition", "StateMachineDefinition", "StateDefinition", "PhysicsShape",

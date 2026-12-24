@@ -2,6 +2,7 @@
 
 #include "Scripting/ScriptTestSupport.h"
 
+#include "Gambit/Audio/LuaBindings.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/TestContext.h"
 #include "Gambit/Scripting/LuaBindings.h"
@@ -30,6 +31,7 @@ local standard = {
 	pairs = true, pcall = true, rawequal = true, rawget = true, rawlen = true, rawset = true, select = true,
 	setmetatable = true, tonumber = true, tostring = true, type = true, warn = true, xpcall = true,
 	coroutine = true, math = true, string = true, table = true, utf8 = true, MetatableOf = true, MakeTestContext = true,
+	MakeAudioSound = true,
 }
 local names = {}
 local function Add(name) names[#names + 1] = name end
@@ -46,7 +48,7 @@ end
 
 local objects = {
 	Vec2 = Vec2(), Vec3 = Vec3(), Vec4 = Vec4(), Quat = Quat(), Color = Color(), Mat4 = Mat4(),
-	World = world, Random = world.Random, Entity = world:Spawn("Probe"),
+	World = world, Random = world.Random, Entity = world:Spawn("Probe"), AudioSound = MakeAudioSound(),
 }
 for name, value in pairs(_G) do
 	if not standard[name] then
@@ -84,6 +86,10 @@ return names
 		});
 		context.GetLua().set_function("MakeTestContext", [](sol::this_state state) {
 			Bindings::PushTestContext(state, nullptr);
+			return sol::stack::pop<sol::object>(state);
+		});
+		context.GetLua().set_function("MakeAudioSound", [engine = &context.GetEngine()](sol::this_state state) {
+			PushAudioSound(state, *engine, 1);
 			return sol::stack::pop<sol::object>(state);
 		});
 	}

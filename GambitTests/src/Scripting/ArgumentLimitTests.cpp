@@ -1,6 +1,7 @@
 #include "Scripting/ScriptTestSupport.h"
 #include "TestSupport.h"
 
+#include "Gambit/Audio/LuaBindings.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/ApiSignature.h"
 #include "Gambit/Scripting/Bindings/TestContext.h"
@@ -20,6 +21,10 @@ namespace
 	{
 		context.GetLua().set_function("MakeTestContext", [](sol::this_state state) {
 			Bindings::PushTestContext(state, nullptr);
+			return sol::stack::pop<sol::object>(state);
+		});
+		context.GetLua().set_function("MakeAudioSound", [engine = &context.GetEngine()](sol::this_state state) {
+			PushAudioSound(state, *engine, 1);
 			return sol::stack::pop<sol::object>(state);
 		});
 	}
@@ -61,7 +66,7 @@ TEST_CASE("Scripting: every function and method of the API refuses arguments it 
 local world = ...
 local objects = {{
 	Vec2 = Vec2(), Vec3 = Vec3(), Vec4 = Vec4(), Quat = Quat(), Color = Color(), Mat4 = Mat4(), World = world,
-	Random = world.Random, Entity = world:Spawn("Probe"), TestContext = MakeTestContext(),
+	Random = world.Random, Entity = world:Spawn("Probe"), TestContext = MakeTestContext(), AudioSound = MakeAudioSound(),
 	StateMachine = StateMachine.New({{ Field = "State", Initial = "A", States = {{ A = {{}} }} }}),
 }}
 {})lua",

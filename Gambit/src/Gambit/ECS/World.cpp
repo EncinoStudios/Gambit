@@ -517,6 +517,23 @@ namespace Gambit
 			hasher.UpdateValue(digest);
 		}
 
+		// Resources that hold state no component shows (D-157), in an order without their types, as the events. A world
+		// whose resources hold none hashes as if it had no resources.
+		std::vector<uint64_t> resourceDigests;
+		for (const auto& [type, resource] : m_Resources)
+		{
+			Hasher resourceHasher(StateHashSeed);
+			if (resource->HashState(resourceHasher))
+			{
+				resourceDigests.push_back(resourceHasher.Digest());
+			}
+		}
+		std::ranges::sort(resourceDigests);
+		for (const uint64_t digest : resourceDigests)
+		{
+			hasher.UpdateValue(digest);
+		}
+
 		std::vector<std::pair<UUID, entt::entity>> entities(m_EntityMap.begin(), m_EntityMap.end());
 		std::ranges::sort(entities, {}, &std::pair<UUID, entt::entity>::first);
 		hasher.UpdateValue(static_cast<uint64_t>(entities.size()));

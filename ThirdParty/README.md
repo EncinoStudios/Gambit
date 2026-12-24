@@ -23,7 +23,9 @@ Every dependency is a pinned git submodule (D-003). Rules:
 | JoltPhysics | `JoltPhysics` | tag `v5.6.0` | `e77f175595e6` | MIT | T13 |
 | Lua | `lua` | tag `v5.4.8` | `6e22fedb74cf` | MIT | wired: `lua::lua` (core + base, coroutine, math, string, table, utf8 compiled as C++ (D-091); configured by `Gambit/Scripting/LuaUser.h`, D-041; patched by `patches/lua.patch`, D-064) |
 | sol2 | `sol2` | tag `v3.5.0` | `9190880c593d` | MIT | wired: `sol2::sol2` (header-only; safety flags per configuration, see `ThirdParty/CMakeLists.txt`) |
-| miniaudio | `miniaudio` | tag `0.11.25` | `9634bedb5b5a` | public domain / MIT-0 | T16 |
+| miniaudio | `miniaudio` | tag `0.11.25` | `9634bedb5b5a` | public domain / MIT-0 | wired: `miniaudio::miniaudio` (devices, engine, node graph, WAV/FLAC/MP3 decoders; D-158, D-160; patched by `patches/miniaudio.patch`, D-161) |
+| libogg | `ogg` | tag `v1.3.6` | `be05b13e98b0` | BSD-3-Clause | wired: `ogg::ogg` (D-160) |
+| libvorbis | `vorbis` | tag `v1.3.7` | `0657aee69dec` | BSD-3-Clause | wired: `vorbis::vorbisfile` (decoder only: the encoder and the examples are not built, D-160) |
 | stb | `stb` | `master` HEAD | `2c980bb59875` | public domain / MIT | wired: `stb::stb` (headers; the engine compiles `stb_image` + `stb_image_write` once, without stdio) |
 | cgltf | `cgltf` | tag `v1.15` | `360db1a95480` | MIT | wired: `cgltf::cgltf` (header; the engine compiles the implementation once and parses from memory) |
 | MikkTSpace | `mikktspace` | `master` HEAD | `3e895b49d05e` | zlib | wired: `mikktspace::mikktspace` (tangent generation of the glTF importer, D-037) |

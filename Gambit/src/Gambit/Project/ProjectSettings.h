@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Gambit/Audio/AudioSettings.h"
 #include "Gambit/Core/Result.h"
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Physics/PhysicsSettings.h"
@@ -121,6 +122,7 @@ namespace Gambit
 		RenderingSettings Rendering;
 		ExportSettings Export;
 		PhysicsSettings Physics;
+		AudioSettings Audio;
 	};
 
 	// Whether `name` can be a project name, which also names the .gproject file: 1 to 64 characters of valid UTF-8,
@@ -134,6 +136,7 @@ namespace Gambit
 
 	// Registers the enums "Tonemapper" and "ShadowDepthFormat" and the structs "ShadowSettings",
 	// "AmbientOcclusionSettings", "ProjectDirectories", "RenderingSettings", "ExportSettings" and
-	// "ProjectSettings" (RegisterPhysicsSettingsTypes comes first).
+	// "ProjectSettings" (RegisterPhysicsSettingsTypes and
+	// RegisterAudioSettingsTypes come first).
 	void RegisterProjectTypes(TypeRegistry& registry);
 }

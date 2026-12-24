@@ -4,6 +4,7 @@
 
 #include "Gambit/Animation/AnimationClip.h"
 #include "Gambit/Animation/Skeleton.h"
+#include "Gambit/Audio/AudioClip.h"
 #include "Gambit/Renderer/MeshSource.h"
 #include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/ModelUtils.h"
@@ -223,6 +224,25 @@ namespace Gambit::CommandSupport
 		}
 	}
 
+	namespace
+	{
+		Json DescribeAudio(const AudioClip& clip)
+		{
+			const AudioData& data = *clip.GetData();
+			Json json = Json::object();
+			json["format"] = std::string(ToString(data.Info.Format));
+			json["sampleRate"] = data.Info.SampleRate;
+			json["channels"] = data.Info.Channels;
+			json["frames"] = data.Info.FrameCount;
+			json["duration"] = data.GetDuration();
+			json["loopStart"] = data.LoopStart;
+			json["loopEnd"] = data.LoopEnd;
+			json["gain"] = NumberJson(FieldType::Float, data.Gain);
+			json["streamed"] = data.IsStreamed();
+			return json;
+		}
+	}
+
 	Json DescribeAssetContent(AssetManager& assets, const Asset& asset)
 	{
 		switch (asset.GetType())
@@ -233,6 +253,8 @@ namespace Gambit::CommandSupport
 				return DescribeModel(assets, static_cast<const Model&>(asset));
 			case AssetType::Mesh:
 				return DescribeMesh(static_cast<const MeshSource&>(asset));
+			case AssetType::Audio:
+				return DescribeAudio(static_cast<const AudioClip&>(asset));
 			case AssetType::Skeleton:
 				return DescribeSkeleton(static_cast<const Skeleton&>(asset));
 			case AssetType::AnimationClip:

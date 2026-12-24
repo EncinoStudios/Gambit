@@ -99,3 +99,11 @@
 	path = ThirdParty/smaa
 	url = https://github.com/iryoku/smaa
 	shallow = true
+[submodule "ThirdParty/ogg"]
+	path = ThirdParty/ogg
+	url = https://github.com/xiph/ogg
+	shallow = true
+[submodule "ThirdParty/vorbis"]
+	path = ThirdParty/vorbis
+	url = https://github.com/xiph/vorbis
+	shallow = true

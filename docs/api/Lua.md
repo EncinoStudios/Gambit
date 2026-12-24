@@ -2333,6 +2333,238 @@ Moves a component field ("Transform.Translation", "Animator.Layers.1.Weight") to
 Animation.Tween(door, "Transform.Translation.y", 3, 1.5, "SineInOut")
 ```
 
+## Audio
+
+### Audio
+
+`Audio`
+
+Sounds of AudioSources and sounds without an entity (docs/guides/Audio.md). Playback is simulation state that advances with the tick, the same with and without a sound device. A sound that reaches its end is a world event: world:Events("AudioFinished"). Buses: "Master", "Music", "SFX", "Voice", "UI"; fades and times are in seconds.
+
+```lua
+Audio.PlayOneShot("Assets/Audio/Step.wav", { Position = entity.Transform.Translation })
+```
+
+### Audio.GetBusVolume
+
+`Audio.GetBusVolume(bus: string) -> number`
+
+The volume a script or the project gave the bus, now.
+
+```lua
+local music = Audio.GetBusVolume("Music")
+```
+
+### Audio.GetDuration
+
+`Audio.GetDuration(clip: string) -> number`
+
+The length of a clip in seconds.
+
+```lua
+local length = Audio.GetDuration("Assets/Audio/Step.wav")
+```
+
+### Audio.Pause
+
+`Audio.Pause(entity: Entity, fade?: number)`
+
+Holds the AudioSource where it is.
+
+```lua
+Audio.Pause(radio)
+```
+
+### Audio.Play
+
+`Audio.Play(entity: Entity, fade?: number)`
+
+Plays the clip of the entity's AudioSource from the start, fading in over `fade` seconds.
+
+```lua
+Audio.Play(radio, 0.5)
+```
+
+### Audio.PlayMusic
+
+`Audio.PlayMusic(clip: string, options?: { Volume?: number, Pitch?: number, Loop?: boolean, Fade?: number, Persist?: boolean, Priority?: integer }) -> AudioSound`
+
+Plays a piece on the Music bus, looping, in place of the music that plays: over Fade seconds the old one fades out while the new one fades in. The piece that plays already just goes on.
+
+```lua
+Audio.PlayMusic("Assets/Audio/Night.ogg", { Fade = 3, Persist = true })
+```
+
+### Audio.PlayOneShot
+
+`Audio.PlayOneShot(clip: string, options?: { Position?: Vec3, Volume?: number, Pitch?: number, Bus?: string, Loop?: boolean, Fade?: number, Persist?: boolean, DistanceModel?: string, MinDistance?: number, MaxDistance?: number, Rolloff?: number, Priority?: integer }) -> AudioSound`
+
+Plays a clip (its path or handle) without an entity, on the SFX bus unless told otherwise; with a Position it is heard from there. With Persist it goes on through World:LoadScene.
+
+```lua
+local engine = Audio.PlayOneShot("Assets/Audio/Hum.wav", { Loop = true, Volume = 0.5 })
+```
+
+### Audio.Resume
+
+`Audio.Resume(entity: Entity, fade?: number)`
+
+Goes on where the AudioSource was paused.
+
+```lua
+Audio.Resume(radio)
+```
+
+### Audio.Seek
+
+`Audio.Seek(entity: Entity, seconds: number)`
+
+Jumps to a time of the AudioSource's clip.
+
+```lua
+Audio.Seek(radio, 12)
+```
+
+### Audio.SetBusVolume
+
+`Audio.SetBusVolume(bus: string, volume: number, fade?: number)`
+
+The volume of a bus (linear, 1 as authored), reached over `fade` seconds. The player's own volume settings apply on top and cannot be read.
+
+```lua
+Audio.SetBusVolume("Music", 0.2, 1)
+```
+
+### Audio.Stop
+
+`Audio.Stop(entity: Entity, fade?: number)`
+
+Stops the AudioSource, at once or after fading out, and takes its Time back to 0.
+
+```lua
+Audio.Stop(radio, 2)
+```
+
+### Audio.StopAll
+
+`Audio.StopAll(bus?: string, fade?: number)`
+
+Stops every sound, or those of one bus; "Master" is all of them.
+
+```lua
+Audio.StopAll("SFX", 0.2)
+```
+
+### AudioSound
+
+`AudioSound`
+
+A sound without an entity (Audio.PlayOneShot, Audio.PlayMusic). Once it is over, what is asked of it does nothing.
+
+```lua
+local sound = Audio.PlayOneShot("Assets/Audio/Hum.wav")
+```
+
+### AudioSound.Id
+
+`AudioSound.Id: integer`
+
+What the AudioFinished event names it by (Sound).
+
+```lua
+local id = sound.Id
+```
+
+### AudioSound:GetTime
+
+`AudioSound:GetTime() -> number?`
+
+Seconds within the clip; nil once it is over.
+
+```lua
+local time = sound:GetTime()
+```
+
+### AudioSound:IsPlaying
+
+`AudioSound:IsPlaying() -> boolean`
+
+Whether it exists and is not paused.
+
+```lua
+if not sound:IsPlaying() then sound = nil end
+```
+
+### AudioSound:Pause
+
+`AudioSound:Pause(fade?: number)`
+
+Holds the sound.
+
+```lua
+sound:Pause()
+```
+
+### AudioSound:Resume
+
+`AudioSound:Resume(fade?: number)`
+
+Goes on after a pause.
+
+```lua
+sound:Resume()
+```
+
+### AudioSound:Seek
+
+`AudioSound:Seek(seconds: number)`
+
+Jumps to a time.
+
+```lua
+sound:Seek(2)
+```
+
+### AudioSound:SetPitch
+
+`AudioSound:SetPitch(pitch: number)`
+
+How fast it plays, above 0.
+
+```lua
+sound:SetPitch(1.5)
+```
+
+### AudioSound:SetPosition
+
+`AudioSound:SetPosition(position: Vec3)`
+
+Moves it; a sound without a position gets one.
+
+```lua
+sound:SetPosition(Vec3(2, 0, 0))
+```
+
+### AudioSound:SetVolume
+
+`AudioSound:SetVolume(volume: number, fade?: number)`
+
+Changes its volume, over `fade` seconds.
+
+```lua
+sound:SetVolume(0.2, 1)
+```
+
+### AudioSound:Stop
+
+`AudioSound:Stop(fade?: number)`
+
+Ends the sound.
+
+```lua
+sound:Stop(0.5)
+```
+
 ## Testing
 
 ### TestContext
@@ -2853,6 +3085,31 @@ Projects add their own with `Component`.
 | `Layers` | AnimationLayer[] | `[]` |  |
 | `RootMotion` | Enum (Ignore, Extract, ApplyToTransform) | `"Ignore"` |  |
 | `RootMotionJoint` | String | `""` |  |
+
+### AudioListener
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Volume` | Float | `1.0` |  |
+
+### AudioSource
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Clip` | AssetHandle (Audio) | `"0x0000000000000000"` |  |
+| `Playing` | Bool | `true` |  |
+| `Time` | Double | `0.0` | Seconds within the clip |
+| `Loop` | Bool | `false` |  |
+| `Volume` | Float | `1.0` |  |
+| `Pitch` | Float | `1.0` |  |
+| `Bus` | Enum (Master, Music, SFX, Voice, UI) | `"SFX"` |  |
+| `Spatial` | Bool | `true` |  |
+| `DistanceModel` | Enum (None, Inverse, Linear, Exponential) | `"Inverse"` |  |
+| `MinDistance` | Float | `1.0` |  |
+| `MaxDistance` | Float | `100.0` |  |
+| `Rolloff` | Float | `1.0` |  |
+| `Doppler` | Float | `1.0` |  |
+| `Priority` | Int32 | `128` |  |
 
 ### BoneAttachment
 

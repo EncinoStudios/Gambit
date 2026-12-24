@@ -73,7 +73,7 @@ TEST_CASE("Scripting: every type and table of the API refuses the members that i
 		const bool constants = name == "Key" || name == "MouseButton" || name.starts_with("Gamepad");
 		refuses(name, name, constants ? "constant" : "member");
 	}
-	CHECK(globals.size() == 13);
+	CHECK(globals.size() == 14);
 	size_t objects = 0;
 	for (const std::string& name : types)
 	{
@@ -95,7 +95,7 @@ TEST_CASE("Scripting: every type and table of the API refuses the members that i
 			CHECK_MESSAGE(error.empty(), error);
 		}
 	}
-	CHECK(objects == 10);
+	CHECK(objects == 11);
 	refuses("objects.StateMachine", "StateMachine", "member");
 }
 

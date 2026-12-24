@@ -2,6 +2,7 @@
 
 #include "Gambit/Asset/AssetManager.h"
 #include "Gambit/Asset/BuiltinImporters.h"
+#include "Gambit/Audio/AudioClip.h"
 #include "Gambit/Renderer/RendererTypes.h"
 
 namespace Gambit
@@ -14,5 +15,6 @@ namespace Gambit
 		manager.RegisterImporter(CreateScope<PrefabImporter>());
 		manager.RegisterImporter(CreateScope<DataTableImporter>());
 		RegisterRendererAssets(manager);
+		RegisterAudioAssets(manager);
 	}
 }

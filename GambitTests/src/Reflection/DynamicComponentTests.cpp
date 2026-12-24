@@ -227,7 +227,7 @@ TEST_CASE("Reflection: invalid script component schemas are rejected with a reas
 
 	// Nothing failed half-way: only the valid schema was added.
 	CHECK(registry.FindComponent("Broken") == nullptr);
-	CHECK(registry.GetComponents().size() == 43);
+	CHECK(registry.GetComponents().size() == 45);
 }
 
 TEST_CASE("Reflection: unregistering a script component removes its instances from every world")

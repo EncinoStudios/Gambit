@@ -4,6 +4,7 @@
 
 #include "Gambit/Animation/AnimationSystem.h"
 #include "Gambit/Asset/DataTable.h"
+#include "Gambit/Audio/AudioSystem.h"
 #include "Gambit/Core/FileSystem.h"
 #include "Gambit/Core/LogSinks.h"
 #include "Gambit/ECS/Systems/TransformSystem.h"
@@ -543,6 +544,16 @@ namespace Gambit
 		AnimationSetup animation;
 		animation.Assets = m_Project != nullptr ? &m_Project->GetAssets() : nullptr;
 		if (Result<void> attached = AttachAnimation(*world, animation); !attached)
+		{
+			return attached.GetError();
+		}
+		AudioSetup audio;
+		if (m_Project != nullptr)
+		{
+			audio.Settings = m_Project->GetSettings().Audio;
+			audio.Assets = &m_Project->GetAssets();
+		}
+		if (Result<void> attached = AttachAudio(*world, audio); !attached)
 		{
 			return attached.GetError();
 		}

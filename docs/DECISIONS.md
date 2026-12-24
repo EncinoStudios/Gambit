@@ -969,7 +969,7 @@ warmup of a minute with 100 substeps on a large mesh passed every check and woul
 2^31, some twenty minutes; more is refused before anything is simulated. Colliders and keys need unit rotations, and pins that hold no vertex are a
 warning of `cloth.bake`: they are usually given in another unit or space than the mesh's.
 
-**D-157 What sounds is simulation, how it sounds is presentation (decided for T16; replaces the playback part of D-043).** A script that asks a sound device
+**D-157 What sounds is simulation, how it sounds is presentation (T16; confirmed; replaces the playback part of D-043).** A script that asks a sound device
 whether something still plays gets another answer on every machine. So playback is state like that of an animation layer (D-118): an `AudioSource`
 has `Clip`, `Playing`, `Time`, `Loop`, `Pitch`, volumes and so on, its time advances with the tick by the clip's length, `AudioFinished` is a world
 event, and all of it is hashed, copied and replayed. Sounds without an entity (`Audio.PlayOneShot`, music), fades and the bus volumes that scripts set
@@ -977,38 +977,43 @@ live in the `AudioWorld` resource (D-110); those started with `Persist` go on th
 `RenderScene`, and the mixer follows it: starts, stops, moves and, when it is more than a tenth of a second off, seeks. The simulation runs the same
 without a device, and nothing of the device (its volume, latency, loss) can be read by a script.
 
-**D-158 The mixer (decided for T16).** miniaudio's engine and node graph, one group per bus: `Music`, `SFX`, `Voice` and `UI` under `Master`, which ends in a limiter, because a
+**D-158 The mixer (T16; confirmed).** miniaudio's engine and node graph, one group per bus: `Music`, `SFX`, `Voice` and `UI` under `Master`, which ends in a limiter, because a
 sum of loud sounds must not clip. Volume and position changes are smoothed over a few milliseconds, starts and stops fade as briefly: no clicks. At
 most `Audio.MaxVoices` (64) are mixed, chosen by priority and then loudness at the listener; the others go on silently in the simulation and come back
 at the right place. The player's volumes are host settings multiplied on top, which scripts cannot see. The listener is the active
 `AudioListener`, else the camera. The output is stereo at the device's rate. When there is no device, or it is lost, the game goes on and
 tries again now and then.
 
-**D-159 Sound can be rendered without a device (decided for T16; D-051).** The mixer can be pulled for samples instead of being driven by a device: tests
+**D-159 Sound can be rendered without a device (T16; confirmed; D-051).** The mixer can be pulled for samples instead of being driven by a device: tests
 compare samples, and `sim.run` writes the sound of a run to a WAV file with a report (peak, loudness and clipping per second, voices started), so
 an agent can check what a game sounds like. This rendering runs in step with the ticks and is the same on every run on a machine.
 
-**D-160 Audio files (decided for T16).** WAV, FLAC and MP3 come with miniaudio; Ogg Vorbis is decoded by Xiph's libogg and libvorbis (BSD), not by `stb_vorbis`, whose
+**D-160 Audio files (T16; confirmed).** WAV, FLAC and MP3 come with miniaudio; Ogg Vorbis is decoded by Xiph's libogg and libvorbis (BSD), not by `stb_vorbis`, whose
 reported memory errors with damaged files are open. Clips are read through the VFS. Short ones are decoded when loaded, long ones (over ten
 seconds, or by import setting) are streamed by miniaudio's own threads, which touch neither world nor assets other than through thread-safe reads.
 Import settings: `Streaming`, `LoopStart`, `LoopEnd`, `Gain`. Damaged files, endless lengths and absurd rates are refused; decoded
 sizes count against a budget as in D-131.
 
-**D-161 miniaudio is patched (T16; extends D-003, D-160; to be confirmed).** dr_flac, part of miniaudio 0.11.25 (the latest
+**D-161 miniaudio is patched (T16; confirmed; extends D-003, D-160).** dr_flac, part of miniaudio 0.11.25 (the latest
 release), reads outside its buffers when a seek in a damaged FLAC stream leaves the header of one frame over the samples of
 another; a test with random damage crashed on it. `ThirdParty/patches/miniaudio.patch` adds one check to the read, and
 one to the seek, whose step could be computed as 0 by 0. A decoder of the engine also reads nothing more after a seek
 that failed.
 
-**D-162 Streams are decoded by the mixer's thread (T16; changes D-160; to be confirmed).** miniaudio's own streaming
+**D-162 Streams are decoded by the mixer's thread (T16; confirmed; changes D-160).** miniaudio's own streaming
 belongs to its resource manager, which reads files itself and decodes on threads whose progress a caller cannot wait for:
 a rendering would not give the same samples twice (D-159). A streamed clip instead keeps its compressed bytes (read
 through the VFS when it is loaded) and each voice decodes it into a ring of 0.68 s: with a device on one thread of the
 mixer, in pulled rendering inside `Render`. miniaudio is built without its resource manager.
 
-**D-163 What the mixer takes from the simulation (T16; extends D-157, D-158; to be confirmed).** A voice jumps when it is
+**D-163 What the mixer takes from the simulation (T16; confirmed; extends D-157, D-158).** A voice jumps when it is
 more than 0.1 s from the simulation's `Time`, measured without the Doppler effect: the effect changes the pitch that is
 heard, not where the sound is, so a source that moves would otherwise jump again and again; over a long approach the
 heard place drifts from `Time` until the sound starts anew. Voices go to the sounds by priority (higher first), then
 loudness, and a sound that has one keeps it against one up to 10 % louder. The limiter has no look-ahead: its gain drops
 at once, returns in about 100 ms and keeps the output within 0.98.
+
+**D-164 No ear is ever left out (decided for the T16 review; extends D-158).** Panning from one side to silence is right for no pair of ears: on headphones a sound at the
+side hurts, and one that passes close by flips over in an instant. So a sound at the side reaches the other ear at about a sixth (-16 dB), and within
+`MinDistance` its direction fades towards the middle: the position is the direction's x times 0.8 times the distance over `MinDistance` (at most 1),
+on a curve of equal power. Front and back sound alike, as two loudspeakers cannot tell them apart.

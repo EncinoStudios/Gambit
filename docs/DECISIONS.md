@@ -841,7 +841,7 @@ scripts, component data given as tables and Lua's own library behave as Lua does
 game tested in one configuration must not behave differently in the one it ships in, nor may a replay. Checks that Dist
 leaves out may only be checks of the engine itself (`GB_CORE_ASSERT`), never of what a script passes.
 
-**D-139 IK (decided for T15; extends D-117).** Three components on the animator's entity, each with a list, because a character has two legs: `LookAt`
+**D-139 IK (T15; confirmed; extends D-117).** Three components on the animator's entity, each with a list, because a character has two legs: `LookAt`
 (aims a chain of joints), `ChainIK` (FABRIK), `TwoBoneIK` (analytic, with pole and soft limit). They run in this order after the overrides,
 within a list from first to last, so hands and feet reach their targets after the body has moved. A target is an offset (position,
 optionally rotation) in the space of `Target`, an entity; without one, in the world. It is evaluated for the current tick, not with
@@ -850,7 +850,7 @@ as solved so far. A character whose target hangs on another character is solved 
 Solvers write joint rotations only: lengths never change. Weight 0 leaves the pose bit for bit. FK is `SetJointLocal` (before IK)
 or a change in `LateUpdate` (after it).
 
-**D-140 Morph targets (decided for T15).** `MorphWeights` on the mesh's entity holds one weight per target; without it the mesh's default
+**D-140 Morph targets (T15; confirmed).** `MorphWeights` on the mesh's entity holds one weight per target; without it the mesh's default
 weights apply. Clips hold the weights they have curves for, blended like joints (D-123, D-128); the others belong to gameplay
 and tweens. Targets are stored sparsely (only the vertices they move) and count against the budget of D-131, with no other limit, so a shape
 key per frame works. One compute pass per frame, before the shadow pass, writes the deformed streams of each drawn instance; every later
@@ -891,7 +891,7 @@ that the animator skins, wherever it is below or beside it. Like other entity va
 mode. A target's normal or tangent deltas are dropped when the mesh gets flat normals or new tangents, which they do not belong
 to. Scripts may set any weight from -1e6 to 1e6. A model drawn whole by one `MeshRenderer` shows its default weights.
 
-**D-146 Corrections relative to the pose (decided for the T15 review; extends D-117, D-139).** Feet on uneven ground must keep what the clip does and add to
+**D-146 Corrections relative to the pose (T15 review; confirmed; extends D-117, D-139).** Feet on uneven ground must keep what the clip does and add to
 it, so a script needs to say "where the clip has it, plus this". Two additions: `Animation.OffsetJoint(entity, joint, { Translation?, Rotation? })`
 moves and turns a joint in the animator's space, on top of its pose, for one tick, like the other overrides. A limb of `TwoBoneIK` with
 `FromPose` takes the place its joint has in the pose as its target, plus `Offset` along the world's axes, and turns `Rotation` on top of the
@@ -900,21 +900,21 @@ the hips does not lower the ground. So the order is layers, overrides, places fo
 the foot placement of FeatureTest works for a standing and a walking character: the ground's height below a foot, against the plane the
 character stands on, is the foot's offset, and the lowest of them that of the hips.
 
-**D-147 A look-at lets go of what passes behind (T15 review; to be confirmed; extends D-144).** Up to `MaxAngle` a look-at follows its target,
+**D-147 A look-at lets go of what passes behind (T15 review; confirmed; extends D-144).** Up to `MaxAngle` a look-at follows its target,
 and beyond it stays at that angle, on the target's side. Exactly behind there is no side, and a target that passes there would
 throw the head from one shoulder to the other in one tick. So from halfway between `MaxAngle` and straight back the head turns back
 to where the pose looks, all the way for a target straight behind: every path of a target gives a path of the head without a jump.
 A free `ChainIK` straightens gently over the last tenth of its length for the same reason; with limits its passes can still change
 sides in a jump, as there may be several poses that fit.
 
-**D-148 Details of corrections relative to the pose (T15 review; to be confirmed; extends D-146).** In the component a limb with `FromPose` uses
+**D-148 Details of corrections relative to the pose (T15 review; confirmed; extends D-146).** In the component a limb with `FromPose` uses
 `Target.Position` as its `Offset` and `Target.Rotation` as its `Rotation`; a target entity besides it is a problem (D-113). A limb whose place has
 not moved and that has no offset, pole or softness does not touch the pose, so it is the clip's bit for bit. `OffsetJoint` has
 no scale, adds up in the order of the calls, turns a joint where it is, is not shown in edit mode (as other overrides) and, made in `LateUpdate`, changes the pose
 at once. Offsets of all animators apply before any IK, so a target on another character sees that character with its offsets.
 The foot placement example runs in `PostPhysics`: in `Update` the character has not been moved yet, and its feet would jump for a tick when it climbs a step.
 
-**D-149 Limits of morphing (T15 review; to be confirmed; extends D-140, D-145).** A weight that is not finite counts as the mesh's own, so a script
+**D-149 Limits of morphing (T15 review; confirmed; extends D-140, D-145).** A weight that is not finite counts as the mesh's own, so a script
 that divides by zero does not make a face vanish. A mesh whose deltas (40 bytes each) or vertices do not fit into what the device shows a
 shader of one buffer (`MaxStorageBufferRange`, 128 MB guaranteed) is drawn without its targets, with a warning. Splitting it over
 several buffers waits until a project needs it.

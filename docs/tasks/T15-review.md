@@ -3,7 +3,7 @@
 Verdict: **APPROVE-WITH-FIXES**. The brief is covered without stubs. IK reached its targets on placed, scaled and mirrored characters, and the
 deformation on the GPU agrees with the one on the CPU. What was wrong: jumps of the solvers in places that a moving target does pass, IK
 that cost six times what it needs, and content made to hurt. D-139, D-140 and D-144 to D-146 are right as they stand; D-147 to D-149 add what was open
-and are **to be confirmed**.
+(confirmed).
 
 Evidence: each fix has a regression test that was seen to fail without it. Commits `T15 review: ...`.
 

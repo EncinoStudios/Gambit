@@ -1,0 +1,23 @@
+{
+  "Version": 1,
+  "Handle": "0x0EF9A6EDD0E5A5B5",
+  "Type": "Model",
+  "ImportSettings": {},
+  "SubAssets": [
+    {
+      "Key": "Material/Ripple",
+      "Type": "Material",
+      "Handle": "0x768E9BB0E9635A41"
+    },
+    {
+      "Key": "Mesh/Ripple",
+      "Type": "Mesh",
+      "Handle": "0x373F6F4353386347"
+    },
+    {
+      "Key": "AnimationClip/ripple",
+      "Type": "AnimationClip",
+      "Handle": "0x5AE2D4E0FEF64B6E"
+    }
+  ]
+}

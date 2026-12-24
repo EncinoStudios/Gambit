@@ -17,6 +17,7 @@
 *.otf binary
 *.ktx2 binary
 *.gpak binary
+*.gvcache binary
 
 # Windows batch files need CRLF
 *.bat text eol=crlf

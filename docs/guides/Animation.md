@@ -199,6 +199,9 @@ The same arguments give the same file, byte for byte, on every platform. A host 
 (`EditorContext::SetProgressHandler`); a cancelled bake writes nothing. A fine mesh stretches further than `maxStretch`
 with the default substeps (the command says by how much): 5041 vertices reach 13 percent with 20 and 7 with 40.
 
+A tool's own simulation arrives the same way, as a `.gvcache` or as glTF shape keys with a clip
+([docs/pipeline](../pipeline/README.md#simulated-cloth-and-other-moving-shapes)).
+
 ## Order in a tick
 
 `PrePhysics`: tweens. `Animation`: time advances and events are collected, layers are sampled and blended, overrides

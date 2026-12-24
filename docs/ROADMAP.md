@@ -34,7 +34,7 @@ A task is `done` only when it builds warning-free, all tests pass, it passed cod
 | T33 | Script argument errors in the script's language (D-133); small, runs after T14 | done |
 | T32 | Anti-aliasing (SMAA 1x); small, runs after T14 | done |
 | T15 | IK (two-bone, FABRIK, look-at), morph targets | done |
-| T34 | Baked cloth: vertex caches, cloth baker; colliders, lights and cameras of models; `docs/pipeline/` | todo |
+| T34 | Baked cloth: vertex caches, cloth baker; colliders, lights and cameras of models; `docs/pipeline/` | review |
 | T16 | Audio (miniaudio) components + Lua API | todo |
 
 ## M9 — 2D, vector, UI, particles

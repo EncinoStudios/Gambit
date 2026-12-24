@@ -224,7 +224,8 @@ or base64 data URIs, `.glb` files embedded ones. The file is a `Model` asset; it
 sub-assets keyed by their glTF names (D-038), meshes with one submesh per triangle primitive. Extensions: see D-045.
 Morph targets (POSITION, NORMAL and TANGENT deltas, sparse accessors, `extras.targetNames`, node and mesh `weights`,
 weight animations) are imported, only the vertices they move; other target attributes are ignored with a warning.
-Lengths are metres and +Y is up, as glTF says; nothing is scaled. Generate test files with `tools/gen_test_gltf.py`.
+Lengths are metres and +Y is up, as glTF says; nothing is scaled (what to export from other tools:
+[docs/pipeline](../pipeline/README.md)). Generate test files with `tools/gen_test_gltf.py`.
 
 The import settings (D-142, D-150) say what else becomes of a node:
 
@@ -242,8 +243,8 @@ The import settings (D-142, D-150) say what else becomes of a node:
 ## Vertex caches (`.gvcache`)
 
 A baked animation of a mesh's vertices (D-141): the position and normal of every vertex in every frame. The
-`VertexCache` component plays one on the mesh of its entity (`Animation.md`); `cloth.bake` writes them, and so can any
-pipeline. All numbers are little-endian.
+`VertexCache` component plays one on the mesh of its entity (`Animation.md`); `cloth.bake` writes them,
+`tools/gvcache.py` makes them from a tool's OBJ files (`docs/pipeline/`), and so can any pipeline. All numbers are little-endian.
 
 | Offset | Type | Content |
 |---|---|---|

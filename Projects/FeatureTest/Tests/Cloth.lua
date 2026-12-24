@@ -32,3 +32,26 @@ Test("Cloth: two capes play at their own times", { Tags = { "animation" },
 		Animation.StopCache(second)
 		t:Expect(not second:Has("VertexCache"), "the component is gone")
 	end })
+
+-- Cloth that a tool simulated, delivered in glTF alone (docs/pipeline/): Assets/Cloth/Ripple.gltf has one shape key per
+-- frame, twelve in one second, and the clip "ripple" plays them.
+Test("Cloth: a clip with one shape key per frame plays frame after frame", { Tags = { "animation" },
+	Run = function(t)
+		local model = t.World:Instantiate("Assets/Cloth/Ripple.gltf", {})
+		local ripple = t.World:Find("Ripple")
+		Animation.Play(model, "ripple")
+		local function expect(shown)
+			for index = 0, 11 do
+				t:ExpectNear(Animation.GetMorphWeight(ripple, "Frame " .. index), index == shown and 1 or 0, 0.001)
+			end
+		end
+		-- A frame lasts five ticks, and after the last comes the first again.
+		t:Tick(5)
+		expect(1)
+		t:Tick(20)
+		expect(5)
+		t:Tick(30)
+		expect(11)
+		t:Tick(5)
+		expect(0)
+	end })

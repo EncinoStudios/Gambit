@@ -1,0 +1,48 @@
+{
+  "Version": 1,
+  "Handle": "0x987FB5A3E7C748F2",
+  "Type": "Model",
+  "ImportSettings": {},
+  "SubAssets": [
+    {
+      "Key": "Material/Clay",
+      "Type": "Material",
+      "Handle": "0x9D6CE0ADE41B5EB2"
+    },
+    {
+      "Key": "Skeleton/ #0",
+      "Type": "Skeleton",
+      "Handle": "0x11974DF770D18A60"
+    },
+    {
+      "Key": "Mesh/Face",
+      "Type": "Mesh",
+      "Handle": "0x7E72ECBEF236EBE9"
+    },
+    {
+      "Key": "Mesh/Pillar",
+      "Type": "Mesh",
+      "Handle": "0x3B6B6547FD81D427"
+    },
+    {
+      "Key": "AnimationClip/smile",
+      "Type": "AnimationClip",
+      "Handle": "0x47ACD00ED185144F"
+    },
+    {
+      "Key": "AnimationClip/jump",
+      "Type": "AnimationClip",
+      "Handle": "0x47E25246308C1344"
+    },
+    {
+      "Key": "AnimationClip/ease",
+      "Type": "AnimationClip",
+      "Handle": "0x8F7FE6B71CA5CE4F"
+    },
+    {
+      "Key": "AnimationClip/bend",
+      "Type": "AnimationClip",
+      "Handle": "0x2D8C5FB6A5C204F3"
+    }
+  ]
+}

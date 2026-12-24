@@ -2123,6 +2123,26 @@ Translation, rotation and scale of a joint in the world.
 local hand = Animation.GetJointWorld(hero, "Hand.R")
 ```
 
+### Animation.GetMorphWeight
+
+`Animation.GetMorphWeight(entity: Entity, target: string|integer) -> number`
+
+How far a morph target of the entity's mesh is applied: its MorphWeights, or the mesh's default. A target is its name or its number from 1.
+
+```lua
+local smile = Animation.GetMorphWeight(head, "Smile")
+```
+
+### Animation.GetMorphWeights
+
+`Animation.GetMorphWeights(entity: Entity) -> { [string]: number }`
+
+The weight of every morph target of the entity's mesh by its name. Reading a name the mesh does not have is an error.
+
+```lua
+local weights = Animation.GetMorphWeights(head)
+```
+
 ### Animation.GetTime
 
 `Animation.GetTime(entity: Entity, layer?: string|integer) -> number`
@@ -2201,6 +2221,16 @@ Turns `joint` to look at Target. Shares maps joints above it to their part of th
 
 ```lua
 Animation.SetLookAt(hero, "Head", { Target = ball, Shares = { Neck = 0.5 } })
+```
+
+### Animation.SetMorphWeight
+
+`Animation.SetMorphWeight(entity: Entity, target: string|integer, weight: number)`
+
+Sets the weight of one morph target; 1 applies it fully, more and less than that works. A clip that animates the weights writes over it while it plays.
+
+```lua
+Animation.SetMorphWeight(head, "Smile", 0.5)
 ```
 
 ### Animation.SetSpeed
@@ -2973,6 +3003,12 @@ No fields.
 | `CastShadows` | Bool | `true` |  |
 | `ReceiveShadows` | Bool | `true` |  |
 | `Visible` | Bool | `true` |  |
+
+### MorphWeights
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Weights` | Float[] | `[]` | One per morph target of the mesh, 1 applies it fully; more and less than that works |
 
 ### PointLight
 

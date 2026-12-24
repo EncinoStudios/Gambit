@@ -99,6 +99,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "LookAt",
 	                                 "MeshCollider",
 	                                 "MeshRenderer",
+	                                 "MorphWeights",
 	                                 "PlayerTag",
 	                                 "PointLight",
 	                                 "Pose",

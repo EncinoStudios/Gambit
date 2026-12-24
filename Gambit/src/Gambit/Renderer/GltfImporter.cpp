@@ -284,6 +284,10 @@ namespace Gambit
 				{
 					subAssets.insert(subAssets.end(), list->begin(), list->end());
 				}
+				if (m_OtherTargetAttributes)
+				{
+					Warn("morph targets move positions, normals and tangents only; their other attributes are ignored");
+				}
 				if (m_ExtraInfluences)
 				{
 					Warn("only the four largest joint influences of a vertex are imported");
@@ -297,16 +301,6 @@ namespace Gambit
 
 			void ReportIgnoredFeatures()
 			{
-				const bool morphTargets =
-					std::ranges::any_of(std::span(m_Data.meshes, m_Data.meshes_count), [](const cgltf_mesh& mesh) {
-						return std::ranges::any_of(
-							std::span(mesh.primitives, mesh.primitives_count),
-							[](const cgltf_primitive& primitive) { return primitive.targets_count != 0; });
-					});
-				if (morphTargets)
-				{
-					Warn("morph targets are not imported yet");
-				}
 				if (std::ranges::any_of(std::span(m_Data.nodes, m_Data.nodes_count), [](const cgltf_node& node) {
 						return node.has_mesh_gpu_instancing != 0;
 					}))
@@ -697,6 +691,11 @@ namespace Gambit
 						{
 							return spent.GetError();
 						}
+						if (Result<void> spent = m_Budget.Spend(variant == 0 ? 0 : CountDeltas(**mesh), MorphDeltaSize);
+						    !spent)
+						{
+							return spent.GetError();
+						}
 						MeshData data = **mesh;
 						std::string key = keys[index];
 						if (!skins.empty())
@@ -802,6 +801,7 @@ namespace Gambit
 					Warn(std::format("mesh {} has no triangles; it is not imported", meshIndex));
 					return std::optional<MeshData>();
 				}
+				NameMorphs(mesh, gltfMesh);
 				return std::optional<MeshData>(std::move(mesh));
 			}
 
@@ -811,6 +811,7 @@ namespace Gambit
 			{
 				const size_t vertexBase = mesh.Positions.size();
 				const size_t vertexCount = primitive.Positions.size();
+				AppendMorphs(mesh, primitive, static_cast<uint32_t>(vertexBase));
 				const auto merge = [&](auto& to, auto& from, const auto& neutral) {
 					if (to.empty() && from.empty())
 					{
@@ -1006,6 +1007,10 @@ namespace Gambit
 					return std::optional<MeshData>();
 				}
 				mesh.Indices = std::move(indices);
+				if (Result<void> targets = ReadMorphs(primitive, vertexCount, mesh); !targets)
+				{
+					return targets.GetError();
+				}
 				Submesh submesh;
 				submesh.IndexCount = static_cast<uint32_t>(mesh.Indices.size());
 				submesh.VertexCount = static_cast<uint32_t>(vertexCount);
@@ -1027,6 +1032,240 @@ namespace Gambit
 					}
 				}
 				return std::optional<MeshData>(std::move(mesh));
+			}
+
+			// ---- Morph targets ----
+
+			// The bytes of one stored delta: the vertex and its movement of position, normal and tangent.
+			static constexpr size_t MorphDeltaSize = sizeof(uint32_t) + 3 * sizeof(glm::vec3);
+
+			// The deltas of one attribute that are not zero, by ascending vertex.
+			using Deltas = std::vector<std::pair<uint32_t, glm::vec3>>;
+
+			static size_t CountDeltas(const MeshData& mesh)
+			{
+				size_t count = 0;
+				for (const MorphTarget& target : mesh.Morphs)
+				{
+					count += target.Vertices.size();
+				}
+				return count;
+			}
+
+			// An accessor without a base buffer view holds zeros except where its sparse part says otherwise; only
+			// that part is read then, so that the cost of a target is that of what it moves.
+			Result<Deltas> ReadDeltas(const cgltf_accessor& accessor, size_t vertexCount, std::string_view what)
+			{
+				if (cgltf_num_components(accessor.type) != 3 || accessor.count != vertexCount)
+				{
+					return Error::Format("{} must be a VEC3 per vertex", what);
+				}
+				std::vector<uint32_t> vertices;
+				std::vector<glm::vec3> values;
+				if (accessor.buffer_view != nullptr)
+				{
+					Result<std::vector<glm::vec3>> dense = ReadFloats<glm::vec3, 3>(accessor, vertexCount, what);
+					if (!dense)
+					{
+						return dense.GetError();
+					}
+					values = std::move(*dense);
+					vertices.resize(vertexCount);
+					std::iota(vertices.begin(), vertices.end(), 0u);
+				}
+				else if (accessor.is_sparse)
+				{
+					const cgltf_accessor_sparse& sparse = accessor.sparse;
+					if (Result<void> spent = m_Budget.Spend(sparse.count, sizeof(uint32_t) + sizeof(glm::vec3)); !spent)
+					{
+						return spent.GetError();
+					}
+					cgltf_accessor indices{};
+					indices.component_type = sparse.indices_component_type;
+					indices.type = cgltf_type_scalar;
+					indices.count = sparse.count;
+					indices.offset = sparse.indices_byte_offset;
+					indices.stride = cgltf_component_size(sparse.indices_component_type);
+					indices.buffer_view = sparse.indices_buffer_view;
+					cgltf_accessor moved = accessor;
+					moved.is_sparse = false;
+					moved.count = sparse.count;
+					moved.offset = sparse.values_byte_offset;
+					moved.stride = cgltf_calc_size(accessor.type, accessor.component_type);
+					moved.buffer_view = sparse.values_buffer_view;
+					vertices.resize(sparse.count);
+					values.resize(sparse.count);
+					if (sparse.count != 0
+					    && (cgltf_accessor_unpack_indices(&indices, vertices.data(), sizeof(uint32_t), sparse.count)
+					            != sparse.count
+					        || cgltf_accessor_unpack_floats(&moved, glm::value_ptr(values[0]), sparse.count * 3)
+					            != sparse.count * 3))
+					{
+						return Error::Format("{} cannot be read", what);
+					}
+				}
+				// Sparse indices should ascend; a file whose indices do not means the last value of a vertex.
+				std::vector<size_t> order(vertices.size());
+				std::iota(order.begin(), order.end(), size_t{ 0 });
+				if (!std::ranges::is_sorted(vertices))
+				{
+					std::ranges::stable_sort(order, {}, [&](size_t entry) { return vertices[entry]; });
+				}
+				Deltas deltas;
+				for (const size_t entry : order)
+				{
+					const glm::vec3& value = values[entry];
+					if (vertices[entry] >= vertexCount || !std::isfinite(value.x) || !std::isfinite(value.y)
+					    || !std::isfinite(value.z))
+					{
+						return Error::Format(
+							"{} has a vertex that does not exist or a number that is not finite", what);
+					}
+					if (!deltas.empty() && deltas.back().first == vertices[entry])
+					{
+						deltas.pop_back();
+					}
+					if (value != glm::vec3(0.0f))
+					{
+						deltas.emplace_back(vertices[entry], value);
+					}
+				}
+				return deltas;
+			}
+
+			// The morph targets of a primitive, for the vertices of `mesh`, which are still those of the file.
+			Result<void> ReadMorphs(const cgltf_primitive& primitive, size_t vertexCount, MeshData& mesh)
+			{
+				for (size_t index = 0; index < primitive.targets_count; ++index)
+				{
+					const cgltf_morph_target& source = primitive.targets[index];
+					Deltas positions;
+					Deltas normals;
+					Deltas tangents;
+					for (const cgltf_attribute& attribute : std::span(source.attributes, source.attributes_count))
+					{
+						Deltas* target = nullptr;
+						switch (attribute.type)
+						{
+							case cgltf_attribute_type_position:
+								target = &positions;
+								break;
+							// Without normals the mesh gets flat ones, and without tangents new ones: the file's deltas
+							// do not belong to those.
+							case cgltf_attribute_type_normal:
+								if (mesh.Normals.empty())
+								{
+									continue;
+								}
+								target = &normals;
+								break;
+							case cgltf_attribute_type_tangent:
+								if (mesh.Normals.empty() || mesh.Tangents.empty())
+								{
+									continue;
+								}
+								target = &tangents;
+								break;
+							default:
+								m_OtherTargetAttributes = true;
+								continue;
+						}
+						const std::string what = std::format("morph target {} {}", index, NameOf(attribute.name));
+						Result<Deltas> read = ReadDeltas(*attribute.data, vertexCount, what);
+						if (!read)
+						{
+							return read.GetError();
+						}
+						*target = std::move(*read);
+					}
+
+					std::vector<uint32_t> vertices;
+					for (const Deltas* deltas : { &positions, &normals, &tangents })
+					{
+						for (const auto& [vertex, delta] : *deltas)
+						{
+							vertices.push_back(vertex);
+						}
+					}
+					std::ranges::sort(vertices);
+					vertices.erase(std::ranges::unique(vertices).begin(), vertices.end());
+					if (Result<void> spent = m_Budget.Spend(vertices.size(), MorphDeltaSize); !spent)
+					{
+						return spent;
+					}
+					// The deltas of one attribute for the vertices of the target: zero where it says nothing.
+					const auto spread = [&vertices](const Deltas& deltas) {
+						std::vector<glm::vec3> values(vertices.size(), glm::vec3(0.0f));
+						size_t entry = 0;
+						for (const auto& [vertex, delta] : deltas)
+						{
+							while (vertices[entry] < vertex)
+							{
+								++entry;
+							}
+							values[entry] = delta;
+						}
+						return values;
+					};
+					MorphTarget& target = mesh.Morphs.emplace_back();
+					target.Positions = spread(positions);
+					if (!normals.empty())
+					{
+						target.Normals = spread(normals);
+					}
+					if (!tangents.empty())
+					{
+						target.Tangents = spread(tangents);
+					}
+					target.Vertices = std::move(vertices);
+				}
+				mesh.MorphWeights.assign(mesh.Morphs.size(), 0.0f);
+				return {};
+			}
+
+			// Adds the targets of `primitive`, whose first vertex becomes `vertexBase` of `mesh`, to those of `mesh`.
+			static void AppendMorphs(MeshData& mesh, const MeshData& primitive, uint32_t vertexBase)
+			{
+				mesh.Morphs.resize(std::max(mesh.Morphs.size(), primitive.Morphs.size()));
+				mesh.MorphWeights.resize(mesh.Morphs.size(), 0.0f);
+				for (size_t index = 0; index < primitive.Morphs.size(); ++index)
+				{
+					const MorphTarget& from = primitive.Morphs[index];
+					MorphTarget& to = mesh.Morphs[index];
+					// A primitive without normal deltas among others that have them: zeros keep one per vertex.
+					const auto append = [&](std::vector<glm::vec3>& values, const std::vector<glm::vec3>& added) {
+						if (values.empty() && added.empty())
+						{
+							return;
+						}
+						values.resize(to.Vertices.size(), glm::vec3(0.0f));
+						values.insert(values.end(), added.begin(), added.end());
+						values.resize(to.Vertices.size() + from.Vertices.size(), glm::vec3(0.0f));
+					};
+					append(to.Normals, from.Normals);
+					append(to.Tangents, from.Tangents);
+					to.Positions.insert(to.Positions.end(), from.Positions.begin(), from.Positions.end());
+					for (const uint32_t vertex : from.Vertices)
+					{
+						to.Vertices.push_back(vertexBase + vertex);
+					}
+				}
+			}
+
+			// The names of `extras.targetNames`, made unique and never empty, and the default weights of the mesh.
+			static void NameMorphs(MeshData& mesh, const cgltf_mesh& gltfMesh)
+			{
+				std::set<std::string> taken;
+				for (size_t index = 0; index < mesh.Morphs.size(); ++index)
+				{
+					const std::string_view name =
+						index < gltfMesh.target_names_count ? NameOf(gltfMesh.target_names[index]) : std::string_view();
+					mesh.Morphs[index].Name = Internal::UniqueName(taken, name, "Target", index);
+					if (index < gltfMesh.weights_count && std::isfinite(gltfMesh.weights[index]))
+					{
+						mesh.MorphWeights[index] = gltfMesh.weights[index];
+					}
+				}
 			}
 
 			// The four largest influences of each vertex from all JOINTS_n / WEIGHTS_n sets (a joint named twice counts
@@ -1261,6 +1500,10 @@ namespace Gambit
 						gltfNode.rotation[3], gltfNode.rotation[0], gltfNode.rotation[1], gltfNode.rotation[2]));
 					node.Scale = glm::make_vec3(gltfNode.scale);
 				}
+				if (gltfNode.mesh != nullptr && gltfNode.mesh->primitives_count != 0)
+				{
+					node.MorphWeights = StartWeights(gltfNode, index);
+				}
 				if (gltfNode.camera != nullptr)
 				{
 					node.Camera = ConvertCamera(*gltfNode.camera);
@@ -1270,6 +1513,23 @@ namespace Gambit
 					ConvertLight(*gltfNode.light, node);
 				}
 				return node;
+			}
+
+			// The node's weights, or else those of its mesh, one per morph target.
+			std::vector<float> StartWeights(const cgltf_node& node, size_t index)
+			{
+				const cgltf_mesh& mesh = *node.mesh;
+				std::vector<float> weights(mesh.primitives[0].targets_count, 0.0f);
+				const std::span<const float> from = node.weights_count != 0
+					? std::span<const float>(node.weights, node.weights_count)
+					: std::span<const float>(mesh.weights, mesh.weights_count);
+				std::copy_n(from.begin(), std::min(from.size(), weights.size()), weights.begin());
+				if (!std::ranges::all_of(weights, [](float weight) { return std::isfinite(weight); }))
+				{
+					Warn(std::format("node {} has a morph weight that is not finite; its weights are zero", index));
+					weights.assign(weights.size(), 0.0f);
+				}
+				return weights;
 			}
 
 			static CameraComponent ConvertCamera(const cgltf_camera& gltfCamera)
@@ -1335,6 +1595,7 @@ namespace Gambit
 			std::vector<SubAssetRef> m_Materials;
 			std::vector<SubAssetRef> m_Meshes;
 			bool m_ExtraInfluences = false;
+			bool m_OtherTargetAttributes = false;
 		};
 	}
 

@@ -228,7 +228,13 @@ namespace Gambit::Internal
 			};
 
 			std::vector<AnimationTrack> tracks;
-			std::map<std::pair<uint32_t, bool>, size_t> trackOfTarget; // (scene node, joint track) -> tracks
+			enum class TrackKind
+			{
+				Entity,
+				Joint,
+				SkinnedMesh
+			};
+			std::map<std::pair<uint32_t, TrackKind>, size_t> trackOfTarget; // (scene node, kind) -> tracks
 			std::set<int32_t> animators;
 			for (size_t channelIndex = 0; channelIndex < animation.channels_count; ++channelIndex)
 			{
@@ -292,18 +298,34 @@ namespace Gambit::Internal
 
 				// The target: a joint of a skeleton, or an entity below an animator.
 				const JointOfNode joint = weights ? JointOfNode() : m_JointOfNode[scene];
-				const auto [slot, added] = trackOfTarget.try_emplace({ scene, joint.Group >= 0 }, tracks.size());
+				const SkinBinding* skin = weights ? FindSkin(m_Scene[scene].Gltf->skin) : nullptr;
+				const TrackKind kind = joint.Group >= 0 ? TrackKind::Joint
+					: skin != nullptr                   ? TrackKind::SkinnedMesh
+														: TrackKind::Entity;
+				const auto [slot, added] = trackOfTarget.try_emplace({ scene, kind }, tracks.size());
 				if (added)
 				{
 					AnimationTrack track;
+					// The animator of a skeleton, which its joints and skinned meshes belong to.
+					const auto animatorOf = [this](int32_t index) {
+						const Group& group = m_Groups[static_cast<size_t>(index)];
+						const int32_t anchor =
+							group.Anchor >= 0 ? m_OutputOfScene[static_cast<size_t>(group.Anchor)] : -1;
+						return GetAnimator(anchor, group.Handle);
+					};
 					if (joint.Group >= 0)
 					{
 						const Group& group = m_Groups[static_cast<size_t>(joint.Group)];
 						track.Joint = group.Asset->GetJoints()[joint.Joint].Name;
 						track.Skeleton = group.Handle;
-						const int32_t anchor =
-							group.Anchor >= 0 ? m_OutputOfScene[static_cast<size_t>(group.Anchor)] : -1;
-						animators.insert(GetAnimator(anchor, group.Handle));
+						animators.insert(animatorOf(joint.Group));
+					}
+					else if (skin != nullptr)
+					{
+						// The mesh need not be below its animator, so it is found through its SkinnedMesh.
+						track.SkinnedMesh = true;
+						track.Path = { m_Scene[scene].Node.Name };
+						animators.insert(animatorOf(skin->Group));
 					}
 					else
 					{

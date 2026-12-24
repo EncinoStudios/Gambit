@@ -89,6 +89,46 @@ namespace Gambit
 				}
 			}
 		}
+		if (MorphWeights.size() != Morphs.size())
+		{
+			return Error::Format("{} morph targets have {} default weights", Morphs.size(), MorphWeights.size());
+		}
+		std::set<std::string_view> names;
+		for (size_t index = 0; index < Morphs.size(); ++index)
+		{
+			const MorphTarget& target = Morphs[index];
+			const size_t moved = target.Vertices.size();
+			if (target.Name.empty() || !names.insert(target.Name).second)
+			{
+				return Error::Format("morph target {} has no name of its own", index);
+			}
+			if (!std::isfinite(MorphWeights[index]))
+			{
+				return Error::Format("the default weight of morph target {} is not finite", index);
+			}
+			if (target.Positions.size() != moved || (!target.Normals.empty() && target.Normals.size() != moved)
+			    || (!target.Tangents.empty() && target.Tangents.size() != moved))
+			{
+				return Error::Format("morph target {} does not have one delta per vertex it moves", index);
+			}
+			for (size_t entry = 0; entry < moved; ++entry)
+			{
+				if (target.Vertices[entry] >= vertexCount
+				    || (entry > 0 && target.Vertices[entry] <= target.Vertices[entry - 1]))
+				{
+					return Error::Format("the vertices of morph target {} are not ascending vertices", index);
+				}
+			}
+			for (const std::vector<glm::vec3>* deltas : { &target.Positions, &target.Normals, &target.Tangents })
+			{
+				if (std::ranges::any_of(*deltas, [](const glm::vec3& delta) {
+						return !std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z);
+					}))
+				{
+					return Error::Format("a delta of morph target {} is not finite", index);
+				}
+			}
+		}
 		if (Indices.size() % 3 != 0)
 		{
 			return Error::Format("{} indices are not whole triangles", Indices.size());
@@ -138,6 +178,14 @@ namespace Gambit
 		GB_CORE_VERIFY(valid.HasValue(), "invalid mesh data: {}", valid.GetError().Message);
 		// Computed here rather than trusted: empty bounds from a builder that forgot them would cull the mesh forever.
 		MeshUtils::ComputeBounds(m_Data);
+		for (MorphTarget& target : m_Data.Morphs)
+		{
+			target.Bounds = AABB{ glm::vec3(0.0f), glm::vec3(0.0f) };
+			for (const glm::vec3& delta : target.Positions)
+			{
+				target.Bounds.Expand(delta);
+			}
+		}
 		if (m_Data.Skin.has_value())
 		{
 			std::vector<AABB>& bounds = m_Data.Skin->JointBounds;
@@ -153,6 +201,16 @@ namespace Gambit
 				}
 			}
 		}
+	}
+
+	std::optional<uint32_t> MeshSource::FindMorph(std::string_view name) const
+	{
+		const auto found = std::ranges::find(m_Data.Morphs, name, &MorphTarget::Name);
+		if (found == m_Data.Morphs.end())
+		{
+			return std::nullopt;
+		}
+		return static_cast<uint32_t>(found - m_Data.Morphs.begin());
 	}
 
 	std::vector<AssetHandle> MeshSource::GetDependencies() const

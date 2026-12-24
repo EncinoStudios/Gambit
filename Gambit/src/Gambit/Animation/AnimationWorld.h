@@ -52,8 +52,13 @@ namespace Gambit
 		bool HoldsTranslation = false;
 		bool HoldsRotation = false;
 		bool HoldsScale = false;
+		std::vector<float> BaseWeights; // the same for morph weights: empty for an entity no clip gives any
+		bool HoldsWeights = false;
 
-		[[nodiscard]] bool IsHeld() const noexcept { return HoldsTranslation || HoldsRotation || HoldsScale; }
+		[[nodiscard]] bool IsHeld() const noexcept
+		{
+			return HoldsTranslation || HoldsRotation || HoldsScale || HoldsWeights;
+		}
 	};
 
 	struct AnimatorState

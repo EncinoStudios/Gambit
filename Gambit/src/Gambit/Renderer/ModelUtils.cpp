@@ -73,6 +73,10 @@ namespace Gambit::ModelUtils
 				MeshRendererComponent renderer;
 				renderer.Mesh = node.Mesh;
 				entity.AddComponent<MeshRendererComponent>(renderer);
+				if (!node.MorphWeights.empty())
+				{
+					entity.AddComponent<MorphWeightsComponent>(node.MorphWeights);
+				}
 			}
 			if (node.Camera.has_value())
 			{

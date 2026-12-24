@@ -6,9 +6,15 @@
 #include "Gambit/Animation/AnimationControl.h"
 #include "Gambit/Animation/Easing.h"
 #include "Gambit/Animation/Tween.h"
+#include "Gambit/Asset/AssetManager.h"
+#include "Gambit/Core/ClosestNames.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Math/Math.h"
+#include "Gambit/Renderer/Components/RenderComponents.h"
+#include "Gambit/Renderer/MeshSource.h"
+#include "Gambit/Renderer/MeshUtils.h"
 #include "Gambit/Scripting/ApiRegistry.h"
+#include "Gambit/Scripting/Bindings/MissingMembers.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
 #include <algorithm>
@@ -368,6 +374,116 @@ namespace Gambit
 			};
 			table["SetJointModel"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object transform) {
 				SetJoint(*engine, entity, joint, transform, true, "Animation.SetJointModel");
+			};
+		}
+
+		// ---- Morph targets ----
+
+		constexpr double MaxMorphWeight = 1.0e6;
+
+		// The mesh with morph targets that an entity draws.
+		Ref<MeshSource> RequireMorphedMesh(const Target& target, std::string_view function)
+		{
+			AssetManager* assets = AnimationWorld::Find(*target.Scene)->GetAssets();
+			const MeshRendererComponent* renderer = Entity(target.Self).TryGetComponent<MeshRendererComponent>();
+			Ref<MeshSource> mesh;
+			if (assets != nullptr && renderer != nullptr && renderer->Mesh.IsValid()
+			    && assets->GetType(renderer->Mesh) == AssetType::Mesh)
+			{
+				mesh = assets->GetAsset<MeshSource>(renderer->Mesh);
+			}
+			if (mesh == nullptr || mesh->GetMorphs().empty())
+			{
+				ThrowScriptError("{}: '{}' draws no mesh with morph targets", function, target.Self.GetName());
+			}
+			return mesh;
+		}
+
+		// The index of a morph target by its name or its number from 1.
+		size_t
+		RequireMorph(const Target& target, const MeshSource& mesh, const sol::object& value, std::string_view function)
+		{
+			const std::vector<MorphTarget>& morphs = mesh.GetMorphs();
+			if (IsString(value))
+			{
+				const std::string_view name = value.as<std::string_view>();
+				if (const std::optional<uint32_t> found = mesh.FindMorph(name))
+				{
+					return *found;
+				}
+				std::vector<std::string> names;
+				for (const MorphTarget& morph : morphs)
+				{
+					names.push_back(morph.Name);
+				}
+				const std::vector<std::string> close = FindClosestNames(name, names, 1);
+				ThrowScriptError(
+					"{}: the mesh of '{}' has no morph target '{}'{}", function, target.Self.GetName(),
+					Bindings::ShortenKey(name),
+					close.empty() ? std::string() : std::format(" (did you mean '{}'?)", close.front()));
+			}
+			const std::optional<int64_t> number = ToInteger(value);
+			if (!number || *number < 1 || static_cast<uint64_t>(*number) > morphs.size())
+			{
+				ThrowScriptError(
+					"{}: a morph target of '{}' is a name or a number from 1 to {}", function, target.Self.GetName(),
+					morphs.size());
+			}
+			return static_cast<size_t>(*number - 1);
+		}
+
+		std::vector<float> ReadMorphWeights(const Target& target, const MeshSource& mesh)
+		{
+			const MorphWeightsComponent* component = Entity(target.Self).TryGetComponent<MorphWeightsComponent>();
+			return MeshUtils::ResolveMorphWeights(
+				mesh.GetData(),
+				component != nullptr ? std::span<const float>(component->Weights) : std::span<const float>());
+		}
+
+		void BindMorphs(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["GetMorphWeight"] = [engine](const ScriptEntity& entity, sol::object morph) -> float {
+				constexpr std::string_view Function = "Animation.GetMorphWeight";
+				const Target target = Resolve(*engine, entity, Function);
+				const Ref<MeshSource> mesh = RequireMorphedMesh(target, Function);
+				const size_t index = RequireMorph(target, *mesh, morph, Function);
+				return ReadMorphWeights(target, *mesh)[index];
+			};
+			table["GetMorphWeights"] = [engine](const ScriptEntity& entity, sol::this_state state) -> sol::table {
+				constexpr std::string_view Function = "Animation.GetMorphWeights";
+				const Target target = Resolve(*engine, entity, Function);
+				const Ref<MeshSource> mesh = RequireMorphedMesh(target, Function);
+				CountScriptWork(*engine, mesh->GetMorphs().size());
+				const std::vector<float> weights = ReadMorphWeights(target, *mesh);
+				sol::state_view lua(state);
+				sol::table result = lua.create_table(0, static_cast<int>(weights.size()));
+				for (size_t index = 0; index < weights.size(); ++index)
+				{
+					result.raw_set(mesh->GetMorphs()[index].Name, weights[index]);
+				}
+				result.push(lua.lua_state());
+				Bindings::GuardOwnKeys(lua.lua_state(), -1, "MorphWeights");
+				lua_pop(lua.lua_state(), 1);
+				return result;
+			};
+			table["SetMorphWeight"] = [engine](const ScriptEntity& entity, sol::object morph, double weight) {
+				constexpr std::string_view Function = "Animation.SetMorphWeight";
+				const Target target = Resolve(*engine, entity, Function);
+				const Ref<MeshSource> mesh = RequireMorphedMesh(target, Function);
+				const size_t index = RequireMorph(target, *mesh, morph, Function);
+				const float value = CheckNumber(weight, Function, "the weight", -MaxMorphWeight, MaxMorphWeight);
+				std::vector<float> weights = ReadMorphWeights(target, *mesh);
+				weights[index] = value;
+				Entity self = target.Self;
+				if (MorphWeightsComponent* component = self.TryGetComponent<MorphWeightsComponent>())
+				{
+					component->Weights = std::move(weights);
+				}
+				else
+				{
+					self.AddComponent<MorphWeightsComponent>(std::move(weights));
+				}
 			};
 		}
 
@@ -942,6 +1058,7 @@ namespace Gambit
 			BindPlayback(context, table);
 			BindJointFunctions(context, table);
 			BindIK(context, table);
+			BindMorphs(context, table);
 			BindTweens(context, table);
 		}
 
@@ -1015,6 +1132,23 @@ namespace Gambit
 				"Animation.GetJointWorld(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3",
 				"Translation, rotation and scale of a joint in the world.",
 				"local hand = Animation.GetJointWorld(hero, \"Hand.R\")");
+			function(
+				"Animation.GetMorphWeight",
+				"Animation.GetMorphWeight(entity: Entity, target: string|integer) -> number",
+				"How far a morph target of the entity's mesh is applied: its MorphWeights, or the mesh's default. A "
+				"target is its name or its number from 1.",
+				"local smile = Animation.GetMorphWeight(head, \"Smile\")");
+			function(
+				"Animation.GetMorphWeights", "Animation.GetMorphWeights(entity: Entity) -> { [string]: number }",
+				"The weight of every morph target of the entity's mesh by its name. Reading a name the mesh does not "
+				"have is an error.",
+				"local weights = Animation.GetMorphWeights(head)");
+			function(
+				"Animation.SetMorphWeight",
+				"Animation.SetMorphWeight(entity: Entity, target: string|integer, weight: number)",
+				"Sets the weight of one morph target; 1 applies it fully, more and less than that works. A clip that "
+				"animates the weights writes over it while it plays.",
+				"Animation.SetMorphWeight(head, \"Smile\", 0.5)");
 			function(
 				"Animation.SetJointLocal",
 				"Animation.SetJointLocal(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, "

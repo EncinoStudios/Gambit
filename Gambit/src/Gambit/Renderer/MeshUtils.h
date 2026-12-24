@@ -16,6 +16,9 @@ namespace Gambit
 		// its joints' placements of it, each inside the box of that joint.
 		[[nodiscard]] AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints);
 
+		// The weight of every morph target of `mesh`: those of `weights`, the mesh's default ones beyond it.
+		[[nodiscard]] std::vector<float> ResolveMorphWeights(const MeshData& mesh, std::span<const float> weights);
+
 		// Gives every triangle corner a vertex of its own with the triangle's face normal (glTF's rule for meshes
 		// without normals: flat shading). Degenerate triangles get +Y.
 		void GenerateFlatNormals(MeshData& mesh);

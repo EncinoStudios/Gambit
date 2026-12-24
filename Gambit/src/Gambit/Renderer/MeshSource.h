@@ -37,6 +37,17 @@ namespace Gambit
 		std::vector<AABB> JointBounds;
 	};
 
+	// A morph target (D-140), stored sparsely: the vertices it moves, ascending, and what it adds to each at weight 1.
+	struct MorphTarget
+	{
+		std::string Name; // unique in its mesh, not empty
+		std::vector<uint32_t> Vertices;
+		std::vector<glm::vec3> Positions; // one per entry of Vertices
+		std::vector<glm::vec3> Normals;   // empty (the target keeps the mesh's), or one per entry
+		std::vector<glm::vec3> Tangents;  // empty, or one per entry
+		AABB Bounds;                      // of the position deltas and no movement; computed by MeshSource
+	};
+
 	// The CPU data of a triangle mesh, for the code that builds meshes (importers, MeshFactory, tools). Every vertex
 	// stream other than Positions is either empty or has one entry per position. Triangles are counter-clockwise when
 	// seen from the side their normals point to (glTF's convention; the renderer flips its front-face setting to match
@@ -58,11 +69,13 @@ namespace Gambit
 		AABB Bounds;
 		BoundingSphere Sphere;
 		std::optional<MeshSkin> Skin; // skinned meshes: then Joints and Weights are present
+		std::vector<MorphTarget> Morphs;
+		std::vector<float> MorphWeights; // the default weight of every morph target
 
 		[[nodiscard]] size_t GetVertexCount() const noexcept { return Positions.size(); }
 		// Checks the invariants above: stream sizes, index count a multiple of three, indices inside their submesh's
-		// vertex range, submesh ranges inside the lists, material slots that exist, finite positions. The error says
-		// what is wrong.
+		// vertex range, submesh ranges inside the lists, material slots that exist, finite positions, morph targets of
+		// vertices that exist. The error says what is wrong.
 		[[nodiscard]] Result<void> Validate() const;
 	};
 
@@ -83,6 +96,9 @@ namespace Gambit
 		[[nodiscard]] const MeshData& GetData() const noexcept { return m_Data; }
 		[[nodiscard]] const std::vector<Submesh>& GetSubmeshes() const noexcept { return m_Data.Submeshes; }
 		[[nodiscard]] const std::vector<AssetHandle>& GetMaterials() const noexcept { return m_Data.Materials; }
+		[[nodiscard]] const std::vector<MorphTarget>& GetMorphs() const noexcept { return m_Data.Morphs; }
+		// The index of the morph target of a name.
+		[[nodiscard]] std::optional<uint32_t> FindMorph(std::string_view name) const;
 		[[nodiscard]] const AABB& GetBounds() const noexcept { return m_Data.Bounds; }
 		[[nodiscard]] const BoundingSphere& GetBoundingSphere() const noexcept { return m_Data.Sphere; }
 		[[nodiscard]] size_t GetVertexCount() const noexcept { return m_Data.Positions.size(); }

@@ -34,6 +34,11 @@ namespace Gambit::Bindings
 	// not hold. All tables guarded for one owner share it.
 	void GuardMembers(lua_State* lua, int table, const ApiRegistry& api, std::string_view owner);
 
-	// Whether the metatable at `index` is one that GuardMembers gave: the table is a plain one for the rest.
+	// The same for a table whose members are what it holds and no documented ones (morph weights by their names): the
+	// error suggests among those.
+	void GuardOwnKeys(lua_State* lua, int table, std::string_view owner);
+
+	// Whether the metatable at `index` is one that GuardMembers or GuardOwnKeys gave: the table is a plain one for the
+	// rest.
 	[[nodiscard]] bool IsMemberGuard(lua_State* lua, int index);
 }

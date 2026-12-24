@@ -49,6 +49,17 @@ namespace Gambit::CommandSupport
 			json["submeshes"] = data.Submeshes.size();
 			json["bounds"] = BoundsJson(data.Bounds);
 			json["skeleton"] = data.Skin ? Json(data.Skin->Skeleton.ToString()) : Json();
+			// Animation.SetMorphWeight and MorphWeights.Weights take these by name or number.
+			Json targets = Json::array();
+			for (size_t index = 0; index < data.Morphs.size(); ++index)
+			{
+				Json entry = Json::object();
+				entry["name"] = data.Morphs[index].Name;
+				entry["defaultWeight"] = data.MorphWeights[index];
+				entry["vertices"] = data.Morphs[index].Vertices.size();
+				targets.push_back(std::move(entry));
+			}
+			json["morphTargets"] = std::move(targets);
 			return json;
 		}
 

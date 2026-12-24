@@ -22,6 +22,8 @@ namespace Gambit
 		glm::vec3 Scale{ 1.0f };
 		glm::mat4 ModelTransform{ 1.0f }; // node to model space (the product of the local transforms from the root)
 		AssetHandle Mesh;                 // a Mesh sub-asset; null for nodes without a mesh
+		// The morph weights the node starts with, one per target of its mesh (D-140); empty for meshes without targets.
+		std::vector<float> MorphWeights;
 		std::optional<CameraComponent> Camera;
 		std::optional<DirectionalLightComponent> DirectionalLight;
 		std::optional<PointLightComponent> PointLight;

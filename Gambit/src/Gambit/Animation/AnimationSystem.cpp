@@ -16,6 +16,7 @@
 #include "Gambit/Math/DMath.h"
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/MeshSource.h"
+#include "Gambit/Renderer/MeshUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,10 +36,14 @@ namespace Gambit
 			Entity Owner;
 			Ref<Skeleton> Skin;
 			std::vector<AnimatedNode> Nodes;
-			std::map<std::vector<std::string>, std::optional<uint32_t>> NodePaths; // -> index into Nodes
-			std::vector<JointPose> Rest;                                           // joints, then nodes
+			// (skinned mesh, path) of a node track -> index into Nodes
+			std::map<std::pair<bool, std::vector<std::string>>, std::optional<uint32_t>> NodePaths;
+			std::vector<JointPose> Rest; // joints, then nodes
 			std::vector<JointPose> Pose;
-			std::vector<JointCoverage> NodeCoverage; // what the layers of this tick say about each node
+			std::vector<JointCoverage> NodeCoverage;     // what the layers of this tick say about each node
+			std::vector<std::vector<float>> RestWeights; // morph weights, per entry of Rest
+			std::vector<std::vector<float>> Weights;     // per entry of Pose
+			std::vector<float> WeightCoverage;           // per node
 
 			[[nodiscard]] size_t GetJointCount() const { return Skin != nullptr ? Skin->GetJointCount() : 0; }
 			// The animator in problem reports.
@@ -160,10 +165,16 @@ namespace Gambit
 				}
 				rig.Rest = rig.Skin != nullptr ? rig.Skin->GetRestPose() : std::vector<JointPose>();
 				rig.Nodes = state.Nodes;
+				rig.RestWeights.resize(rig.Rest.size());
 				for (AnimatedNode& node : rig.Nodes)
 				{
 					TakeFreeChannels(node, FindTransform(world, node.Entity));
+					if (!node.HoldsWeights && !node.BaseWeights.empty())
+					{
+						node.BaseWeights = ReadWeights(world, animation, node.Entity);
+					}
 					rig.Rest.push_back(node.Base);
+					rig.RestWeights.push_back(node.BaseWeights);
 				}
 				if (advance)
 				{
@@ -211,7 +222,9 @@ namespace Gambit
 					}
 				}
 				rig.Pose = rig.Rest;
+				rig.Weights = rig.RestWeights;
 				rig.NodeCoverage.assign(rig.Nodes.size(), JointCoverage());
+				rig.WeightCoverage.assign(rig.Nodes.size(), 0.0f);
 
 				const std::optional<Internal::RootMotion> rootMotion = MakeRootMotion(animation, component, rig);
 				Internal::RootStep step;
@@ -295,6 +308,28 @@ namespace Gambit
 				}
 			}
 
+			// The morph weights of an entity as they are drawn: those of its MorphWeights, the mesh's default ones
+			// beyond them.
+			static std::vector<float> ReadWeights(World& world, AnimationWorld& animation, UUID id)
+			{
+				const Entity entity = world.TryGetEntity(id);
+				if (!entity)
+				{
+					return {};
+				}
+				const auto* component = world.GetRegistry().try_get<MorphWeightsComponent>(entity.GetHandle());
+				const auto* renderer = world.GetRegistry().try_get<MeshRendererComponent>(entity.GetHandle());
+				AssetManager* assets = animation.GetAssets();
+				const Ref<MeshSource> mesh = assets != nullptr && renderer != nullptr && renderer->Mesh.IsValid()
+						&& assets->GetType(renderer->Mesh) == AssetType::Mesh
+					? assets->GetAsset<MeshSource>(renderer->Mesh)
+					: nullptr;
+				const std::span<const float> set =
+					component != nullptr ? std::span<const float>(component->Weights) : std::span<const float>();
+				return mesh != nullptr ? MeshUtils::ResolveMorphWeights(mesh->GetData(), set)
+									   : std::vector<float>(set.begin(), set.end());
+			}
+
 			// Writes the channels that clips cover, and gives back those they covered until the last tick.
 			static void MoveNodes(World& world, Rig& rig)
 			{
@@ -319,6 +354,14 @@ namespace Gambit
 						coverage.Rotation, node.HoldsRotation, pose.Rotation, node.Base.Rotation,
 						&TransformComponent::Rotation);
 					move(coverage.Scale, node.HoldsScale, pose.Scale, node.Base.Scale, &TransformComponent::Scale);
+
+					const bool covered = rig.WeightCoverage[index] > 0.0f;
+					if (const Entity entity = world.TryGetEntity(node.Entity); entity && (covered || node.HoldsWeights))
+					{
+						world.GetRegistry().get_or_emplace<MorphWeightsComponent>(entity.GetHandle()).Weights =
+							covered ? rig.Weights[rig.GetJointCount() + index] : node.BaseWeights;
+					}
+					node.HoldsWeights = covered;
 				}
 			}
 
@@ -338,50 +381,34 @@ namespace Gambit
 				for (size_t index = 0; index < clip.GetTracks().size(); ++index)
 				{
 					const AnimationTrack& track = clip.GetTracks()[index];
-					if (track.IsJoint() || !(track.Translation || track.Rotation || track.Scale))
+					if (track.IsJoint() || !(track.Translation || track.Rotation || track.Scale || track.Weights))
 					{
 						continue;
 					}
-					const auto [found, added] = rig.NodePaths.try_emplace(track.Path);
-					if (added)
+					const std::optional<uint32_t> found = FindNode(world, rig, track);
+					if (!found)
 					{
-						Entity target = rig.Owner;
-						for (const std::string& name : track.Path)
+						continue;
+					}
+					if (track.Weights)
+					{
+						// Only what draws a mesh, or has weights of its own, can be morphed.
+						const Entity target = world.TryGetEntity(rig.Nodes[*found].Entity);
+						if (!target.HasComponent<MeshRendererComponent>()
+						    && !target.HasComponent<MorphWeightsComponent>())
 						{
-							Entity next;
-							for (const Entity child : world.GetChildren(target))
-							{
-								if (child.GetName() == name)
-								{
-									next = child;
-									break;
-								}
-							}
-							target = next;
-							if (!target)
-							{
-								break;
-							}
+							continue;
 						}
-						if (const TransformComponent* transform =
-						        target ? target.TryGetComponent<TransformComponent>() : nullptr)
+						std::vector<float>& base = rig.Nodes[*found].BaseWeights;
+						if (base.empty())
 						{
-							const auto known = std::ranges::find(rig.Nodes, target.GetUUID(), &AnimatedNode::Entity);
-							found->second = static_cast<uint32_t>(known - rig.Nodes.begin());
-							if (known == rig.Nodes.end())
-							{
-								AnimatedNode& node = rig.Nodes.emplace_back();
-								node.Entity = target.GetUUID();
-								TakeFreeChannels(node, transform);
-								rig.Rest.push_back(node.Base);
-							}
+							base = ReadWeights(world, animation, target.GetUUID());
+							base.resize(std::max<size_t>(base.size(), track.Weights->Width), 0.0f);
+							rig.RestWeights[rig.GetJointCount() + *found] = base;
 						}
 					}
-					if (found->second)
-					{
-						bound.Bindings.push_back({ static_cast<uint32_t>(index),
-						                           static_cast<uint32_t>(rig.GetJointCount()) + *found->second });
-					}
+					bound.Bindings.push_back(
+						{ static_cast<uint32_t>(index), static_cast<uint32_t>(rig.GetJointCount()) + *found });
 				}
 				if (bound.Bindings.empty() && !clip.GetTracks().empty())
 				{
@@ -389,6 +416,68 @@ namespace Gambit
 						"{}: the clip '{}' moves nothing here (no joint or entity of its names)", rig.GetLabel(),
 						clip.GetName()));
 				}
+			}
+
+			// The index in rig.Nodes of the entity that a node track moves, adding it when it is new: the one at the
+			// track's path below the animator's entity, or for a skinned mesh the one of that name that it skins.
+			static std::optional<uint32_t> FindNode(World& world, Rig& rig, const AnimationTrack& track)
+			{
+				const auto [found, added] = rig.NodePaths.try_emplace({ track.SkinnedMesh, track.Path });
+				if (!added)
+				{
+					return found->second;
+				}
+				Entity target;
+				if (track.SkinnedMesh)
+				{
+					// Of several the one with the smallest UUID: the same one in every run (D-011).
+					for (const entt::entity handle : world.View<SkinnedMeshComponent>())
+					{
+						const Entity entity(handle, &world);
+						if (entity.GetComponent<SkinnedMeshComponent>().Animator == rig.Owner.GetUUID()
+						    && entity.GetName() == track.Path.back()
+						    && (!target || entity.GetUUID() < target.GetUUID()))
+						{
+							target = entity;
+						}
+					}
+				}
+				else
+				{
+					target = rig.Owner;
+					for (const std::string& name : track.Path)
+					{
+						Entity next;
+						for (const Entity child : world.GetChildren(target))
+						{
+							if (child.GetName() == name)
+							{
+								next = child;
+								break;
+							}
+						}
+						target = next;
+						if (!target)
+						{
+							break;
+						}
+					}
+				}
+				if (const TransformComponent* transform =
+				        target ? target.TryGetComponent<TransformComponent>() : nullptr)
+				{
+					const auto known = std::ranges::find(rig.Nodes, target.GetUUID(), &AnimatedNode::Entity);
+					found->second = static_cast<uint32_t>(known - rig.Nodes.begin());
+					if (known == rig.Nodes.end())
+					{
+						AnimatedNode& node = rig.Nodes.emplace_back();
+						node.Entity = target.GetUUID();
+						TakeFreeChannels(node, transform);
+						rig.Rest.push_back(node.Base);
+						rig.RestWeights.emplace_back();
+					}
+				}
+				return found->second;
 			}
 
 			static std::optional<Internal::RootMotion>
@@ -459,6 +548,7 @@ namespace Gambit
 							reference.Reset(rig.Pose.size());
 							SampleClip(*bound.Clip, bound.Bindings, 0.0, reference);
 							MakeAdditive(result, reference, rig.Rest);
+							MakeAdditiveMorphs(result, reference, rig.RestWeights);
 						}
 					}
 					return result;
@@ -487,6 +577,7 @@ namespace Gambit
 					Crossfade(visible, sample(clips.Target, layer.Fade.Time), layer.Fade.Elapsed / layer.Fade.Duration);
 				}
 				ApplyLayer(rig.Pose, visible, layer.BlendMode, weight, mask);
+				ApplyMorphLayer(rig.Weights, visible, layer.BlendMode, weight, mask);
 
 				for (size_t node = 0; node < rig.Nodes.size(); ++node)
 				{
@@ -495,6 +586,8 @@ namespace Gambit
 					covered.Translation = std::max(covered.Translation, weight * coverage.Translation);
 					covered.Rotation = std::max(covered.Rotation, weight * coverage.Rotation);
 					covered.Scale = std::max(covered.Scale, weight * coverage.Scale);
+					rig.WeightCoverage[node] = std::max(
+						rig.WeightCoverage[node], weight * visible.Morphs[rig.GetJointCount() + node].Coverage);
 				}
 				if (rootMotion != nullptr && !additive)
 				{
@@ -524,6 +617,7 @@ namespace Gambit
 					// Entities a clip moves joined the pose since: the frozen pose says nothing about them.
 					record.Frozen->Values.resize(rig.Pose.size());
 					record.Frozen->Coverage.resize(rig.Pose.size());
+					record.Frozen->Morphs.resize(rig.Pose.size());
 				}
 				if (replaced)
 				{

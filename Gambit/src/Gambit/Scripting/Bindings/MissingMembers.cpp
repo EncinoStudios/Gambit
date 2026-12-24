@@ -39,6 +39,45 @@ namespace Gambit::Bindings
 			const auto& api = *static_cast<const ApiRegistry*>(lua_touserdata(lua, lua_upvalueindex(1)));
 			return RaiseMissingMember(lua, api, lua_tostring(lua, lua_upvalueindex(2)), 2);
 		}
+
+		// __index(table, key) of GuardOwnKeys; its upvalue is the name of the owner. What could have been meant is
+		// among the keys that the table holds.
+		int MissingKeyIndex(lua_State* lua)
+		{
+			const std::string_view owner = lua_tostring(lua, lua_upvalueindex(1));
+			{
+				std::vector<std::string> keys;
+				lua_pushnil(lua);
+				while (lua_next(lua, 1) != 0)
+				{
+					lua_pop(lua, 1);
+					if (lua_type(lua, -1) == LUA_TSTRING)
+					{
+						size_t size = 0;
+						const char* text = lua_tolstring(lua, -1, &size);
+						keys.emplace_back(text, size);
+					}
+				}
+				// In an order that does not depend on the table's (D-011).
+				std::ranges::sort(keys);
+				gb_lua_count_work(lua, DescribeWork + keys.size());
+				std::string message = lua_type(lua, 2) == LUA_TSTRING
+					? std::format("{} has no member '{}'", owner, ShortenKey(lua_tostring(lua, 2)))
+					: std::format("{}: its members are named by strings, got a {}", owner, GetLuaTypeName(lua, 2));
+				if (lua_type(lua, 2) == LUA_TSTRING)
+				{
+					if (const std::vector<std::string> close = FindClosestNames(lua_tostring(lua, 2), keys, 1);
+					    !close.empty())
+					{
+						message += std::format(" (did you mean '{}'?)", close.front());
+					}
+				}
+				PushCallerLocation(lua);
+				lua_pushlstring(lua, message.data(), message.size());
+				lua_concat(lua, 2);
+			}
+			return lua_error(lua);
+		}
 	}
 
 	std::string ShortenKey(std::string_view key)
@@ -103,6 +142,25 @@ namespace Gambit::Bindings
 			lua_setfield(lua, -2, "__metatable");
 			lua_pushnil(lua);
 			lua_setfield(lua, -2, "__name"); // luaL_newmetatable's: the table is no object of that name
+			lua_pushboolean(lua, 1);
+			lua_rawsetp(lua, -2, &GuardMark);
+		}
+		lua_setmetatable(lua, table);
+	}
+
+	void GuardOwnKeys(lua_State* lua, int table, std::string_view owner)
+	{
+		table = lua_absindex(lua, table);
+		luaL_checkstack(lua, 5, "guarding a table");
+		if (luaL_newmetatable(lua, std::format("Gambit.OwnKeys.{}", owner).c_str()) != 0)
+		{
+			lua_pushlstring(lua, owner.data(), owner.size());
+			lua_pushcclosure(lua, &MissingKeyIndex, 1);
+			lua_setfield(lua, -2, "__index");
+			lua_pushboolean(lua, 0);
+			lua_setfield(lua, -2, "__metatable");
+			lua_pushnil(lua);
+			lua_setfield(lua, -2, "__name"); // as for GuardMembers
 			lua_pushboolean(lua, 1);
 			lua_rawsetp(lua, -2, &GuardMark);
 		}

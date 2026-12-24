@@ -606,10 +606,10 @@ TEST_CASE("Renderer: glTF features the importer leaves out are warned about once
 	const AssetHandle handle = project.Assets.GetHandle("Assets/Warnings.gltf");
 	const Ref<Model> model = project.Assets.GetAsset<Model>(handle);
 	REQUIRE(model != nullptr);
-	for (const char* warning : { "morph targets are not imported yet", "EXT_mesh_gpu_instancing is not supported",
-	                             "the rotation of KHR_texture_transform is ignored",
-	                             "samples a texture with TEXCOORD_1; every texture uses TEXCOORD_0",
-	                             "texture 1 has no PNG or JPEG image (KTX2 and WebP are not supported)" })
+	for (const char* warning :
+	     { "EXT_mesh_gpu_instancing is not supported", "the rotation of KHR_texture_transform is ignored",
+	       "samples a texture with TEXCOORD_1; every texture uses TEXCOORD_0",
+	       "texture 1 has no PNG or JPEG image (KTX2 and WebP are not supported)" })
 	{
 		CAPTURE(warning);
 		CHECK(CountWarnings(log, warning) == 1);
@@ -619,6 +619,7 @@ TEST_CASE("Renderer: glTF features the importer leaves out are warned about once
 	const std::map<std::string, AssetHandle> subAssets = GetSubAssetHandles(project.Assets, handle);
 	const Ref<MeshSource> mesh = project.Assets.GetAsset<MeshSource>(subAssets.at("Mesh/Skinned"));
 	REQUIRE(mesh != nullptr);
+	CHECK(mesh->GetMorphs().size() == 1);
 	CHECK(mesh->GetData().Joints.size() == 3);
 	CHECK(mesh->GetData().Weights[1] == glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
 	CHECK(mesh->GetData().Positions[2] == glm::vec3(0.0f, 1.0f, 0.0f));

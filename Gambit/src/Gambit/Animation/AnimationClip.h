@@ -49,7 +49,9 @@ namespace Gambit
 		std::optional<AnimationCurve> Translation;
 		std::optional<AnimationCurve> Rotation;
 		std::optional<AnimationCurve> Scale;
-		std::optional<AnimationCurve> Weights; // morph target weights (T15)
+		std::optional<AnimationCurve> Weights; // morph target weights (D-140)
+		// Weights of a skinned mesh: they move the entity named Path.back() that the animator skins, wherever it is.
+		bool SkinnedMesh = false;
 
 		[[nodiscard]] bool IsJoint() const noexcept { return !Joint.empty(); }
 	};

@@ -19,6 +19,9 @@ Everything is computed here (geometry, textures), so the files are reproducible 
   Armature node, a rigid Torch in the right hand, a Spinner node, and the clips walk (root motion, events in extras),
   idle (cubic splines, a node channel), wave (one arm, normalized short rotations, event in the sidecar), turn (root
   motion with yaw) and bow (for additive layers).
+- Morph.glb (T15): a square "Face" with the morph targets Bulge (with normals), Wide and Corner (a sparse accessor),
+  drawn by two nodes of which "Twin" has weights of its own, a skinned "Pillar" of two joints with the target Swell,
+  and the clips smile (linear), jump (step), ease (cubic splines) and bend (a joint and the pillar's weight).
 """
 
 from __future__ import annotations
@@ -145,6 +148,19 @@ class Document:
             accessor["min"] = [min(column) for column in columns]
             accessor["max"] = [max(column) for column in columns]
         return self.add("accessors", accessor)
+
+    def sparse_accessor(self, count: int, indices: list, values: list) -> int:
+        """A VEC3 accessor of `count` zeros with no buffer view, except at `indices`, which have `values`."""
+        sparse = {
+            "count": len(indices),
+            "indices": {"bufferView": self.view(struct.pack(f"<{len(indices)}H", *indices)),
+                        "componentType": UNSIGNED_SHORT},
+            "values": {"bufferView": self.view(struct.pack(f"<{len(values)}f", *values))},
+        }
+        moved = [values[i:i + 3] for i in range(0, len(values), 3)] + [[0.0, 0.0, 0.0]]
+        return self.add("accessors", {"componentType": FLOAT, "count": count, "type": "VEC3", "sparse": sparse,
+                                      "min": [min(column) for column in zip(*moved)],
+                                      "max": [max(column) for column in zip(*moved)]})
 
     def finish(self, uri: str | None) -> None:
         while len(self.binary) % 4 != 0:
@@ -643,6 +659,109 @@ def embedded(output: Path) -> None:
     (output / "Embedded.gltf").write_text(document.text(), newline="\n")
 
 
+def morph(output: Path) -> None:
+    document = Document()
+    gltf = document.json
+    document.add("materials", {"name": "Clay", "pbrMetallicRoughness": {
+        "baseColorFactor": [0.75, 0.45, 0.3, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.7}})
+
+    # Face: a flat square of 8 x 8 cells with three targets: a bulge with normals, a stretch of positions only and a
+    # pull of one corner, stored sparsely.
+    cells = 8
+    positions, normals, bulge, bulge_normals, wide = [], [], [], [], []
+    corner_indices, corner_values = [], []
+    for row in range(cells + 1):
+        for column in range(cells + 1):
+            x, y = column / cells - 0.5, row / cells - 0.5
+            positions.append([x, y, 0.0])
+            normals.append([0.0, 0.0, 1.0])
+            height, slope_x, slope_y = 0.0, 0.0, 0.0
+            if abs(x) < 0.5 and abs(y) < 0.5:
+                height = 0.3 * math.cos(math.pi * x) * math.cos(math.pi * y)
+                slope_x = -0.3 * math.pi * math.sin(math.pi * x) * math.cos(math.pi * y)
+                slope_y = -0.3 * math.pi * math.cos(math.pi * x) * math.sin(math.pi * y)
+            bulge.append([0.0, 0.0, height])
+            bulge_normals.append(subtract(normalized([-slope_x, -slope_y, 1.0]), (0.0, 0.0, 1.0)))
+            wide.append([0.5 * x, 0.0, 0.0])
+            if x > 0.2 and y > 0.2:
+                corner_indices.append(len(positions) - 1)
+                share = (x - 0.2) * (y - 0.2) / 0.09
+                corner_values += [0.3 * share, 0.3 * share, 0.0]
+    indices = []
+    for row in range(cells):
+        for column in range(cells):
+            a = row * (cells + 1) + column
+            b, c, d = a + 1, a + cells + 2, a + cells + 1
+            indices += [a, b, c, a, c, d]
+
+    def vec3(values: list, bounds: bool = True) -> int:
+        return document.accessor(flatten(values), FLOAT, "VEC3", bounds=bounds)
+
+    document.add("meshes", {"name": "Face", "extras": {"targetNames": ["Bulge", "Wide", "Corner"]},
+                            "weights": [0.0, 0.0, 0.0], "primitives": [{
+        "attributes": {"POSITION": vec3(positions), "NORMAL": vec3(normals)},
+        "indices": document.accessor(indices, UNSIGNED_SHORT, "SCALAR", target=ELEMENT_ARRAY_BUFFER),
+        "material": 0,
+        "targets": [{"POSITION": vec3(bulge), "NORMAL": vec3(bulge_normals)}, {"POSITION": vec3(wide)},
+                    {"POSITION": document.sparse_accessor(len(positions), corner_indices, corner_values)}]}]})
+
+    # Pillar: a skinned column of two joints whose middle one target swells.
+    points, point_normals, triangles, along = segment_geometry((-1.5, 0.0, 0.0), (-1.5, 1.6, 0.0), 0.15, 8)
+    joints, weights, swell = [], [], []
+    for point, normal, t in zip(points, point_normals, along):
+        tip = min(1.0, max(0.0, (t - 0.25) * 2.0))
+        tip_byte = int(tip * 255.0 + 0.5)
+        joints.append([0, 1 if tip_byte else 0, 0, 0])
+        weights.append([255 - tip_byte, tip_byte, 0, 0])
+        share = math.sin(math.pi * t)
+        swell.append([(point[0] + 1.5) * share, 0.0, point[2] * share])
+    document.add("meshes", {"name": "Pillar", "extras": {"targetNames": ["Swell"]}, "primitives": [{
+        "attributes": {"POSITION": vec3(points), "NORMAL": vec3(point_normals),
+                       "JOINTS_0": document.accessor(flatten(joints), UNSIGNED_BYTE, "VEC4"),
+                       "WEIGHTS_0": document.accessor(flatten(weights), UNSIGNED_BYTE, "VEC4", normalized=True)},
+        "indices": document.accessor(triangles, UNSIGNED_SHORT, "SCALAR", target=ELEMENT_ARRAY_BUFFER),
+        "material": 0,
+        "targets": [{"POSITION": vec3(swell)}]}]})
+
+    inverse_bind = []
+    for x, y in ((-1.5, 0.0), (-1.5, 0.8)):
+        inverse_bind += [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x, -y, 0.0, 1.0]
+    document.add("skins", {"joints": [3, 4],
+                           "inverseBindMatrices": document.accessor(inverse_bind, FLOAT, "MAT4", target=None)})
+
+    document.add("nodes", {"name": "Face", "mesh": 0})
+    document.add("nodes", {"name": "Twin", "mesh": 0, "weights": [1.0, 0.0, 0.0], "translation": [1.5, 0.0, 0.0]})
+    document.add("nodes", {"name": "Frame", "children": [3, 5]})
+    document.add("nodes", {"name": "Root", "translation": [-1.5, 0.0, 0.0], "children": [4]})
+    document.add("nodes", {"name": "Tip", "translation": [0.0, 0.8, 0.0]})
+    document.add("nodes", {"name": "Pillar", "mesh": 1, "skin": 0})
+    gltf["scenes"] = [{"nodes": [0, 1, 2]}]
+    gltf["scene"] = 0
+
+    def animation(name: str, channels: list) -> None:
+        item = {"name": name, "samplers": [], "channels": []}
+        for node, path, times, values, mode in channels:
+            kind = "VEC4" if path == "rotation" else "SCALAR"
+            item["samplers"].append({
+                "input": document.accessor(times, FLOAT, "SCALAR", bounds=True, target=None), "interpolation": mode,
+                "output": document.accessor(flatten(values), FLOAT, kind, target=None)})
+            item["channels"].append({"sampler": len(item["samplers"]) - 1, "target": {"node": node, "path": path}})
+        document.add("animations", item)
+
+    times = [0.0, 0.5, 1.0]
+    keys = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.5], [0.0, 0.0, 0.0]]
+    animation("smile", [(0, "weights", times, keys, "LINEAR")])
+    animation("jump", [(0, "weights", times, keys, "STEP")])
+    zero = [0.0, 0.0, 0.0]
+    animation("ease", [(0, "weights", times, [part for key in keys for part in (zero, key, zero)], "CUBICSPLINE")])
+    z_axis = (0.0, 0.0, 1.0)
+    animation("bend", [(4, "rotation", times, [quaternion(z_axis, a) for a in (0.0, 60.0, 0.0)], "LINEAR"),
+                       (5, "weights", times, [[0.0], [1.0], [0.0]], "LINEAR")])
+
+    document.finish(None)
+    write_glb(document, output / "Morph.glb")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output", type=Path, default=REPO_ROOT / "GambitTests" / "Assets" / "Models",
@@ -653,6 +772,7 @@ def main() -> int:
     shapes(arguments.output)
     embedded(arguments.output)
     rig(arguments.output)
+    morph(arguments.output)
     print(f"gen_test_gltf: wrote the test models to {arguments.output}")
     return 0
 

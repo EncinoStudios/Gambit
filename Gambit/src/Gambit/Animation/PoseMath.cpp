@@ -55,6 +55,7 @@ namespace Gambit
 	{
 		Values.assign(jointCount, JointPose());
 		Coverage.assign(jointCount, JointCoverage());
+		Morphs.assign(jointCount, MorphSample());
 	}
 
 	std::vector<JointBinding> BindJoints(const AnimationClip& clip, const Skeleton& skeleton, AssetHandle handle)
@@ -89,6 +90,13 @@ namespace Gambit
 		for (const JointBinding& binding : bindings)
 		{
 			const AnimationTrack& track = clip.GetTracks()[binding.Track];
+			if (track.Weights)
+			{
+				MorphSample& morph = sample.Morphs[binding.Joint];
+				morph.Weights.resize(track.Weights->Width);
+				track.Weights->Sample(time, morph.Weights);
+				morph.Coverage = 1.0f;
+			}
 			JointPose& value = sample.Values[binding.Joint];
 			JointCoverage& coverage = sample.Coverage[binding.Joint];
 			if (track.Translation)
@@ -162,6 +170,69 @@ namespace Gambit
 			value.Rotation = Turn(value.Rotation, other.Rotation, share);
 			coverage.Scale = combine(coverage.Scale, wanted.Scale, share);
 			value.Scale = Mix(value.Scale, other.Scale, share);
+		}
+		for (size_t entry = 0; entry < sample.Morphs.size(); ++entry)
+		{
+			MorphSample& value = sample.Morphs[entry];
+			const MorphSample& other = target.Morphs[entry];
+			if (value.Coverage <= 0.0f && other.Coverage <= 0.0f)
+			{
+				continue;
+			}
+			float share = 0.0f;
+			value.Coverage = combine(value.Coverage, other.Coverage, share);
+			// A side that says nothing has no weights to go towards or away from.
+			value.Weights.resize(std::max(value.Weights.size(), other.Weights.size()), 0.0f);
+			for (size_t index = 0; index < other.Weights.size(); ++index)
+			{
+				float& number = value.Weights[index];
+				number = share >= 1.0f ? other.Weights[index] : number + (other.Weights[index] - number) * share;
+			}
+		}
+	}
+
+	void MakeAdditiveMorphs(PoseSample& sample, const PoseSample& reference, std::span<const std::vector<float>> rest)
+	{
+		GB_CORE_ASSERT(sample.Morphs.size() == rest.size(), "one entry per joint");
+		for (size_t entry = 0; entry < sample.Morphs.size(); ++entry)
+		{
+			MorphSample& value = sample.Morphs[entry];
+			const MorphSample& has = reference.Morphs[entry];
+			const std::vector<float>& base = has.Coverage > 0.0f ? has.Weights : rest[entry];
+			for (size_t index = 0; index < std::min(base.size(), value.Weights.size()); ++index)
+			{
+				value.Weights[index] -= base[index];
+			}
+		}
+	}
+
+	void ApplyMorphLayer(
+		std::span<std::vector<float>> weights, const PoseSample& sample, AnimationBlendMode mode, float weight,
+		std::span<const float> mask)
+	{
+		GB_CORE_ASSERT(weights.size() == sample.Morphs.size(), "one entry per joint");
+		for (size_t entry = 0; entry < weights.size(); ++entry)
+		{
+			const MorphSample& value = sample.Morphs[entry];
+			const float amount = Clamp01(weight) * (mask.empty() ? 1.0f : mask[entry]) * value.Coverage;
+			if (amount <= 0.0f)
+			{
+				continue;
+			}
+			std::vector<float>& out = weights[entry];
+			out.resize(std::max(out.size(), value.Weights.size()), 0.0f);
+			for (size_t index = 0; index < value.Weights.size(); ++index)
+			{
+				if (mode == AnimationBlendMode::Additive)
+				{
+					out[index] += value.Weights[index] * amount;
+				}
+				else
+				{
+					out[index] = amount >= 1.0f ? value.Weights[index]
+												: out[index] + (value.Weights[index] - out[index]) * amount;
+				}
+			}
 		}
 	}
 

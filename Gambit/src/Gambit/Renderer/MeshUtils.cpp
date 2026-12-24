@@ -5,14 +5,17 @@
 #include <mikktspace.h>
 
 #include <limits>
+#include <numeric>
 
 namespace Gambit::MeshUtils
 {
 	namespace
 	{
-		// Appends vertex `vertex` of `source` to every stream of `target` that `source` has.
-		void AppendVertex(MeshData& target, const MeshData& source, uint32_t vertex)
+		// Appends vertex `vertex` of `source` to every stream of `target` that `source` has, and notes in `origins`
+		// where it came from.
+		void AppendVertex(MeshData& target, const MeshData& source, uint32_t vertex, std::vector<uint32_t>& origins)
 		{
+			origins.push_back(vertex);
 			target.Positions.push_back(source.Positions[vertex]);
 			const auto copy = [vertex](auto& to, const auto& from) {
 				if (!from.empty())
@@ -35,8 +38,64 @@ namespace Gambit::MeshUtils
 			MeshData target;
 			target.Submeshes = source.Submeshes;
 			target.Materials = source.Materials;
+			target.MorphWeights = source.MorphWeights;
 			target.Indices.reserve(source.Indices.size());
 			return target;
+		}
+
+		// The morph targets of `source` for the vertices of a rebuilt mesh, which `origins` maps to those of `source`:
+		// a vertex that several came from moves them all. Time and memory grow with the deltas, not with targets times
+		// vertices.
+		void RemapMorphs(MeshData& target, const MeshData& source, std::span<const uint32_t> origins)
+		{
+			if (source.Morphs.empty())
+			{
+				return;
+			}
+			// The new vertices of each old one: copies[first[old] .. first[old + 1]).
+			std::vector<size_t> first(source.Positions.size() + 1, 0);
+			for (const uint32_t origin : origins)
+			{
+				++first[origin + 1];
+			}
+			std::partial_sum(first.begin(), first.end(), first.begin());
+			std::vector<uint32_t> copies(origins.size());
+			std::vector<size_t> next(first.begin(), first.end() - 1);
+			for (size_t vertex = 0; vertex < origins.size(); ++vertex)
+			{
+				copies[next[origins[vertex]]++] = static_cast<uint32_t>(vertex);
+			}
+
+			target.Morphs.reserve(source.Morphs.size());
+			std::vector<std::pair<uint32_t, size_t>> moved; // new vertex, entry of the source target
+			for (const MorphTarget& from : source.Morphs)
+			{
+				moved.clear();
+				for (size_t entry = 0; entry < from.Vertices.size(); ++entry)
+				{
+					const uint32_t old = from.Vertices[entry];
+					for (size_t copy = first[old]; copy < first[old + 1]; ++copy)
+					{
+						moved.emplace_back(copies[copy], entry);
+					}
+				}
+				std::ranges::sort(moved);
+				MorphTarget& to = target.Morphs.emplace_back();
+				to.Name = from.Name;
+				for (const auto& [vertex, entry] : moved)
+				{
+					to.Vertices.push_back(vertex);
+					to.Positions.push_back(from.Positions[entry]);
+					if (!from.Normals.empty())
+					{
+						to.Normals.push_back(from.Normals[entry]);
+					}
+					if (!from.Tangents.empty())
+					{
+						to.Tangents.push_back(from.Tangents[entry]);
+					}
+				}
+			}
 		}
 
 		// A unit vector perpendicular to `normal`, for vertices without texture coordinates.
@@ -136,9 +195,17 @@ namespace Gambit::MeshUtils
 		return bounds;
 	}
 
+	std::vector<float> ResolveMorphWeights(const MeshData& mesh, std::span<const float> weights)
+	{
+		std::vector<float> resolved = mesh.MorphWeights;
+		std::copy_n(weights.begin(), std::min(weights.size(), resolved.size()), resolved.begin());
+		return resolved;
+	}
+
 	void GenerateFlatNormals(MeshData& mesh)
 	{
 		MeshData result = CopyStructure(mesh);
+		std::vector<uint32_t> origins;
 		for (size_t index = 0; index < mesh.Submeshes.size(); ++index)
 		{
 			const Submesh& source = mesh.Submeshes[index];
@@ -156,7 +223,7 @@ namespace Gambit::MeshUtils
 				for (int i = 0; i < 3; ++i)
 				{
 					result.Indices.push_back(static_cast<uint32_t>(result.Positions.size()));
-					AppendVertex(result, mesh, triangle[i]);
+					AppendVertex(result, mesh, triangle[i], origins);
 					if (mesh.Normals.empty())
 					{
 						result.Normals.push_back(normal);
@@ -172,6 +239,7 @@ namespace Gambit::MeshUtils
 		}
 		result.Bounds = mesh.Bounds;
 		result.Sphere = mesh.Sphere;
+		RemapMorphs(result, mesh, origins);
 		mesh = std::move(result);
 	}
 
@@ -210,6 +278,7 @@ namespace Gambit::MeshUtils
 		source.Tangents.clear();
 		MeshData result = CopyStructure(source);
 		result.Tangents.reserve(source.Positions.size());
+		std::vector<uint32_t> origins;
 		for (size_t index = 0; index < source.Submeshes.size(); ++index)
 		{
 			const Submesh& range = source.Submeshes[index];
@@ -228,7 +297,7 @@ namespace Gambit::MeshUtils
 			target.BaseVertex = static_cast<uint32_t>(result.Positions.size());
 			for (uint32_t vertex = range.BaseVertex; vertex < range.BaseVertex + range.VertexCount; ++vertex)
 			{
-				AppendVertex(result, source, vertex);
+				AppendVertex(result, source, vertex, origins);
 				result.Tangents.push_back(PerpendicularTangent(source.Normals[vertex])); // unused vertices keep it
 			}
 			std::vector<bool> assigned(range.VertexCount, false);
@@ -257,7 +326,7 @@ namespace Gambit::MeshUtils
 					copies.try_emplace({ vertex, bits }, static_cast<uint32_t>(result.Positions.size()));
 				if (inserted)
 				{
-					AppendVertex(result, source, vertex);
+					AppendVertex(result, source, vertex, origins);
 					result.Tangents.push_back(tangent);
 				}
 				result.Indices.push_back(copy->second);
@@ -271,6 +340,7 @@ namespace Gambit::MeshUtils
 		}
 		result.Bounds = source.Bounds;
 		result.Sphere = source.Sphere;
+		RemapMorphs(result, source, origins);
 		mesh = std::move(result);
 		return {};
 	}

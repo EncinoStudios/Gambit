@@ -25,11 +25,21 @@ namespace Gambit
 		[[nodiscard]] bool operator==(const JointCoverage&) const = default;
 	};
 
+	// What a clip says about the morph weights of one target of a pose: all of them, or nothing.
+	struct MorphSample
+	{
+		std::vector<float> Weights;
+		float Coverage = 0.0f;
+
+		[[nodiscard]] bool operator==(const MorphSample&) const = default;
+	};
+
 	// What a layer wants a skeleton to be: one value per joint, and how much of it there is.
 	struct PoseSample
 	{
 		std::vector<JointPose> Values;
 		std::vector<JointCoverage> Coverage;
+		std::vector<MorphSample> Morphs; // one per entry too, empty for those without morph targets
 
 		// `jointCount` entries that cover nothing.
 		void Reset(size_t jointCount);
@@ -67,6 +77,15 @@ namespace Gambit
 	// sample by weight * mask * coverage; Additive adds that much of the differences MakeAdditive made.
 	void ApplyLayer(
 		std::span<JointPose> pose, const PoseSample& sample, AnimationBlendMode mode, float weight,
+		std::span<const float> mask);
+
+	// The morph weights of an additive sample minus those of `reference`; what it does not cover is taken from
+	// `rest`. One entry of each per entry of the pose.
+	void MakeAdditiveMorphs(PoseSample& sample, const PoseSample& reference, std::span<const std::vector<float>> rest);
+
+	// ApplyLayer for the morph weights of the pose. A weight that only the sample has starts from 0.
+	void ApplyMorphLayer(
+		std::span<std::vector<float>> weights, const PoseSample& sample, AnimationBlendMode mode, float weight,
 		std::span<const float> mask);
 
 	// The weight of every joint under `mask` (see BoneMask); empty for a mask that names nothing. Names that are no

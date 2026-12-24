@@ -26,6 +26,11 @@ namespace Gambit
 			.Field("ReceiveShadows", &MeshRendererComponent::ReceiveShadows)
 			.Field("Visible", &MeshRendererComponent::Visible);
 
+		registry.RegisterComponent<MorphWeightsComponent>("MorphWeights")
+			.Field(
+				"Weights", &MorphWeightsComponent::Weights,
+				Attr::Tooltip{ "One per morph target of the mesh, 1 applies it fully; more and less than that works" });
+
 		registry.RegisterComponent<CameraComponent>("Camera")
 			.Field("Projection", &CameraComponent::Projection)
 			.Field(

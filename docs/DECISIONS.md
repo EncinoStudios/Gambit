@@ -883,3 +883,10 @@ angles in components are degrees (as with physics joints), and a cone of 180 or 
 of a look-at the one furthest down the skeleton looks, the shares are relative (the turn is always complete up to `MaxAngle`), and
 `Up` keeps the roll of the pose. A target entity that never existed is a problem (D-113); one that went away or is disabled is
 none, and its element waits. A foot placement that keeps the lift of walk clips needs the pose before IK, which nothing gives yet.
+
+**D-145 How morph weights behave (T15; needs confirmation; extends D-140).** A mesh's targets have unique names; a file without
+`extras.targetNames` gets `Target #0` and so on, and scripts count from 1. Instantiating a model gives every entity with such a
+mesh a `MorphWeights` with the node's or the mesh's weights. Weight curves of a skinned mesh bind to the entity of that name
+that the animator skins, wherever it is below or beside it. Like other entity values (D-128) weights are not previewed in edit
+mode. A target's normal or tangent deltas are dropped when the mesh gets flat normals or new tangents, which they do not belong
+to. Scripts may set any weight from -1e6 to 1e6. A model drawn whole by one `MeshRenderer` shows its default weights.

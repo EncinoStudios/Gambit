@@ -436,7 +436,7 @@ namespace Gambit
 		{
 			const MorphWeightsComponent* component = Entity(target.Self).TryGetComponent<MorphWeightsComponent>();
 			return MeshUtils::ResolveMorphWeights(
-				mesh.GetData(),
+				mesh.GetData().MorphWeights,
 				component != nullptr ? std::span<const float>(component->Weights) : std::span<const float>());
 		}
 

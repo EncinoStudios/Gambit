@@ -17,6 +17,10 @@ namespace Gambit
 	{
 		const GpuMesh* Mesh = nullptr;
 		uint32_t SubmeshIndex = 0;
+		// The first two vertex streams: the mesh's own, or deformed ones (MorphPass).
+		nvrhi::IBuffer* Positions = nullptr;
+		nvrhi::IBuffer* Attributes = nullptr;
+		int32_t Morph = -1; // the SceneRenderer's deformation request that these streams come from
 		const GpuMaterial* Material = nullptr;
 		AssetHandle MeshHandle; // sort keys: the assets behind Mesh and Material
 		AssetHandle MaterialHandle;

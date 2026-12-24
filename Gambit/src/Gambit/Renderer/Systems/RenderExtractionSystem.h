@@ -62,6 +62,14 @@ namespace Gambit
 			std::vector<JointPose> Joints;
 		};
 		std::unordered_map<UUID, SkeletonPose> m_PreviousPoses;
+		// The morph weights each drawn entity had at the latest extraction, and the mesh they were of (lookups only,
+		// never iterated).
+		struct MeshWeights
+		{
+			AssetHandle Mesh;
+			std::vector<float> Weights;
+		};
+		std::unordered_map<UUID, MeshWeights> m_PreviousWeights;
 		std::optional<double> m_PreviousTime; // the world's time at the latest extraction
 		std::vector<UUID> m_Snaps;            // Snap requests for the next extraction
 		// The history epoch of the cameras that were snapped (lookups only, never iterated).

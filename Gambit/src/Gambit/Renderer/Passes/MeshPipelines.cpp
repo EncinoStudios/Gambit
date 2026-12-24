@@ -201,20 +201,19 @@ namespace Gambit
 			return pipeline.GetError();
 		}
 		const nvrhi::FramebufferInfoEx& info = framebuffer->getFramebufferInfo();
-		state =
-			nvrhi::GraphicsState()
-				.setPipeline(*pipeline)
-				.setFramebuffer(framebuffer)
-				.setViewport(nvrhi::ViewportState().addViewportAndScissorRect(
-					nvrhi::Viewport(static_cast<float>(info.width), static_cast<float>(info.height))))
-				.addBindingSet(frameBindingSet)
-				.addBindingSet(draw.Material->BindingSet)
-				.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Positions).setSlot(0).setOffset(0))
-				.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Attributes).setSlot(1).setOffset(0))
-				.setIndexBuffer(nvrhi::IndexBufferBinding()
-		                            .setBuffer(draw.Mesh->Indices)
-		                            .setFormat(nvrhi::Format::R32_UINT)
-		                            .setOffset(0));
+		state = nvrhi::GraphicsState()
+					.setPipeline(*pipeline)
+					.setFramebuffer(framebuffer)
+					.setViewport(nvrhi::ViewportState().addViewportAndScissorRect(
+						nvrhi::Viewport(static_cast<float>(info.width), static_cast<float>(info.height))))
+					.addBindingSet(frameBindingSet)
+					.addBindingSet(draw.Material->BindingSet)
+					.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(draw.Positions).setSlot(0).setOffset(0))
+					.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(draw.Attributes).setSlot(1).setOffset(0))
+					.setIndexBuffer(nvrhi::IndexBufferBinding()
+		                                .setBuffer(draw.Mesh->Indices)
+		                                .setFormat(nvrhi::Format::R32_UINT)
+		                                .setOffset(0));
 		if (draw.Skinned)
 		{
 			state.addVertexBuffer(
@@ -232,13 +231,15 @@ namespace Gambit
 		nvrhi::IFramebuffer* framebuffer, nvrhi::IBindingSet* frameBindingSet, nvrhi::IBindingSet* lightingBindingSet)
 	{
 		uint64_t triangles = 0;
-		std::optional<std::tuple<MeshPass, bool, bool, bool, const GpuMaterial*, const GpuMesh*>> current;
+		std::optional<std::tuple<MeshPass, bool, bool, bool, const GpuMaterial*, const GpuMesh*, nvrhi::IBuffer*>>
+			current;
 		for (const DrawCommand& draw : draws)
 		{
 			const MeshPass pass = depthPass ? MeshPipelines::GetDepthPass(draw.Material->Alpha)
 											: MeshPipelines::GetForwardPass(draw.Material->Alpha);
 			const auto key = std::make_tuple(
-				pass, draw.Material->DoubleSided, draw.Mirrored, draw.Skinned, draw.Material, draw.Mesh);
+				pass, draw.Material->DoubleSided, draw.Mirrored, draw.Skinned, draw.Material, draw.Mesh,
+				draw.Positions);
 			if (current != key)
 			{
 				nvrhi::GraphicsState state;

@@ -8,6 +8,7 @@
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/MeshSource.h"
 #include "Gambit/Renderer/MeshUtils.h"
+#include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -416,9 +417,59 @@ TEST_CASE("Animation: morph weights resolve against the mesh: missing ones are t
 	const Ref<MeshSource> face = scene.Mesh(scene.Face);
 	MeshData data = face->GetData();
 	data.MorphWeights = { 0.5f, 0.25f, -1.0f };
-	CHECK(MeshUtils::ResolveMorphWeights(data, {}) == data.MorphWeights);
+	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, {}) == data.MorphWeights);
 	const std::array<float, 1> one{ 2.0f };
-	CHECK(MeshUtils::ResolveMorphWeights(data, one) == std::vector<float>{ 2.0f, 0.25f, -1.0f });
+	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, one) == std::vector<float>{ 2.0f, 0.25f, -1.0f });
 	const std::array<float, 5> five{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f };
-	CHECK(MeshUtils::ResolveMorphWeights(data, five) == std::vector<float>{ 1.0f, 2.0f, 3.0f });
+	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, five) == std::vector<float>{ 1.0f, 2.0f, 3.0f });
+}
+
+TEST_CASE("Animation: extraction gives the morph weights of the last two ticks and snaps them")
+{
+	MorphScene scene;
+	REQUIRE(scene.Scene->GetScheduler().AddSystem(CreateScope<RenderExtractionSystem>()).HasValue());
+	RenderExtractionSystem& extraction = *RenderExtractionSystem::Find(*scene.Scene);
+	const UUID face = scene.Face.GetUUID();
+	const RenderScene& render = extraction.GetRenderScene();
+	const auto item = [&]() -> const RenderDrawItem& {
+		const auto found = std::ranges::find_if(
+			render.DrawItems, [&](const RenderDrawItem& candidate) { return candidate.Entity == face; });
+		REQUIRE(found != render.DrawItems.end());
+		return *found;
+	};
+	// A new entity has no history.
+	scene.Face.GetComponent<MorphWeightsComponent>().Weights = { 0.5f, 0.0f, 0.0f };
+	scene.Step();
+	CHECK(item().MorphPrevious == item().MorphCurrent);
+
+	scene.Face.GetComponent<MorphWeightsComponent>().Weights = { 1.0f, 0.0f, 0.0f };
+	scene.Step();
+	CHECK(item().MorphPrevious == std::vector<float>{ 0.5f, 0.0f, 0.0f });
+	CHECK(item().MorphCurrent == std::vector<float>{ 1.0f, 0.0f, 0.0f });
+
+	// Snapped where poses are.
+	scene.Face.GetComponent<MorphWeightsComponent>().Weights = { 0.25f, 0.0f, 0.0f };
+	extraction.Snap(face);
+	scene.Step();
+	CHECK(item().MorphPrevious == item().MorphCurrent);
+	scene.Face.GetComponent<MorphWeightsComponent>().Weights = { 0.75f, 0.0f, 0.0f };
+	extraction.ResetHistory();
+	scene.Step();
+	CHECK(item().MorphPrevious == item().MorphCurrent);
+
+	// Another mesh does not move here from the weights of the last one.
+	scene.Face.GetComponent<MorphWeightsComponent>().Weights = { 0.1f };
+	scene.Face.GetComponent<MeshRendererComponent>().Mesh = scene.Pillar.GetComponent<MeshRendererComponent>().Mesh;
+	scene.Step();
+	CHECK(item().MorphPrevious == std::vector<float>{ 0.1f });
+
+	// Without the component the mesh had its own weights, which an empty list stands for.
+	scene.Face.RemoveComponent<MorphWeightsComponent>();
+	scene.Step();
+	scene.Step();
+	CHECK(item().MorphCurrent.empty());
+	scene.Face.AddComponent<MorphWeightsComponent>().Weights = { 1.0f };
+	scene.Step();
+	CHECK(item().MorphPrevious.empty());
+	CHECK(item().MorphCurrent == std::vector<float>{ 1.0f });
 }

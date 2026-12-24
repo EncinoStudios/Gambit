@@ -326,7 +326,7 @@ namespace Gambit
 					: nullptr;
 				const std::span<const float> set =
 					component != nullptr ? std::span<const float>(component->Weights) : std::span<const float>();
-				return mesh != nullptr ? MeshUtils::ResolveMorphWeights(mesh->GetData(), set)
+				return mesh != nullptr ? MeshUtils::ResolveMorphWeights(mesh->GetData().MorphWeights, set)
 									   : std::vector<float>(set.begin(), set.end());
 			}
 

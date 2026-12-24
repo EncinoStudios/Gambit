@@ -50,6 +50,10 @@ namespace Gambit
 		bool CastShadows = true;
 		bool ReceiveShadows = true;
 		int32_t Pose = -1; // into RenderScene::Poses: a SkinnedMesh posed by that animator
+		// The entity's MorphWeights of the previous and of the current tick (D-140), empty without the component; the
+		// renderer fills in the mesh's default weights.
+		std::vector<float> MorphPrevious;
+		std::vector<float> MorphCurrent;
 	};
 
 	// The pose of an animator that skinned meshes are drawn with (D-116): its joint locals of the previous and of the

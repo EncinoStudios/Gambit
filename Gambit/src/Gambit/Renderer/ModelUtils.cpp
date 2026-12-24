@@ -142,11 +142,19 @@ namespace Gambit::ModelUtils
 			{
 				continue;
 			}
+			AABB moved{ glm::vec3(0.0f), glm::vec3(0.0f) };
+			const std::vector<float> weights =
+				MeshUtils::ResolveMorphWeights(mesh->GetData().MorphWeights, node.MorphWeights);
+			for (size_t target = 0; target < weights.size(); ++target)
+			{
+				MeshUtils::AddMorphOffset(moved, mesh->GetMorphs()[target].Bounds, weights[target]);
+			}
 			const std::optional<MeshSkin>& skin = mesh->GetData().Skin;
 			const Ref<Skeleton> skeleton = node.Skin >= 0 && skin ? assets.GetAsset<Skeleton>(skin->Skeleton) : nullptr;
 			if (skeleton == nullptr || skeleton->GetJointCount() != skin->InverseBind.size())
 			{
-				bounds.Expand(mesh->GetBounds().Transformed(node.ModelTransform));
+				const AABB local{ mesh->GetBounds().Min + moved.Min, mesh->GetBounds().Max + moved.Max };
+				bounds.Expand(local.Transformed(node.ModelTransform));
 				continue;
 			}
 			std::vector<glm::mat4> joints(skeleton->GetJointCount());
@@ -157,7 +165,7 @@ namespace Gambit::ModelUtils
 			}
 			// Skinned vertices are in the space of the animator, not of the node (D-116).
 			const int32_t anchor = model.GetAnimators()[static_cast<size_t>(node.Skin)].Node;
-			const AABB posed = MeshUtils::ComputePosedBounds(*skin, joints);
+			const AABB posed = MeshUtils::ComputePosedBounds(*skin, joints, moved);
 			bounds.Expand(
 				anchor >= 0 ? posed.Transformed(model.GetNodes()[static_cast<size_t>(anchor)].ModelTransform) : posed);
 		}

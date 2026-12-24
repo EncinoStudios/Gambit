@@ -14,10 +14,20 @@ namespace Gambit
 		// The box around a skinned mesh whose joints have the matrices `joints` (mesh space to the space of the
 		// animator, inverse bind matrices included), one per joint of the skin: a skinned vertex is a weighted mean of
 		// its joints' placements of it, each inside the box of that joint.
-		[[nodiscard]] AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints);
+		// `moved` is the box of how far morph targets have moved the vertices (both ends 0: not at all); every joint's
+		// box grows by it.
+		[[nodiscard]] AABB ComputePosedBounds(
+			const MeshSkin& skin, std::span<const glm::mat4> joints,
+			const AABB& moved = AABB{ glm::vec3(0.0f), glm::vec3(0.0f) });
 
-		// The weight of every morph target of `mesh`: those of `weights`, the mesh's default ones beyond it.
-		[[nodiscard]] std::vector<float> ResolveMorphWeights(const MeshData& mesh, std::span<const float> weights);
+		// Adds to the box `moved` how far a morph target with the box `deltas` (which holds 0) can move a vertex at
+		// `weight`, also a negative one.
+		void AddMorphOffset(AABB& moved, const AABB& deltas, float weight);
+
+		// The weight of every morph target of a mesh with the default weights `defaults`: those of `weights`, the
+		// defaults beyond them.
+		[[nodiscard]] std::vector<float>
+		ResolveMorphWeights(std::span<const float> defaults, std::span<const float> weights);
 
 		// Gives every triangle corner a vertex of its own with the triangle's face normal (glTF's rule for meshes
 		// without normals: flat shading). Degenerate triangles get +Y.

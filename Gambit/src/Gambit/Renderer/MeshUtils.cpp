@@ -184,20 +184,34 @@ namespace Gambit::MeshUtils
 		mesh.Sphere = BoundingSphere::FromPoints(mesh.Positions);
 	}
 
-	AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints)
+	AABB ComputePosedBounds(const MeshSkin& skin, std::span<const glm::mat4> joints, const AABB& moved)
 	{
 		GB_CORE_ASSERT(joints.size() == skin.JointBounds.size(), "a skin needs one matrix per joint");
 		AABB bounds;
 		for (size_t joint = 0; joint < joints.size(); ++joint)
 		{
-			bounds.Expand(skin.JointBounds[joint].Transformed(joints[joint]));
+			AABB box = skin.JointBounds[joint];
+			if (!box.IsEmpty())
+			{
+				box.Min += moved.Min;
+				box.Max += moved.Max;
+			}
+			bounds.Expand(box.Transformed(joints[joint]));
 		}
 		return bounds;
 	}
 
-	std::vector<float> ResolveMorphWeights(const MeshData& mesh, std::span<const float> weights)
+	void AddMorphOffset(AABB& moved, const AABB& deltas, float weight)
 	{
-		std::vector<float> resolved = mesh.MorphWeights;
+		const glm::vec3 low = deltas.Min * weight;
+		const glm::vec3 high = deltas.Max * weight;
+		moved.Min += glm::min(low, high);
+		moved.Max += glm::max(low, high);
+	}
+
+	std::vector<float> ResolveMorphWeights(std::span<const float> defaults, std::span<const float> weights)
+	{
+		std::vector<float> resolved(defaults.begin(), defaults.end());
 		std::copy_n(weights.begin(), std::min(weights.size(), resolved.size()), resolved.begin());
 		return resolved;
 	}

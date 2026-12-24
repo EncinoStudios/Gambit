@@ -290,10 +290,12 @@ namespace Gambit
 		}
 
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
-		const auto makeBuffer = [&](size_t size, bool index, std::string_view stream) {
+		// The streams that morphing reads are structured buffers of floats besides.
+		const auto makeBuffer = [&](size_t size, bool index, std::string_view stream, bool shaderRead = false) {
 			return device.createBuffer(
 				nvrhi::BufferDesc()
 					.setByteSize(size)
+					.setStructStride(shaderRead ? sizeof(float) : 0)
 					.setIsVertexBuffer(!index)
 					.setIsIndexBuffer(index)
 					.setInitialState(index ? nvrhi::ResourceStates::IndexBuffer : nvrhi::ResourceStates::VertexBuffer)
@@ -301,8 +303,39 @@ namespace Gambit
 					.setDebugName(std::format("{} ({})", debugName, stream)));
 		};
 		GpuMesh result;
-		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions");
-		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes");
+		const bool morphed = !mesh.Morphs.empty();
+		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions", morphed);
+		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes", morphed);
+		std::vector<Gpu::MorphDelta> deltas;
+		for (const MorphTarget& target : mesh.Morphs)
+		{
+			GpuMorphTarget& morph = result.Morphs.emplace_back();
+			morph.FirstDelta = static_cast<uint32_t>(deltas.size());
+			morph.DeltaCount = static_cast<uint32_t>(target.Vertices.size());
+			morph.MovesNormals = !target.Normals.empty() || !target.Tangents.empty();
+			morph.Bounds = AABB{ glm::vec3(0.0f), glm::vec3(0.0f) };
+			for (size_t entry = 0; entry < target.Vertices.size(); ++entry)
+			{
+				Gpu::MorphDelta& delta = deltas.emplace_back();
+				delta.Vertex = target.Vertices[entry];
+				delta.Position = target.Positions[entry];
+				delta.Normal = target.Normals.empty() ? glm::vec3(0.0f) : target.Normals[entry];
+				delta.Tangent = target.Tangents.empty() ? glm::vec3(0.0f) : target.Tangents[entry];
+				morph.Bounds.Expand(delta.Position);
+			}
+		}
+		if (morphed)
+		{
+			// A buffer cannot be empty, also when no target moves anything.
+			result.MorphDeltas =
+				device.createBuffer(nvrhi::BufferDesc()
+			                            .setByteSize(std::max<size_t>(deltas.size(), 1) * sizeof(Gpu::MorphDelta))
+			                            .setStructStride(sizeof(Gpu::MorphDelta))
+			                            .setInitialState(nvrhi::ResourceStates::ShaderResource)
+			                            .setKeepInitialState(true)
+			                            .setDebugName(std::format("{} (morph deltas)", debugName)));
+			result.MorphWeights = mesh.MorphWeights;
+		}
 		result.Indices = makeBuffer(mesh.Indices.size() * sizeof(uint32_t), true, "indices");
 		std::vector<Gpu::SkinVertex> skin;
 		if (mesh.Skin)
@@ -315,7 +348,8 @@ namespace Gambit
 			result.SkinVertices = makeBuffer(vertexCount * sizeof(Gpu::SkinVertex), false, "skin");
 			result.Skin = mesh.Skin;
 		}
-		if (!result.Positions || !result.Attributes || !result.Indices || (mesh.Skin && !result.SkinVertices))
+		if (!result.Positions || !result.Attributes || !result.Indices || (mesh.Skin && !result.SkinVertices)
+		    || (morphed && !result.MorphDeltas))
 		{
 			return Error::Format("NVRHI could not create the buffers of '{}' (see the log)", debugName);
 		}
@@ -332,6 +366,10 @@ namespace Gambit
 				commandList.writeBuffer(result.SkinVertices, skin.data(), skin.size() * sizeof(Gpu::SkinVertex));
 			}
 			commandList.writeBuffer(result.Indices, mesh.Indices.data(), mesh.Indices.size() * sizeof(uint32_t));
+			if (!deltas.empty())
+			{
+				commandList.writeBuffer(result.MorphDeltas, deltas.data(), deltas.size() * sizeof(Gpu::MorphDelta));
+			}
 			return {};
 		});
 		if (!uploaded)

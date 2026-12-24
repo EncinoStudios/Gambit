@@ -256,12 +256,13 @@ namespace Gambit
 				target.Texture, nvrhi::TextureSubresourceSet(0, 1, map.Layer, 1), true, 0.0f, false, 0);
 			const nvrhi::FramebufferInfoEx& info = framebuffer->getFramebufferInfo();
 			// The state only changes with the mesh and, for masked casters, the material.
-			std::optional<std::tuple<const GpuMesh*, const GpuMaterial*, bool>> current;
+			std::optional<std::tuple<const GpuMesh*, nvrhi::IBuffer*, const GpuMaterial*, bool>> current;
 			for (const uint32_t index : map.Casters)
 			{
 				const DrawCommand& draw = casters[index];
 				const bool masked = draw.Material->Alpha == AlphaMode::Mask;
-				const auto key = std::make_tuple(draw.Mesh, masked ? draw.Material : nullptr, draw.Skinned);
+				const auto key =
+					std::make_tuple(draw.Mesh, draw.Positions, masked ? draw.Material : nullptr, draw.Skinned);
 				if (current != key)
 				{
 					Result<nvrhi::IGraphicsPipeline*> pipeline = GetPipeline(masked, draw.Skinned, info);
@@ -277,7 +278,7 @@ namespace Gambit
 								nvrhi::Viewport(static_cast<float>(info.width), static_cast<float>(info.height))))
 							.addBindingSet(m_PushBindings)
 							.addVertexBuffer(
-								nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Positions).setSlot(0).setOffset(0))
+								nvrhi::VertexBufferBinding().setBuffer(draw.Positions).setSlot(0).setOffset(0))
 							.setIndexBuffer(nvrhi::IndexBufferBinding()
 					                            .setBuffer(draw.Mesh->Indices)
 					                            .setFormat(nvrhi::Format::R32_UINT)
@@ -286,7 +287,7 @@ namespace Gambit
 					{
 						state.addBindingSet(draw.Material->BindingSet)
 							.addVertexBuffer(
-								nvrhi::VertexBufferBinding().setBuffer(draw.Mesh->Attributes).setSlot(1).setOffset(0));
+								nvrhi::VertexBufferBinding().setBuffer(draw.Attributes).setSlot(1).setOffset(0));
 					}
 					if (draw.Skinned)
 					{

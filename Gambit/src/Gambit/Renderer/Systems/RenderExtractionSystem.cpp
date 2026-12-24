@@ -121,6 +121,7 @@ namespace Gambit
 				pending.insert(pending.end(), children.begin(), children.end());
 				m_PreviousTransforms.erase(entity.GetUUID());
 				m_PreviousPoses.erase(entity.GetUUID());
+				m_PreviousWeights.erase(entity.GetUUID());
 				if (entity.HasComponent<CameraComponent>())
 				{
 					m_CameraEpochs[entity.GetUUID()] = NextHistoryEpoch();
@@ -201,6 +202,7 @@ namespace Gambit
 			poses.emplace(animatorId, index);
 			return index;
 		};
+		std::unordered_map<UUID, MeshWeights> currentWeights;
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())
 		{
@@ -209,6 +211,8 @@ namespace Gambit
 				continue;
 			}
 			RenderDrawItem item;
+			// Whether the entity was drawn at the latest extraction, asked before this one notes its transform.
+			const bool drawn = m_PreviousTransforms.contains(id.ID);
 			item.Entity = id.ID;
 			item.Transform = makeTransform(id.ID, transform.Matrix);
 			item.Mesh = renderer.Mesh;
@@ -219,6 +223,25 @@ namespace Gambit
 			if (const auto* skinned = world.GetRegistry().try_get<SkinnedMeshComponent>(handle))
 			{
 				item.Pose = extractPose(skinned->Animator);
+			}
+			if (const auto* morph = world.GetRegistry().try_get<MorphWeightsComponent>(handle))
+			{
+				item.MorphCurrent = morph->Weights;
+			}
+			// An entity seen for the first time, or with another mesh, has the weights of now; one that was drawn
+			// without the component had the mesh's default ones.
+			const auto previous = m_PreviousWeights.find(id.ID);
+			if (previous != m_PreviousWeights.end())
+			{
+				item.MorphPrevious = previous->second.Mesh == item.Mesh ? previous->second.Weights : item.MorphCurrent;
+			}
+			else if (!drawn)
+			{
+				item.MorphPrevious = item.MorphCurrent;
+			}
+			if (!item.MorphCurrent.empty())
+			{
+				currentWeights.emplace(id.ID, MeshWeights{ item.Mesh, item.MorphCurrent });
 			}
 			m_Scene.DrawItems.push_back(std::move(item));
 		}
@@ -248,6 +271,7 @@ namespace Gambit
 		m_DebugDraw.Advance(timeStep.GetSeconds());
 		m_PreviousTransforms = std::move(current);
 		m_PreviousPoses = std::move(currentPoses);
+		m_PreviousWeights = std::move(currentWeights);
 		m_PreviousTime = m_Scene.Time;
 	}
 
@@ -255,6 +279,7 @@ namespace Gambit
 	{
 		m_PreviousTransforms.clear();
 		m_PreviousPoses.clear();
+		m_PreviousWeights.clear();
 		m_PreviousTime.reset();
 		m_Snaps.clear();
 		m_HistoryEpoch = NextHistoryEpoch();

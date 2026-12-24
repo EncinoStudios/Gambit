@@ -8,6 +8,7 @@
 #include "Gambit/Renderer/GpuTypes.h"
 #include "Gambit/Renderer/Passes/AmbientOcclusionPass.h"
 #include "Gambit/Renderer/Passes/BloomPass.h"
+#include "Gambit/Renderer/Passes/MorphPass.h"
 #include "Gambit/Renderer/Passes/SceneDrawList.h"
 #include "Gambit/Renderer/Passes/ShadowPass.h"
 #include "Gambit/Renderer/Passes/SmaaPass.h"
@@ -48,6 +49,7 @@ namespace Gambit
 		uint64_t Triangles = 0;           // triangles drawn by the forward pass
 		uint32_t Lights = 0;              // lights in the light buffer
 		uint32_t DebugLines = 0;          // debug lines drawn (the scene's and the engine's shapes)
+		uint32_t DeformedMeshes = 0;      // meshes whose morph targets were applied anew
 		uint32_t Cascades = 0;            // cascades of the sun's shadow drawn
 		uint32_t ShadowDraws = 0;         // draw calls into shadow maps
 		uint32_t ShadowedLocalLights = 0; // point and spot lights that got shadow maps
@@ -86,6 +88,7 @@ namespace Gambit
 
 	// Renders views of a RenderScene (D-032): never the World. Each Render call records and submits one command list:
 	//
+	//     MorphPass     (meshes with morph targets)        -> their deformed vertex streams (D-140)
 	//     ShadowPass    (casters of the sun)               -> cascade shadow maps (D-059)
 	//     DepthPrepass  (opaque + masked draws)            -> view depth (D32, reversed: 1 near, 0 far)
 	//     ForwardPass   (opaque + masked draws)            -> HDR scene color (RGBA16F, pre-exposed luminance);
@@ -210,7 +213,19 @@ namespace Gambit
 			AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
 			std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows,
 			const RenderView& view, const Frustum& frustum, bool collectBounds, SceneRenderStats& stats,
-			const PosedMesh* posed = nullptr);
+			const PosedMesh* posed = nullptr, int32_t morph = -1);
+		// A mesh with morph targets that the view or its shadows may draw deformed (D-140).
+		struct MorphRequest
+		{
+			MorphInstance Instance;
+			const GpuMesh* Mesh = nullptr;
+			std::vector<float> Weights;
+			bool Visible = false; // one of its draws is in view
+		};
+		// The request for a mesh with these weights (one per target); -1 for a mesh without targets or with all of
+		// them at 0, which is drawn as it is.
+		[[nodiscard]] int32_t
+		RequestMorph(const MorphInstance& instance, const GpuMesh& mesh, std::vector<float> weights);
 		// Appends the joint matrices of a skinned mesh in the pose at `alpha` (without a pose of its skeleton: its
 		// rest pose) to m_Palette. Nullopt when its skeleton does not load: the mesh is then drawn as it is bound.
 		[[nodiscard]] std::optional<PosedMesh> PoseMesh(const RenderPose* pose, const GpuMesh& mesh, float alpha);
@@ -239,6 +254,8 @@ namespace Gambit
 		void PlanLocalShadows(
 			ShadowFrame& frame, const ShadowSettings& settings, const RenderView& view,
 			const PackedLights& lights) const;
+		// Gives the draws of every request that is in view or in a shadow map deformed streams.
+		[[nodiscard]] Result<void> PrepareMorphs(const ShadowFrame& shadows);
 		// Makes the view's occlusion targets when this frame computes occlusion; false when it does not.
 		[[nodiscard]] Result<bool> PrepareOcclusion(TargetSlot& slot, const AmbientOcclusionSettings& settings);
 		[[nodiscard]] Result<void> BindLighting(TargetSlot& slot);
@@ -274,6 +291,7 @@ namespace Gambit
 		nvrhi::SamplerHandle m_EnvironmentSampler;
 		Scope<MeshPipelines> m_Pipelines;
 		Scope<ShadowPass> m_ShadowPass;
+		Scope<MorphPass> m_MorphPass;
 		Scope<DepthPrepass> m_DepthPrepass;
 		Scope<AmbientOcclusionPass> m_OcclusionPass;
 		nvrhi::TextureHandle m_NoOcclusion; // bound where a view has none (never sampled)
@@ -294,6 +312,7 @@ namespace Gambit
 		std::vector<DrawCommand> m_Casters; // opaque and masked, sorted like the view's
 		std::vector<AABB> m_CasterBounds;   // of m_Casters
 		std::vector<glm::mat4> m_Palette;   // of m_Draws and m_Casters
+		std::vector<MorphRequest> m_Morphs; // of m_Draws and m_Casters
 		DebugDrawList m_ShapeLines;
 		std::vector<DebugLine> m_Lines;
 		uint32_t m_NextOrder = 0;

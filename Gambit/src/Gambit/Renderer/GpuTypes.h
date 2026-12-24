@@ -154,6 +154,26 @@ namespace Gambit::Gpu
 	};
 	static_assert(sizeof(VertexAttributes) == 60);
 
+	// What a morph target adds to one vertex it moves (Morph.comp.glsl, std430).
+	struct MorphDelta
+	{
+		uint32_t Vertex = 0;
+		glm::vec3 Position{ 0.0f };
+		glm::vec3 Normal{ 0.0f };
+		glm::vec3 Tangent{ 0.0f };
+	};
+	static_assert(sizeof(MorphDelta) == 40);
+
+	// The push constants of Morph.comp.glsl: add `Count` deltas from `First` with `Weight`, or make the normals and
+	// tangents of `Count` vertices from `First` unit length again.
+	struct MorphConstants
+	{
+		uint32_t Normalize = 0;
+		uint32_t First = 0;
+		uint32_t Count = 0;
+		float Weight = 0.0f;
+	};
+
 	// The third stream of skinned meshes.
 	struct SkinVertex
 	{

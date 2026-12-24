@@ -240,6 +240,7 @@ namespace Gambit
 		m_Pipelines = CreateScope<MeshPipelines>(
 			device, m_FrameLayout, m_Resources->GetMaterialBindingLayout(), m_LightingLayout);
 		m_ShadowPass = CreateScope<ShadowPass>(device, m_Resources->GetMaterialBindingLayout());
+		m_MorphPass = CreateScope<MorphPass>(device);
 		m_OcclusionPass = CreateScope<AmbientOcclusionPass>(device);
 		m_NoOcclusion = nvrhiDevice.createTexture(nvrhi::TextureDesc()
 		                                              .setWidth(1)
@@ -793,7 +794,7 @@ namespace Gambit
 	void SceneRenderer::AddMesh(
 		AssetHandle meshHandle, const glm::mat4& world, int32_t submeshIndex,
 		std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows, const RenderView& view,
-		const Frustum& frustum, bool collectBounds, SceneRenderStats& stats, const PosedMesh* posed)
+		const Frustum& frustum, bool collectBounds, SceneRenderStats& stats, const PosedMesh* posed, int32_t morph)
 	{
 		const GpuMesh* mesh = m_Resources->GetMesh(meshHandle);
 		if (mesh == nullptr)
@@ -828,6 +829,24 @@ namespace Gambit
 			count = 1;
 		}
 
+		// How far the morph targets move vertices, and with it every box around them.
+		AABB moved{ glm::vec3(0.0f), glm::vec3(0.0f) };
+		AABB posedBounds = posed != nullptr ? posed->Bounds : AABB{};
+		if (morph >= 0)
+		{
+			const std::vector<float>& weights = m_Morphs[static_cast<size_t>(morph)].Weights;
+			for (size_t target = 0; target < weights.size(); ++target)
+			{
+				MeshUtils::AddMorphOffset(moved, mesh->Morphs[target].Bounds, weights[target]);
+			}
+			if (posed != nullptr)
+			{
+				posedBounds = MeshUtils::ComputePosedBounds(
+					*mesh->Skin, std::span(m_Palette).subspan(posed->JointOffset, mesh->Skin->InverseBind.size()),
+					moved);
+			}
+		}
+
 		for (uint32_t index = first; index < first + count; ++index)
 		{
 			const Submesh& submesh = mesh->Submeshes[index];
@@ -843,8 +862,12 @@ namespace Gambit
 			// releases what nobody asks for).
 			const GpuMaterial& material = m_Resources->GetMaterial(materialHandle);
 			DrawCommand draw;
-			draw.Bounds = (posed != nullptr ? posed->Bounds : submesh.Bounds).Transformed(world);
+			const AABB local{ submesh.Bounds.Min + moved.Min, submesh.Bounds.Max + moved.Max };
+			draw.Bounds = (posed != nullptr ? posedBounds : local).Transformed(world);
 			draw.Mesh = mesh;
+			draw.Positions = mesh->Positions;
+			draw.Attributes = mesh->Attributes;
+			draw.Morph = morph;
 			draw.SubmeshIndex = index;
 			draw.Material = &material;
 			draw.MeshHandle = meshHandle;
@@ -870,6 +893,10 @@ namespace Gambit
 				++stats.CulledDraws;
 				continue;
 			}
+			if (morph >= 0)
+			{
+				m_Morphs[static_cast<size_t>(morph)].Visible = true;
+			}
 			(material.Alpha == AlphaMode::Blend ? m_Draws.Transparent : m_Draws.Opaque).push_back(draw);
 			if (collectBounds)
 			{
@@ -887,6 +914,7 @@ namespace Gambit
 		m_Casters.clear();
 		m_CasterBounds.clear();
 		m_Palette.clear();
+		m_Morphs.clear();
 		m_NextOrder = 0;
 		// Skinned meshes of one animator share their matrices.
 		std::map<std::pair<int32_t, AssetHandle>, std::optional<PosedMesh>> posedMeshes;
@@ -911,8 +939,9 @@ namespace Gambit
 						"only; they are ignored (reported once)",
 						item.Mesh.ToString());
 				}
-				for (const ModelNode& node : model->GetNodes())
+				for (size_t index = 0; index < model->GetNodes().size(); ++index)
 				{
+					const ModelNode& node = model->GetNodes()[index];
 					if (!node.Mesh.IsValid())
 					{
 						continue;
@@ -931,9 +960,18 @@ namespace Gambit
 						nodeWorld =
 							anchor >= 0 ? world * model->GetNodes()[static_cast<size_t>(anchor)].ModelTransform : world;
 					}
+					// A model drawn whole has the weights its nodes start with.
+					int32_t morph = -1;
+					if (const GpuMesh* mesh = m_Resources->GetMesh(node.Mesh);
+					    mesh != nullptr && mesh->MorphDeltas != nullptr)
+					{
+						morph = RequestMorph(
+							{ item.Entity, node.Mesh, static_cast<uint32_t>(index) }, *mesh,
+							MeshUtils::ResolveMorphWeights(mesh->MorphWeights, node.MorphWeights));
+					}
 					AddMesh(
 						node.Mesh, nodeWorld, -1, {}, item.CastShadows, item.ReceiveShadows, view, frustum,
-						collectBounds, stats, posed ? &*posed : nullptr);
+						collectBounds, stats, posed ? &*posed : nullptr, morph);
 				}
 				continue;
 			}
@@ -948,12 +986,27 @@ namespace Gambit
 				}
 				posed = entry->second ? &*entry->second : nullptr;
 			}
+			int32_t morph = -1;
+			if (const GpuMesh* mesh = m_Resources->GetMesh(item.Mesh); mesh != nullptr && mesh->MorphDeltas != nullptr)
+			{
+				std::vector<float> weights = MeshUtils::ResolveMorphWeights(mesh->MorphWeights, item.MorphCurrent);
+				if (alpha < 1.0f && item.MorphPrevious != item.MorphCurrent)
+				{
+					const std::vector<float> from =
+						MeshUtils::ResolveMorphWeights(mesh->MorphWeights, item.MorphPrevious);
+					for (size_t target = 0; target < weights.size(); ++target)
+					{
+						weights[target] = glm::mix(from[target], weights[target], alpha);
+					}
+				}
+				morph = RequestMorph({ item.Entity, item.Mesh, 0 }, *mesh, std::move(weights));
+			}
 			// Skinned vertices are in the space of the animator's entity; a mesh that has lost its animator stands in
 			// the rest pose where its own entity is.
 			AddMesh(
 				item.Mesh, posed != nullptr && pose != nullptr ? pose->Transform.Interpolate(alpha) : world,
 				item.SubmeshIndex, item.MaterialOverrides, item.CastShadows, item.ReceiveShadows, view, frustum,
-				collectBounds, stats, posed);
+				collectBounds, stats, posed, morph);
 		}
 		std::ranges::sort(m_Draws.Opaque, OpaqueBefore);
 		std::ranges::sort(m_Draws.Transparent, TransparentBefore);
@@ -963,6 +1016,62 @@ namespace Gambit
 			m_CasterBounds.push_back(caster.Bounds);
 		}
 		stats.DrawCalls = static_cast<uint32_t>(m_Draws.Opaque.size() + m_Draws.Transparent.size());
+	}
+
+	int32_t SceneRenderer::RequestMorph(const MorphInstance& instance, const GpuMesh& mesh, std::vector<float> weights)
+	{
+		if (std::ranges::all_of(weights, [](float weight) { return weight == 0.0f; }))
+		{
+			return -1;
+		}
+		m_Morphs.push_back({ instance, &mesh, std::move(weights) });
+		return static_cast<int32_t>(m_Morphs.size() - 1);
+	}
+
+	Result<void> SceneRenderer::PrepareMorphs(const ShadowFrame& shadows)
+	{
+		std::vector<bool> needed(m_Morphs.size());
+		for (size_t index = 0; index < m_Morphs.size(); ++index)
+		{
+			needed[index] = m_Morphs[index].Visible;
+		}
+		for (const ShadowMapDraw& map : shadows.Maps)
+		{
+			for (const uint32_t caster : map.Casters)
+			{
+				if (m_Casters[caster].Morph >= 0)
+				{
+					needed[static_cast<size_t>(m_Casters[caster].Morph)] = true;
+				}
+			}
+		}
+		std::vector<MorphStreams> streams(m_Morphs.size());
+		for (size_t index = 0; index < m_Morphs.size(); ++index)
+		{
+			if (!needed[index])
+			{
+				continue;
+			}
+			const MorphRequest& request = m_Morphs[index];
+			Result<MorphStreams> added = m_MorphPass->Add(request.Instance, *request.Mesh, request.Weights);
+			if (!added)
+			{
+				return added.GetError();
+			}
+			streams[index] = *added;
+		}
+		for (std::vector<DrawCommand>* draws : { &m_Draws.Opaque, &m_Draws.Transparent, &m_Casters })
+		{
+			for (DrawCommand& draw : *draws)
+			{
+				if (draw.Morph >= 0 && streams[static_cast<size_t>(draw.Morph)].Positions != nullptr)
+				{
+					draw.Positions = streams[static_cast<size_t>(draw.Morph)].Positions;
+					draw.Attributes = streams[static_cast<size_t>(draw.Morph)].Attributes;
+				}
+			}
+		}
+		return {};
 	}
 
 	SceneRenderer::ShadowFrame SceneRenderer::PlanShadows(
@@ -1160,6 +1269,7 @@ namespace Gambit
 		}
 		++m_RenderCount;
 		m_Resources->BeginFrame();
+		m_MorphPass->BeginRender();
 		const glm::uvec2 size(targetInfo.width, targetInfo.height);
 		Result<TargetSlot*> slot = AcquireTargets(view.ViewId, size);
 		if (!slot)
@@ -1220,6 +1330,10 @@ namespace Gambit
 		{
 			return prepared.GetError();
 		}
+		if (Result<void> prepared = PrepareMorphs(shadows); !prepared)
+		{
+			return prepared.GetError();
+		}
 		const AmbientOcclusionSettings occlusion = BoundedOcclusionSettings(scene.AmbientOcclusion);
 		Result<bool> occluded = PrepareOcclusion(**slot, occlusion);
 		if (!occluded)
@@ -1261,6 +1375,7 @@ namespace Gambit
 			return triangles.GetError();
 		}
 		stats.Triangles = *triangles;
+		stats.DeformedMeshes = m_MorphPass->Commit();
 		// Only now: a frame that failed left the view's exposure as it was.
 		(*slot)->Adapting = post.AutoExposure;
 		(*slot)->HistoryEpoch = scene.HistoryEpoch;
@@ -1310,6 +1425,11 @@ namespace Gambit
 			{
 				commandList.writeBuffer(
 					m_ShadowSlices, shadows.Slices.data(), shadows.Slices.size() * sizeof(Gpu::ShadowSlice));
+			}
+			// Before every pass that draws: they all read the deformed streams.
+			if (Result<void> deformed = m_MorphPass->Record(commandList); !deformed)
+			{
+				return deformed.GetError();
 			}
 			Result<uint32_t> shadowCalls = m_ShadowPass->Execute(commandList, shadows.Maps, m_Casters);
 			if (!shadowCalls)

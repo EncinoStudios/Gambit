@@ -67,7 +67,10 @@ TEST_CASE("Scripting: the watchdog counts the work of library functions that loo
 		Attack{ "copying strings", "local s = string.rep('x', 1e6) while true do local _ = s .. 'y' end" },
 		Attack{ "unpacking", "while true do pcall(table.unpack, {}, 1, 900000) end" },
 		Attack{ "formatting numbers", "while true do string.format('%99.99f', 1e308) end" },
-		Attack{ "looking up long names", "local v, s = Vec3(), string.rep('x', 1e6) while true do local _ = v[s] end" },
+		Attack{ "looking up long names",
+		        "local v, s = Vec3(), string.rep('x', 1e6) while true do pcall(function() return v[s] end) end" },
+		Attack{ "misspelling members", "local v = Vec3() while true do pcall(function() return v.Normalised end) end" },
+		Attack{ "wrong arguments", "local v = Vec3() while true do pcall(v.Dot, v, 1) end" },
 		Attack{ "an enum of many names", "local names = {} for i = 1, 5000 do names[i] = 'N' .. i end Enum(names)" },
 		Attack{ "a component of many fields",
 		        "local fields = {} for i = 1, 5000 do fields['F' .. i] = 0.0 end Component('Wide', fields)" },
@@ -226,17 +229,19 @@ TEST_CASE("Scripting: scripts cannot reach or change the insides of the engine's
 	ScriptFixture fixture;
 	fixture.Start("");
 
-	// sol2 finds the metamethods of a type as members: destroying a value twice was a use after free.
-	CHECK(
-		fixture.Eval("local world = ... local v = Vec3(1, 2, 3) local destroy = v.__gc destroy(v) destroy(v) "
-	                 "local ok = pcall(function() return v.x end) return { ok, Vec3(1, 2, 3).y }")
-		== fixture.Eval("return { false, 2.0 }"));
-	CHECK(
-		fixture.Eval("local world = ... local e = world:Spawn('A', { Transform = {} }) "
-	                 "local t = e:Get('Transform').Translation t.__gc(t) return pcall(function() return t.x end)")
-		== ScriptValue(false));
-	// Another type's destructor does nothing.
-	CHECK(fixture.Eval("local v, w = Vec3(1, 2, 3), Color(1, 1, 1) v.__gc(w) return w.r") == ScriptValue(1.0));
+	// sol2 finds the metamethods of a type as members: destroying a value twice was a use after free. No documented
+	// type gives them away; MissingMemberTests.cpp destroys objects of a type that nothing documents.
+	for (const char* code :
+	     { "Vec3(1, 2, 3).__gc(Vec3())", "return Vec3.__gc", "return (...).__gc", "return (...).Random.__gc",
+	       "(...):Spawn('A', { Transform = {} }):Get('Transform').Translation:__gc()",
+	       "(...):Spawn('A', { Transform = {} }):Get('Transform'):__gc()", "return (...):Spawn('A').__index",
+	       "return (...):Spawn('A').__newindex" })
+	{
+		INFO(code);
+		const std::string error = fixture.EvalError(code);
+		CHECK_MESSAGE(
+			(Contains(error, "has no member '__") || Contains(error, "Transform has no field '__gc'")), error);
+	}
 
 	for (const char* code :
 	     { "Vec3.Dot = function() end", "Vec3[Vec2()] = 1", "Vec3.__index = nil", "Entity.Destroy = nil" })

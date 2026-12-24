@@ -7,8 +7,9 @@
 -- Lua drops arguments that a function does not name. The functions of the engine refuse them (D-129), those of this
 -- library by the look at `...` at their beginning.
 
-local next, type, error, sort = next, type, error, table.sort
+local next, type, sort = next, type, table.sort
 local Arguments = require("Gambit.Arguments")
+local Fail = Arguments.Fail
 
 local KeyRanks = { boolean = 1, number = 2, string = 3 }
 
@@ -25,14 +26,14 @@ end
 
 local function SortedPairs(t, compare, ...)
 	if ... ~= nil then
-		error("SortedPairs: takes at most 2 arguments", 2)
+		Fail("SortedPairs: takes at most 2 arguments")
 	end
 	Arguments.Check(type(t) == "table", t, "SortedPairs", 1, "t", "a table")
 	Arguments.Check(compare == nil or type(compare) == "function", compare, "SortedPairs", 2, "compare", "a function")
 	local keys = {}
 	for key in next, t do
 		if compare == nil and KeyRanks[type(key)] == nil then
-			error("SortedPairs: a key of type " .. type(key) .. " has no natural order: pass a compare function", 2)
+			Fail("SortedPairs: a key of type " .. type(key) .. " has no natural order: pass a compare function")
 		end
 		keys[#keys + 1] = key
 	end

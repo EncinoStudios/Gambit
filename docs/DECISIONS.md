@@ -443,9 +443,7 @@ trampolines and raises as Lua errors prefixed with the calling script line. Lua'
 Every call from the engine into Lua is a `lua_pcall` with a message handler (location + traceback) and limits: a memory
 cap enforced by the allocator while script calls run (engine-side work on the state never fails for memory) and an
 instruction watchdog per outermost call (a count hook every 1000 instructions, every instruction once tripped so `pcall`
-cannot swallow it), which also counts work done in C (D-064). sol2 runs with `SOL_ALL_SAFETIES_ON` in Debug and Release; Dist keeps the checks that stop a bad script
-from crashing the player (`SOL_SAFE_USERTYPE`, `_REFERENCES`, `_FUNCTION_CALLS`, `_FUNCTION_OBJECTS`, `_GETTER`, `_PROXIES`)
-and drops the debugging ones (stack and number-precision checks). The engine Lua library (`Gambit/Lua/*.lua`) is embedded at
+cannot swallow it), which also counts work done in C (D-064). sol2 runs with `SOL_ALL_SAFETIES_ON` in every configuration (D-138). The engine Lua library (`Gambit/Lua/*.lua`) is embedded at
 build time like the shaders; each module is `require("Gambit.<Name>")` and also the global `<Name>`.
 
 **D-062 Scripts in the hosts (T11).** `EditorContext` (every host) runs the project's scripts in schema mode when a

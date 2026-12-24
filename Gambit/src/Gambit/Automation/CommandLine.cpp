@@ -2,6 +2,7 @@
 
 #include "Gambit/Automation/CommandLine.h"
 
+#include "Gambit/Core/ClosestNames.h"
 #include "Gambit/Serialization/FieldSerializer.h"
 
 #include <algorithm>

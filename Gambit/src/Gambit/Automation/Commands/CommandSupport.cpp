@@ -3,6 +3,7 @@
 #include "Gambit/Automation/Commands/CommandSupport.h"
 
 #include "Gambit/Asset/AssetReferences.h"
+#include "Gambit/Core/ClosestNames.h"
 #include "Gambit/Project/Project.h"
 
 #include "Gambit/Serialization/FieldSerializer.h"

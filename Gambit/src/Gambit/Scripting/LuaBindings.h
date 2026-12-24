@@ -123,6 +123,14 @@ namespace Gambit
 	// when no script function is running.
 	[[nodiscard]] ScriptLocation GetCallerLocation(lua_State* state);
 
+	// Pushes that location for the front of an error message ("Scripts/Spin.lua:12: "), or "" when there is none. What
+	// is between the script and the running function is skipped: `pcall`, and the engine's Lua library (Gambit/Lua).
+	void PushCallerLocation(lua_State* state);
+
+	// A table that a function returns as the documented type `type` ("RayHit"), for `members` entries. Scripts use it
+	// like any table, but reading a key that the type does not have is an error (D-137), as it is for objects.
+	[[nodiscard]] sol::table MakeResultTable(sol::state_view lua, std::string_view type, int members);
+
 	// Where a value that a component proxy handed out lives: a field of a component of an entity and, inside it, the
 	// struct fields and array elements to follow. Proxies keep the binding instead of a pointer and resolve it on every
 	// access, so they never dangle: a proxy whose entity, component or element is gone raises a clear error.
@@ -283,7 +291,9 @@ namespace Gambit
 		[[nodiscard]] sol::table GetGlobals() { return m_Lua.globals(); }
 
 		// A type of objects that scripts see as the global `name`. Use it instead of sol2's new_usertype, so that the
-		// calls of its methods are checked (LimitArguments).
+		// calls of its methods are checked and members that it does not have are errors (Finish). A type that answers
+		// for its members itself (a `__index` of its own) documents no properties and raises for the names it does not
+		// know.
 		template<typename T, typename... Members>
 		sol::usertype<T> NewType(const std::string& name, Members&&... members)
 		{
@@ -299,8 +309,12 @@ namespace Gambit
 		void WhenBound(std::function<void()> function) { m_WhenBound.push_back(std::move(function)); }
 
 		// After all binders have run: makes every documented function and method refuse the arguments that it does not
-		// take (D-129), which sol2 would drop, and calls what waits for it (WhenBound).
+		// take (D-129), which sol2 would drop, and every type the members that it does not have (D-137), and calls what
+		// waits for it (WhenBound).
 		void Finish(const ApiRegistry& api);
+		// After the engine's Lua library has loaded: makes the documented tables ("Physics", "StateMachine") refuse the
+		// members that they do not have (D-137).
+		void GuardTables(const ApiRegistry& api);
 
 	private:
 		struct BoundType

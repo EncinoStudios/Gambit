@@ -148,10 +148,6 @@ namespace Gambit
 	// Names of the flags set, in a stable order: "mutating", "undoable", "requires-project", ...
 	[[nodiscard]] std::vector<std::string> GetFlagNames(CommandFlags flags);
 
-	// Up to `limit` of the candidates that look like a misspelling of `text` (a small edit distance), closest first.
-	[[nodiscard]] std::vector<std::string>
-	FindClosestNames(std::string_view text, const std::vector<std::string>& candidates, size_t limit = 3);
-
 	// Names the command line of the CLI reserves for itself and commands therefore cannot use as argument names.
 	[[nodiscard]] bool IsReservedArgumentName(std::string_view name) noexcept;
 

@@ -16,6 +16,7 @@
 #include "Gambit/Renderer/Systems/RenderExtractionSystem.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
+#include "Gambit/Scripting/Bindings/MissingMembers.h"
 #include "Gambit/Scripting/LuaBindings.h"
 #include "Gambit/Scripting/LuaLibrary.h"
 #include "Gambit/Scripting/ScriptSystem.h"
@@ -93,6 +94,9 @@ namespace Gambit
 		constexpr const char* FreezeKey = "Gambit.Freeze";       // the function that freezes the globals
 		constexpr const char* GlobalsKey = "Gambit.Globals";     // the table of globals that scripts see
 		constexpr const char* LoadingMarker = "Gambit.Loading";  // a light userdata: the module is being loaded
+
+		// The chunk names of the engine's Lua library: "@Gambit/Lua/StateMachine.lua".
+		constexpr std::string_view LibraryChunkPrefix = "@Gambit/Lua/";
 
 		ScriptEngineState& GetState(lua_State* lua) noexcept
 		{
@@ -254,7 +258,7 @@ namespace Gambit
 		// script line, as a Lua error would.
 		int HandleBindingException(lua_State* lua, sol::optional<const std::exception&>, sol::string_view what)
 		{
-			luaL_where(lua, 1);
+			PushCallerLocation(lua);
 			lua_pushlstring(lua, what.data(), what.size());
 			lua_concat(lua, 2);
 			return 1;
@@ -887,8 +891,8 @@ end
 				{
 					ThrowScriptError("require: the engine library has no module '{}'", name);
 				}
-				chunkName = std::format("@Gambit/Lua/{}.lua", name.substr(7));
-				std::ranges::replace(chunkName.begin() + 12, chunkName.end() - 4, '.', '/');
+				chunkName = std::format("{}{}.lua", LibraryChunkPrefix, name.substr(7));
+				std::ranges::replace(chunkName.begin() + LibraryChunkPrefix.size(), chunkName.end() - 4, '.', '/');
 				source = std::string(module->Text);
 			}
 			else
@@ -920,6 +924,50 @@ end
 			lua_pushvalue(lua, -1);
 			SetLoaded(lua, name);
 			return sol::stack::pop<sol::object>(lua);
+		}
+	}
+
+	namespace
+	{
+		// Fail(message): raises an error at the script line that called the library, however many of the library's
+		// functions are between them.
+		int FailForLibrary(lua_State* lua)
+		{
+			luaL_checkstring(lua, 1);
+			lua_settop(lua, 1);
+			PushCallerLocation(lua);
+			lua_insert(lua, 1);
+			lua_concat(lua, 2);
+			return lua_error(lua);
+		}
+
+		// MissingMember(type): the `__index` that raises an error for a member that the documented type does not have.
+		int MissingMemberForLibrary(lua_State* lua)
+		{
+			Bindings::PushMissingMemberIndex(lua, *GetState(lua).Specification.Api, luaL_checkstring(lua, 1));
+			return 1;
+		}
+
+		// IsComponent(value): whether it is a component or a struct of an entity, which has fields.
+		int IsComponentForLibrary(lua_State* lua)
+		{
+			const std::string type = GetLuaTypeName(lua, 1);
+			lua_pushboolean(lua, type == "a ComponentProxy" || type == "a StructProxy");
+			return 1;
+		}
+
+		constexpr std::string_view LibrarySupportModule = "Gambit.Support";
+
+		// Pushes what the engine's Lua library uses of the engine.
+		void PushLibrarySupport(ScriptEngineState& state)
+		{
+			lua_createtable(state.Lua, 0, 3);
+			lua_pushcfunction(state.Lua, &IsComponentForLibrary);
+			lua_setfield(state.Lua, -2, "IsComponent");
+			lua_pushcfunction(state.Lua, &FailForLibrary);
+			lua_setfield(state.Lua, -2, "Fail");
+			lua_pushcfunction(state.Lua, &MissingMemberForLibrary);
+			lua_setfield(state.Lua, -2, "MissingMember");
 		}
 	}
 
@@ -985,6 +1033,21 @@ end
 			}
 		}
 		return {};
+	}
+
+	void PushCallerLocation(lua_State* state)
+	{
+		lua_Debug frame;
+		for (int level = 1; lua_getstack(state, level, &frame) != 0; ++level)
+		{
+			lua_getinfo(state, "Sl", &frame);
+			if (frame.currentline > 0 && !std::string_view(frame.source).starts_with(LibraryChunkPrefix))
+			{
+				lua_pushfstring(state, "%s:%d: ", frame.short_src, frame.currentline);
+				return;
+			}
+		}
+		lua_pushliteral(state, "");
 	}
 
 	Bindings::ScriptDeclarations& Bindings::GetDeclarations(ScriptEngine& engine)
@@ -1089,7 +1152,10 @@ end
 		}
 
 		// The engine library modules become globals named by their last part, but the one that the others use: it is
-		// loaded here too, first by its name, so that a failure to load it is not reported as one of theirs.
+		// loaded here too, first by its name, so that a failure to load it is not reported as one of theirs. What they
+		// need of the engine is a module that is gone when scripts load.
+		PushLibrarySupport(state);
+		SetLoaded(state.Lua, LibrarySupportModule);
 		for (const EmbeddedTextFile& module : GetEngineLuaLibrary())
 		{
 			lua_State* lua = state.Lua;
@@ -1109,6 +1175,9 @@ end
 			}
 			lua_setglobal(lua, std::string(global).c_str());
 		}
+		lua_pushnil(state.Lua);
+		SetLoaded(state.Lua, LibrarySupportModule);
+		context.GuardTables(*state.Specification.Api);
 		if (Result<void> closed = CloseSandbox(state); !closed)
 		{
 			return closed.GetError();

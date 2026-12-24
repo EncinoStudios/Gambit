@@ -246,6 +246,7 @@ namespace Gambit
 			}
 			std::ranges::sort(added, {}, [](const auto& entry) { return std::string_view(entry.first->GetName()); });
 
+			const RandomState random = world.GetRandom().GetState();
 			const Entity entity = world.CreateEntity(name);
 			try
 			{
@@ -260,7 +261,9 @@ namespace Gambit
 			}
 			catch (...)
 			{
-				world.DestroyEntity(entity); // a bad component spawns nothing
+				// A bad component spawns nothing: the world is as it was, the generator that made the UUID included.
+				world.DestroyEntity(entity);
+				GB_CORE_VERIFY(world.GetRandom().SetState(random), "the state of the generator is valid");
 				throw;
 			}
 			return MakeEntityObject(lua, engine, entity.GetUUID());

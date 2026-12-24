@@ -4,6 +4,7 @@
 #include "Gambit/ECS/World.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/InputArguments.h"
+#include "Gambit/Scripting/Bindings/MissingMembers.h"
 #include "Gambit/Scripting/Bindings/TestContext.h"
 
 #include <cmath>
@@ -241,8 +242,12 @@ namespace Gambit
 			{
 				if (lua_getmetatable(lua, table) != 0)
 				{
+					const bool plain = Bindings::IsMemberGuard(lua, -1);
 					lua_pop(lua, 1);
-					return false;
+					if (!plain)
+					{
+						return false;
+					}
 				}
 			}
 			size_t count = 0;

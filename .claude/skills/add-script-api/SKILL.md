@@ -23,7 +23,13 @@ Background: `docs/guides/Scripting.md`, D-041, D-060 to D-062, D-064, D-091, D-1
   a new type name has to be added to `ParseAlternative` there. `ArgumentTypeTests.cpp` walks the whole registry and
   fails for a wrong signature or an unknown type. A function whose own message says more than the signature can
   (`World:Spawn`) sets `.OwnArgumentMessages = true` on the entry that `Document` returns. Functions written in Lua
-  check with `Arguments.Check` (`Gambit/Lua/Arguments.lua`).
+  check with `Arguments.Check` and raise with `Arguments.Fail` (`Gambit/Lua/Arguments.lua`), which name the script's line.
+- Reading a member that a type or a table does not have raises an error (D-137): `Finish` and `GuardTables` do that from
+  the documented names and suggest the closest one. A function that returns a table with
+  documented keys (`RayHit`) makes it with `MakeResultTable`; a type with a `__index` of its own raises for unknown
+  names itself.
+- What a script may pass must not depend on the build configuration (D-138): check it with an error, never with an assert.
+- A call that fails must leave the world as it was: check everything first, or undo it (`World:Spawn`).
 
 Rules that keep scripts safe (each has bitten us):
 

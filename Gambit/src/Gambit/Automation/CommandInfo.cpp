@@ -2,6 +2,7 @@
 
 #include "Gambit/Automation/CommandInfo.h"
 
+#include "Gambit/Core/ClosestNames.h"
 #include "Gambit/Serialization/FieldSerializer.h"
 
 #include <cctype>
@@ -268,27 +269,6 @@ namespace Gambit
 			}
 			return nullptr;
 		}
-
-		size_t EditDistance(std::string_view a, std::string_view b)
-		{
-			std::vector<size_t> previous(b.size() + 1);
-			std::vector<size_t> current(b.size() + 1);
-			for (size_t j = 0; j <= b.size(); ++j)
-			{
-				previous[j] = j;
-			}
-			for (size_t i = 1; i <= a.size(); ++i)
-			{
-				current[0] = i;
-				for (size_t j = 1; j <= b.size(); ++j)
-				{
-					const size_t substitution = previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1);
-					current[j] = std::min({ previous[j] + 1, current[j - 1] + 1, substitution });
-				}
-				std::swap(previous, current);
-			}
-			return previous[b.size()];
-		}
 	}
 
 	std::string_view ToString(ArgumentType type) noexcept
@@ -402,30 +382,6 @@ namespace Gambit
 	{
 		return name == "project" || name == "scene" || name == "json" || name == "args" || name == "dryRun"
 			|| name == "help" || name == "keepGoing";
-	}
-
-	std::vector<std::string>
-	FindClosestNames(std::string_view text, const std::vector<std::string>& candidates, size_t limit)
-	{
-		const size_t threshold = std::max<size_t>(2, text.size() / 3);
-		std::vector<std::pair<size_t, std::string>> scored;
-		for (const std::string& candidate : candidates)
-		{
-			const size_t distance = EditDistance(text, candidate);
-			// A name that merely extends or abbreviates the text is also a good guess.
-			const bool related = !text.empty() && (candidate.starts_with(text) || text.starts_with(candidate));
-			if (distance <= threshold || related)
-			{
-				scored.emplace_back(related ? std::min<size_t>(distance, 1) : distance, candidate);
-			}
-		}
-		std::ranges::stable_sort(scored, {}, &std::pair<size_t, std::string>::first);
-		std::vector<std::string> names;
-		for (size_t index = 0; index < scored.size() && index < limit; ++index)
-		{
-			names.push_back(std::move(scored[index].second));
-		}
-		return names;
 	}
 
 	const ArgumentInfo* CommandInfo::FindArgument(std::string_view name) const noexcept

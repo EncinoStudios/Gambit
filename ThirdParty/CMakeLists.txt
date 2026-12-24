@@ -198,23 +198,16 @@ add_library(lua::lua ALIAS gb_lua)
 
 # sol2 v3.5 (header-only) on top of gb_lua, which is C++ (SOL_USING_CXX_LUA: the Lua headers without extern "C", and no
 # catch-all in its trampolines, which would swallow Lua's own exception). sol2 catches std::exception where Lua calls
-# into C++ and turns it into a Lua error (D-041). Debug and Release check everything (SOL_ALL_SAFETIES_ON). Dist
-# keeps the checks that stop a bad script from crashing the player (argument and userdata types, references, proxies)
-# and drops the expensive debugging ones (stack and number precision checks). sol2 never prints: the engine reports
-# script errors itself.
+# into C++ and turns it into a Lua error (D-041). Every configuration checks everything (SOL_ALL_SAFETIES_ON): what a
+# script may pass must not depend on the configuration (D-138). sol2 never prints: the engine reports script errors
+# itself.
 gambit_header_only_library(gb_sol2 sol2::sol2 sol2 include include/sol/sol.hpp)
 target_link_libraries(gb_sol2 INTERFACE gb_lua)
 target_compile_definitions(gb_sol2 INTERFACE
     SOL_LUA_VERSION=504
     SOL_USING_CXX_LUA=1
     SOL_PRINT_ERRORS=0
-    $<$<NOT:$<CONFIG:Dist>>:SOL_ALL_SAFETIES_ON=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_USERTYPE=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_REFERENCES=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_FUNCTION_CALLS=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_FUNCTION_OBJECTS=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_GETTER=1>
-    $<$<CONFIG:Dist>:SOL_SAFE_PROXIES=1>)
+    SOL_ALL_SAFETIES_ON=1)
 
 # Jolt Physics v5.6 (D-040), the library part only: no samples, compute shaders, object streams, profiler or debug
 # renderer (the engine draws its own collider outlines). Every define and instruction set flag is PUBLIC: a file that

@@ -223,7 +223,7 @@ namespace Gambit
 
 		sol::table MakeHit(sol::state_view lua, ScriptEngine& engine, const RayHit& hit)
 		{
-			sol::table result = lua.create_table(0, 5);
+			sol::table result = MakeResultTable(lua, "RayHit", 5);
 			result["Entity"] = MakeEntityObject(lua, engine, hit.Entity);
 			result["Point"] = ScriptVec3(hit.Point);
 			result["Normal"] = ScriptVec3(hit.Normal);

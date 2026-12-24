@@ -1,10 +1,12 @@
 #include "gbpch.h"
 
+#include "Gambit/Core/ClosestNames.h"
 #include "Gambit/Input/InputState.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/BindingSupport.h"
 #include "Gambit/Scripting/Bindings/CoreBindings.h"
 #include "Gambit/Scripting/Bindings/InputArguments.h"
+#include "Gambit/Scripting/Bindings/MissingMembers.h"
 
 // Input (D-012, D-041): Lua reads the InputFrame of the current tick through the engine's InputState, never a device,
 // so recorded input replays the same way. Action names come from the project's input mapping; a name it does not have
@@ -47,6 +49,9 @@ namespace Gambit
 			return ScriptVec2{ glm::vec2(static_cast<float>(x) * Scale, static_cast<float>(y) * Scale) };
 		}
 
+		// The work of looking for a close name (CountScriptWork).
+		constexpr uint64_t UnknownNameWork = 3000;
+
 		// A table of named constants that cannot be changed and raises for a name it does not have.
 		template<typename E>
 		void BindConstants(ScriptBindingContext& context, const char* name, int64_t first, E count)
@@ -58,13 +63,26 @@ namespace Gambit
 				values[std::string(ToString(static_cast<E>(code)))] = code;
 			}
 			sol::table metatable = lua.create_table();
-			metatable[sol::meta_function::index] = [name, values](const sol::table&, sol::stack_object key) {
+			metatable[sol::meta_function::index] = [engine = &context.GetEngine(), name, values, first,
+			                                        count](const sol::table&, sol::stack_object key) {
 				const sol::object value = values.raw_get<sol::object>(key);
 				if (!value.valid())
 				{
+					if (key.get_type() != sol::type::string)
+					{
+						ThrowScriptError("{}: its constants are named by strings", name);
+					}
+					CountScriptWork(*engine, UnknownNameWork);
+					std::vector<std::string> names;
+					for (int64_t code = first; code < static_cast<int64_t>(count); ++code)
+					{
+						names.emplace_back(ToString(static_cast<E>(code)));
+					}
+					const std::string text = Bindings::ShortenKey(key.as<std::string_view>());
+					const std::vector<std::string> close = FindClosestNames(text, names, 1);
 					ThrowScriptError(
-						"{} has no constant '{}'", name,
-						key.get_type() == sol::type::string ? key.as<std::string>() : std::string("?"));
+						"{} has no constant '{}'{}", name, text,
+						close.empty() ? std::string() : std::format(" (did you mean '{}'?)", close.front()));
 				}
 				return value;
 			};

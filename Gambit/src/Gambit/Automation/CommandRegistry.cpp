@@ -3,6 +3,7 @@
 #include "Gambit/Automation/CommandRegistry.h"
 
 #include "Gambit/Automation/EditorContext.h"
+#include "Gambit/Core/ClosestNames.h"
 
 namespace Gambit
 {

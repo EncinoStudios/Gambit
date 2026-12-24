@@ -207,7 +207,7 @@ TEST_CASE("Automation: command descriptions are validated")
 	CHECK(invalid(twice) == "command 'a.b': argument 'x' is declared twice");
 }
 
-TEST_CASE("Automation: flags have names and similar names are suggested")
+TEST_CASE("Automation: flags have names")
 {
 	CHECK(GetFlagNames(CommandFlags::None).empty());
 	CHECK(
@@ -217,11 +217,6 @@ TEST_CASE("Automation: flags have names and similar names are suggested")
 	CHECK_FALSE(HasFlag(CommandFlags::Mutating, CommandFlags::EditorOnly));
 	CHECK_FALSE(HasFlag(CommandFlags::Mutating, CommandFlags::None));
 
-	const std::vector<std::string> names{ "entity.create", "entity.destroy", "component.set", "undo" };
-	CHECK(FindClosestNames("entity.creat", names, 3).front() == "entity.create");
-	CHECK(FindClosestNames("componnet.set", names, 1) == std::vector<std::string>{ "component.set" });
-	CHECK(FindClosestNames("zzzzzzzz", names).empty());
-	CHECK(FindClosestNames("", names).empty());
 	CHECK(ToString(ArgumentType::Integer) == "integer");
 	CHECK(ToString(ArgumentType::Any) == "any");
 }

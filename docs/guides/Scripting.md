@@ -116,6 +116,20 @@ Entity.Name must be a string, got a number
 Numeric strings are not numbers for the functions of the engine, but Lua's own `math.random` takes them; a parameter
 documented as `integer` may refuse a float even when it is whole.
 
+Reading or calling a member that a type or a table of the engine does not have is an error too, not `nil` (D-137):
+
+```
+Entity has no member 'IsVald' (did you mean 'IsValid'?)
+Entity has no member 'Transform' (a component is read with entity:Get("Transform"))
+RayHit has no member 'Position'
+Key has no constant 'Spcae' (did you mean 'Space'?)
+```
+
+This holds for objects (`entity`, `world`, `t`, a `Vec3`, what `Physics.Raycast` returns), for types (`Vec3.Lerp`) and for
+the tables `Physics`, `Math`, `Input`, `StateMachine` and so on. To ask whether something is there, use what says so:
+`entity:Has(name)`, or `rawget(Physics, name)` for the tables. The tables of a script and Lua's own library behave as
+in plain Lua. All of these errors are the same in every build configuration (D-138).
+
 ## Testing
 
 `Test(name, definition)` declares a test, next to the code it tests or in a file below `Tests/` (loaded only by the test

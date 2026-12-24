@@ -1,18 +1,14 @@
-#include "Scripting/ScriptTestSupport.h"
+#include "Scripting/ApiTestSupport.h"
 #include "TestSupport.h"
 
-#include "Gambit/Core/TimeStep.h"
-#include "Gambit/ECS/Systems/TransformSystem.h"
-#include "Gambit/Physics/PhysicsSystem.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/ApiSignature.h"
 #include "Gambit/Scripting/Bindings/ArgumentTypes.h"
-#include "Gambit/Scripting/Bindings/TestContext.h"
-#include "Gambit/Scripting/LuaBindings.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <string>
 #include <string_view>
@@ -102,13 +98,25 @@ namespace
 		return {};
 	}
 
-	// Values of different types; the last one is an object that no function takes beside one of its own type.
-	constexpr std::array<std::pair<std::string_view, std::string_view>, 5> Wrong = { {
+	// A value of every kind, by the names that signatures use.
+	constexpr std::array<std::pair<std::string_view, std::string_view>, 17> Wrong = { {
 		{ "boolean", "true" },
 		{ "string", "'wrong'" },
 		{ "number", "7.5" },
+		{ "integer", "3" },
+		{ "table", "{ 1, 2, 3 }" },
+		{ "function", "print" },
+		{ "thread", "coroutine.create(print)" },
 		{ "Mat4", "Mat4()" },
 		{ "Vec2", "Vec2()" },
+		{ "Vec3", "Vec3()" },
+		{ "Quat", "Quat()" },
+		{ "Color", "Color()" },
+		{ "Entity", "entity" },
+		{ "World", "world" },
+		{ "Random", "world.Random" },
+		{ "ComponentProxy", "proxy" },
+		{ "Vec4", "Vec4()" },
 	} };
 
 	// Whether a parameter of this type takes a value of the type `given` (a name of Wrong).
@@ -121,90 +129,19 @@ namespace
 				member.remove_suffix(1);
 			}
 			const bool text = member == "string" || member == "ComponentName" || member.starts_with('"');
-			if (member == "any" || member == given || (given == "string" && text))
+			const bool table = Sample(member).starts_with('{');
+			const bool function = member == "function" || member.starts_with("fun(");
+			const bool constant = member == "Key" || member == "MouseButton" || member.starts_with("Gamepad");
+			const bool component = member == "Component" && (given == "table" || given == "ComponentProxy");
+			if (member == "any" || member == given || component || (given == "string" && text)
+			    || (given == "integer" && (member == "number" || constant)) || (given == "table" && table)
+			    || (given == "function" && function))
 			{
 				return true;
 			}
-#ifdef GB_DIST
-			// The binding library checks the precision of numbers in Debug and Release only: a float passes for an
-			// integer in Dist, as it did before.
-			if (member == "integer" && given == "number")
-			{
-				return true;
-			}
-#endif
 		}
 		return false;
 	}
-
-	// The errors of every call: the engine's words only.
-	void CheckWords(const std::string& message)
-	{
-		for (const std::string_view word : { "userdata", "stack index", "std::", "Gambit::", "bad argument into" })
-		{
-			CHECK_MESSAGE(!Contains(message, word), message);
-		}
-		// "sol", "sol:" and "sol.Gambit", but not "absolute".
-		for (size_t found = message.find("sol"); found != std::string::npos; found = message.find("sol", found + 1))
-		{
-			const auto letter = [&](size_t index) {
-				return index < message.size() && std::isalpha(static_cast<unsigned char>(message[index])) != 0;
-			};
-			CHECK_MESSAGE((letter(found + 3) || (found > 0 && letter(found - 1))), message);
-		}
-	}
-
-	struct Api
-	{
-		ApiRegistry Registry;
-		ScriptFixture Fixture;
-		Ref<Bindings::TestRun> Run;
-
-		Api()
-		{
-			RegisterEngineScriptApi(Registry);
-			Registry.RegisterBinder("Test", [this](ScriptBindingContext& context) {
-				context.GetLua().set_function("MakeTestContext", [this](sol::this_state state) {
-					Bindings::TestRunSettings settings;
-					settings.Timeout = 3;
-					settings.Step = TimeStep(1.0f / 60.0f);
-					settings.MaxWork = 1'000'000'000;
-					Run = CreateRef<Bindings::TestRun>(*Fixture.Engine, *Fixture.Scene, settings);
-					Bindings::PushTestContext(state, Run);
-					return sol::stack::pop<sol::object>(state);
-				});
-			});
-			REQUIRE(Fixture.Scene->GetScheduler().AddSystem(CreateScope<TransformSystem>()));
-			REQUIRE(AttachPhysics(*Fixture.Scene, {}));
-			ScriptEngineSpecification specification = Fixture.MakeSpecification();
-			specification.Api = &Registry;
-			Fixture.Create(std::move(specification)).FinishLoading();
-		}
-
-		// The error of a statement that runs with the objects of the API at hand; empty when it succeeds. The
-		// statement is on the line 12 of the chunk.
-		std::string Error(std::string_view statement)
-		{
-			const Result<ScriptValue> value = Fixture.Engine->Evaluate(std::format(
-				R"lua(
-local world = ...
-local entity = world:Spawn("Probe", {{ Transform = {{}} }})
-local objects = {{
-	Vec2 = Vec2(), Vec3 = Vec3(), Vec4 = Vec4(), Quat = Quat(), Color = Color(), Mat4 = Mat4(), World = world,
-	Random = world.Random, Entity = entity, Component = entity:Get("Transform"), TestContext = MakeTestContext(),
-	StateMachine = StateMachine.New({{ Field = "Name", Initial = "A", States = {{ A = {{}} }} }}),
-}}
-objects.Component = {{ Name = "" }}
-
-
-{}
-local after = true)lua",
-				statement));
-			std::string error = value ? std::string() : value.GetError().Message;
-			CheckWords(error);
-			return error;
-		}
-	};
 
 	bool IsCallable(const ApiEntry& entry)
 	{
@@ -296,7 +233,7 @@ TEST_CASE("Scripting: the types of every signature are ones that error messages 
 
 TEST_CASE("Scripting: every function reports arguments of a wrong type and missing ones in its own words")
 {
-	Api api;
+	ApiFixture api;
 	const ScopedLogCapture capture;
 	size_t calls = 0;
 	for (const ApiEntry* entry : api.Registry.GetEntries())
@@ -329,7 +266,8 @@ TEST_CASE("Scripting: every function reports arguments of a wrong type and missi
 				for (const auto& [type, value] : Wrong)
 				{
 					// The names of `load` are read as Lua reads them, which takes a number for a string.
-					const bool converted = entry->Name == "load" && type == "number" && position > 0;
+					const bool converted =
+						entry->Name == "load" && (type == "number" || type == "integer") && position > 0;
 					if (takenSomewhere(type) || converted)
 					{
 						continue;
@@ -390,12 +328,12 @@ TEST_CASE("Scripting: every function reports arguments of a wrong type and missi
 			}
 		}
 	}
-	CHECK(calls > 600);
+	CHECK(calls > 3000);
 }
 
 TEST_CASE("Scripting: properties and operators report values of a wrong type in their own words")
 {
-	Api api;
+	ApiFixture api;
 	size_t properties = 0;
 	size_t operators = 0;
 	for (const ApiEntry* entry : api.Registry.GetEntries())
@@ -480,6 +418,85 @@ TEST_CASE("Scripting: properties and operators report values of a wrong type in 
 	CHECK(operators > 14);
 }
 
+TEST_CASE("Scripting: a call that fails late leaves the world as it was")
+{
+	ApiFixture api; // Error compares the world before and after
+	for (const char* statement :
+	     { "world:Spawn('A', { Transform = { Translation = 5 } })", "world:Spawn('A', { Transform = {}, Tag = 5 })",
+	       "world:Spawn('A', { Transform = {}, Camera = { Nonsense = 1 } })", "world:Spawn({ Banana = {} })",
+	       "entity:Add('Camera', { Nonsense = 1 })", "proxy.Translation = 5", "proxy.Nonsense = 5",
+	       "entity:SetParent(entity)", "world:Emit('E', { print })", "world:Instantiate('Assets/None.gprefab')",
+	       "world.Random:Int(5, 1)", "world.Random:Float(5, 1)", "Physics.SetVelocity(entity, Vec3(0 / 0, 0, 0))" })
+	{
+		const std::string error = api.Error(statement);
+		INFO(statement, " -> ", error);
+		CHECK(Contains(error, ":12:"));
+	}
+}
+
+TEST_CASE("Scripting: an error out of a callback is the callback's, wherever it is caught")
+{
+	ScriptFixture fixture;
+	fixture.Start("");
+	// Each callback runs inside a function of the engine and makes a mistake with another one, or raises on its own.
+	const auto check = [&](std::string_view around, std::string_view mistake, std::string_view expected) {
+		std::string code(around);
+		code.replace(code.find("MISTAKE"), 7, mistake);
+		const std::string error =
+			fixture.EvalError("local world = ...\nworld:Spawn('A', { Transform = {}, Tag = {} })\n" + code);
+		INFO(code);
+		CHECK_MESSAGE(Contains(error, std::format("(evaluate):4: {}", expected)), error);
+	};
+	for (const char* around :
+	     { "for e in world:Query('Transform') do\nMISTAKE end",
+	       "local m = StateMachine.New({ Field = 'S', Initial = 'A', States = { A = { Update = function()\nMISTAKE end "
+	       "} } "
+	       "}) m:Update(1, { S = '' }, 0)",
+	       "local m = StateMachine.New({ Field = 'S', Initial = 'A', States = { A = { Enter = function()\nMISTAKE end "
+	       "} } "
+	       "}) m:Update(1, { S = '' }, 0)",
+	       "for _ in SortedPairs({ b = 1, a = 2 }, function()\nMISTAKE end) do end",
+	       "local ok, message = pcall(function()\nMISTAKE end) error(message, 0)",
+	       "local _, message = coroutine.resume(coroutine.create(function()\nMISTAKE end)) error(message, 0)",
+	       "coroutine.wrap(function()\nMISTAKE end)()",
+	       "for e in world:Query('Transform') do pcall(e.Get, e)\nMISTAKE end",
+	       "table.sort({ 2, 1 }, function()\nMISTAKE end)", "string.gsub('x', 'x', function()\nMISTAKE end)" })
+	{
+		check(around, "Vec3():Dot(1)", "Vec3:Dot: argument 1 ('other') must be a Vec3, got a number");
+		check(around, "return Vec3().Nonsense", "Vec3 has no member 'Nonsense'");
+		check(around, "world:Spawn({ Banana = {} })", "there is no component type 'Banana'");
+		check(around, "error('mine')", "mine");
+	}
+}
+
+TEST_CASE("Scripting: calls that fail leave nothing behind")
+{
+	ScriptFixture fixture;
+	ScriptEngine& engine = fixture.Start("");
+	const auto run = [&] {
+		fixture.Eval(R"lua(
+local world = ...
+local entity, vector, pcall = world:Find("A") or world:Spawn("A"), Vec3(), pcall
+for _ = 1, 300 do
+	pcall(vector.Dot, vector, 1)
+	pcall(function() return vector.Nonsense end)
+	pcall(function() return entity.Nonsense end)
+	pcall(function() return Key.Nonsense end)
+	pcall(function() return vector + 1 end)
+	pcall(function() vector.x = "a" end)
+	pcall(world.Spawn, world, { Transform = { Translation = 5 } })
+	pcall(StateMachine.New, 5)
+end)lua");
+		lua_gc(engine.GetLuaState(), LUA_GCCOLLECT);
+		return engine.GetMemoryUsage();
+	};
+	run(); // the first errors make their metatables and grow the stack
+	const size_t before = run();
+	const uint64_t hash = fixture.Scene->ComputeStateHash();
+	CHECK(run() <= before);
+	CHECK(fixture.Scene->ComputeStateHash() == hash);
+}
+
 TEST_CASE("Scripting: argument errors read as the documentation does")
 {
 	ScriptFixture fixture;
@@ -508,11 +525,9 @@ TEST_CASE("Scripting: argument errors read as the documentation does")
 	check(
 		"return Input.IsKeyDown('a')",
 		"Input.IsKeyDown: argument 1 ('key') must be a Key constant (Key.<name>), got a string");
-	// What a function converts stays: integer parameters of the binding library take no float, not even a whole one
-	// (except in Dist, without its precision checks), and Lua's own math functions take numeric strings.
-#ifndef GB_DIST
+	// What a function converts stays: integer parameters of the binding library take no float, not even a whole one,
+	// and Lua's own math functions take numeric strings.
 	check("return Mat4():Get(2.0, 1)", "Mat4:Get: argument 1 ('row') must be an integer, got the float 2.0");
-#endif
 	CHECK_NOTHROW(static_cast<void>(fixture.Eval("return math.random('3')")));
 	check("return math.random('a')", "math.random: argument 1 ('m') must be an integer, got a string");
 	// Messages that say more stay.

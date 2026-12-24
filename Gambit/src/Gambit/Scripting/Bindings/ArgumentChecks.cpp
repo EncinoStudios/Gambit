@@ -3,9 +3,11 @@
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/ApiSignature.h"
 #include "Gambit/Scripting/Bindings/ArgumentTypes.h"
+#include "Gambit/Scripting/Bindings/MissingMembers.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 
 // The functions here run in place of C functions that sol2 (or the engine) made, whose data are their upvalues. They
@@ -45,8 +47,16 @@ namespace Gambit
 			return lua_getstack(lua, 0, &running) != 0 && running.i_ci == frame.i_ci;
 		}
 
-		// Pushes the message of D-133 when the arguments of the failed call are wrong, with the location of the call as
-		// luaL_error gives it.
+		// Raises the error message on top of the stack at the line of the script that called.
+		int RaiseAtCaller(lua_State* lua)
+		{
+			PushCallerLocation(lua);
+			lua_insert(lua, -2);
+			lua_concat(lua, 2);
+			return lua_error(lua);
+		}
+
+		// Pushes the message of D-133 when the arguments of the failed call are wrong.
 		bool PushArgumentError(lua_State* lua, const CheckedFunction& checked, int given)
 		{
 			const std::string_view original =
@@ -69,9 +79,7 @@ namespace Gambit
 			{
 				return false;
 			}
-			luaL_where(lua, 1);
 			lua_pushlstring(lua, message->data(), message->size());
-			lua_concat(lua, 2);
 			return true;
 		}
 
@@ -87,9 +95,10 @@ namespace Gambit
 			}
 			if (checked.Count >= 0 && given > checked.Count + checked.Objects)
 			{
-				return luaL_error(
+				lua_pushfstring(
 					lua, "%s: takes at most %d argument%s, got %d", checked.Entry->Name.c_str(), checked.Count,
 					checked.Count == 1 ? "" : "s", given - checked.Objects);
+				return RaiseAtCaller(lua);
 			}
 			lua_Debug frame;
 			lua_getstack(lua, 0, &frame);
@@ -105,7 +114,7 @@ namespace Gambit
 					throw;
 				}
 			}
-			return lua_error(lua);
+			return RaiseAtCaller(lua);
 		}
 
 		// The same for the metamethod of an operator or an assignment. Those run no Lua, so that an error is their own,
@@ -126,24 +135,52 @@ namespace Gambit
 					throw;
 				}
 			}
-			return lua_error(lua);
+			return RaiseAtCaller(lua);
 		}
 
-		// `__index` of a type with properties. sol2's own function would make a new closure of the unchecked method; it
-		// still answers for everything that is not in the table of checked ones.
+		// The upvalue of a checked `__index`, like CheckedFunction.
+		struct CheckedIndex
+		{
+			lua_CFunction Function = nullptr;
+			const ApiRegistry* Api = nullptr;
+			const ApiEntry* Type = nullptr; // null: `Function` answers for every member itself
+			bool IsType = false;            // of the type (`Vec3.Lerp`), not of its objects
+		};
+
+		// `__index` of a type with properties. sol2's own function would make a new closure of the unchecked method,
+		// and answer nil for what is not there: it is asked for the values of properties only. The table before the
+		// last upvalue has the checked functions, `true` for the documented properties and `false` for what is
+		// undocumented.
 		template<int UpvalueCount>
 		int IndexChecked(lua_State* lua)
 		{
+			const auto& checked =
+				*static_cast<const CheckedIndex*>(lua_touserdata(lua, lua_upvalueindex(UpvalueCount + 2)));
+			int member = LUA_TNIL;
+			bool isProperty = false;
 			if (lua_type(lua, 2) == LUA_TSTRING)
 			{
 				lua_pushvalue(lua, 2);
-				if (lua_rawget(lua, lua_upvalueindex(UpvalueCount + 1)) != LUA_TNIL)
+				member = lua_rawget(lua, lua_upvalueindex(UpvalueCount + 1));
+				if (member == LUA_TFUNCTION)
 				{
 					return 1;
 				}
+				isProperty = lua_toboolean(lua, -1) != 0;
 				lua_pop(lua, 1);
 			}
-			return (*static_cast<const lua_CFunction*>(lua_touserdata(lua, lua_upvalueindex(UpvalueCount + 2))))(lua);
+			if (checked.Type == nullptr || (member != LUA_TNIL && !(isProperty && checked.IsType)))
+			{
+				return checked.Function(lua);
+			}
+			if (isProperty)
+			{
+				const char* type = checked.Type->Name.c_str();
+				lua_pushfstring(
+					lua, "%s.%s is a property of an object, not of the type %s", type, lua_tostring(lua, 2), type);
+				return RaiseAtCaller(lua);
+			}
+			return Bindings::RaiseMissingMember(lua, *checked.Api, checked.Type->Name, 2);
 		}
 
 		constexpr int MaxUpvalues = 6; // sol2 uses up to five
@@ -209,37 +246,94 @@ namespace Gambit
 			lua_pop(lua, 1);
 		}
 
-		// Puts the checked functions of the table at `functions` into the metatable on top of the stack.
-		void ReplaceMembers(lua_State* lua, int functions)
+		// Adds what the metatable on top of the stack has and nothing documents to the table at `members`: reading it
+		// is no miss. Not what sol2 would find there too, the metamethods and its own `new`. A property is a function
+		// there like a method: where a type has some, `false` says that sol2 must be asked.
+		void AddUndocumentedMembers(lua_State* lua, int members, bool hasProperties)
 		{
 			const int metatable = lua_gettop(lua);
 			lua_pushnil(lua);
-			while (lua_next(lua, functions) != 0)
+			while (lua_next(lua, metatable) != 0)
 			{
-				lua_pushvalue(lua, -2);
-				lua_insert(lua, -2);
-				lua_rawset(lua, metatable);
+				const std::string_view name =
+					lua_type(lua, -2) == LUA_TSTRING ? std::string_view(lua_tostring(lua, -2)) : std::string_view("__");
+				if (lua_isfunction(lua, -1) && !name.starts_with("__") && name != "new")
+				{
+					lua_pushvalue(lua, -2);
+					if (lua_rawget(lua, members) == LUA_TNIL)
+					{
+						lua_pushvalue(lua, -3);
+						if (hasProperties)
+						{
+							lua_pushboolean(lua, 0);
+						}
+						else
+						{
+							lua_pushvalue(lua, -3);
+						}
+						lua_rawset(lua, members);
+					}
+					lua_pop(lua, 1);
+				}
+				lua_pop(lua, 1);
 			}
 		}
 
-		// Makes the `__index` of the metatable on top of the stack find the checked functions first.
-		void ReplaceIndex(lua_State* lua, int functions)
+		// Puts the checked functions of the table at `members` into the metatable on top of the stack.
+		void ReplaceMembers(lua_State* lua, int members)
+		{
+			const int metatable = lua_gettop(lua);
+			lua_pushnil(lua);
+			while (lua_next(lua, members) != 0)
+			{
+				if (lua_isfunction(lua, -1))
+				{
+					lua_pushvalue(lua, -2);
+					lua_insert(lua, -2);
+					lua_rawset(lua, metatable);
+				}
+				else
+				{
+					lua_pop(lua, 1);
+				}
+			}
+		}
+
+		// Makes the `__index` of the metatable on top of the stack find the checked functions of the table at `members`
+		// first and raise an error for what the type does not have (D-137).
+		void ReplaceIndex(lua_State* lua, int members, CheckedIndex checked)
 		{
 			const int metatable = lua_gettop(lua);
 			lua_pushliteral(lua, "__index");
 			lua_pushvalue(lua, -1);
-			if (lua_rawget(lua, metatable) == LUA_TFUNCTION && lua_iscfunction(lua, -1) != 0)
+			const int kind = lua_rawget(lua, metatable);
+			const int index = lua_gettop(lua);
+			if (kind == LUA_TFUNCTION && lua_iscfunction(lua, index) != 0)
 			{
-				const int index = lua_gettop(lua);
 				const size_t upvalues = PushUpvalues(lua, index);
-				lua_pushvalue(lua, functions);
-				*static_cast<lua_CFunction*>(lua_newuserdatauv(lua, sizeof(lua_CFunction), 0)) =
-					lua_tocfunction(lua, index);
+				lua_pushvalue(lua, members);
+				checked.Function = lua_tocfunction(lua, index);
+				new (lua_newuserdatauv(lua, sizeof(CheckedIndex), 0)) CheckedIndex(checked);
 				lua_pushcclosure(lua, Indexers[upvalues], static_cast<int>(upvalues) + 2);
 				lua_replace(lua, index);
 				lua_rawset(lua, metatable);
 			}
+			else if (kind == LUA_TTABLE && checked.Type != nullptr)
+			{
+				// A type without properties: Lua finds its functions in the table itself.
+				lua_pushvalue(lua, members);
+				Bindings::GuardMembers(lua, -1, *checked.Api, checked.Type->Name);
+				lua_replace(lua, index);
+				lua_rawset(lua, metatable);
+			}
 			lua_settop(lua, metatable);
+		}
+
+		// The names that belong to a type or a table: "Vec3.x" and "Vec3:Dot" to "Vec3"; empty for a global.
+		std::string_view OwnerOf(const ApiEntry& entry)
+		{
+			const size_t separator = entry.Name.find_first_of(".:");
+			return std::string_view(entry.Name).substr(0, separator == std::string::npos ? 0 : separator);
 		}
 
 		// The operators and assignments of the objects of a type, in the metatable on top of the stack.
@@ -263,24 +357,32 @@ namespace Gambit
 	{
 		lua_State* lua = m_Lua.lua_state();
 		const int top = lua_gettop(lua);
-		// The checked functions of each type.
+		// The members of each type: its checked functions, and `true` for its properties.
 		const int types = top + 1;
 		lua_newtable(lua);
 		std::vector<const ApiEntry*> constructors;
+		std::set<std::string_view> withProperties;
 		for (const ApiEntry* entry : api.GetEntries())
 		{
+			const std::string_view owner = OwnerOf(*entry);
+			const char* member = entry->Name.c_str() + (owner.empty() ? 0 : owner.size() + 1);
+			const auto type = std::ranges::find(m_Types, owner, &BoundType::Name);
 			if (entry->Kind == ApiEntryKind::Type && ParseApiSignature(*entry).Callable)
 			{
 				constructors.push_back(entry);
 			}
 			if (entry->Kind != ApiEntryKind::Function && entry->Kind != ApiEntryKind::Method)
 			{
+				if (type != m_Types.end())
+				{
+					withProperties.insert(owner);
+					luaL_getsubtable(lua, types, type->Name.c_str());
+					lua_pushboolean(lua, 1);
+					lua_setfield(lua, -2, member);
+					lua_settop(lua, types);
+				}
 				continue;
 			}
-			const size_t separator = entry->Name.find_first_of(".:");
-			const std::string owner = separator == std::string::npos ? std::string() : entry->Name.substr(0, separator);
-			const std::string member = entry->Name.substr(separator == std::string::npos ? 0 : separator + 1);
-			const auto type = std::ranges::find(m_Types, owner, &BoundType::Name);
 			if (type != m_Types.end())
 			{
 				lua_getfield(lua, LUA_REGISTRYINDEX, type->Metatables[0].c_str());
@@ -291,14 +393,14 @@ namespace Gambit
 			}
 			else
 			{
-				lua_getglobal(lua, owner.c_str());
+				lua_getglobal(lua, std::string(owner).c_str());
 			}
 			const int table = lua_gettop(lua);
 			// What is no C function belongs to the engine's Lua library, which checks its arguments itself, or is a
 			// type whose constructor is checked below.
 			if (lua_istable(lua, table))
 			{
-				lua_pushstring(lua, member.c_str());
+				lua_pushstring(lua, member);
 				if (lua_rawget(lua, table) == LUA_TFUNCTION && lua_iscfunction(lua, -1) != 0)
 				{
 					const std::optional<size_t> count = GetMaxArgumentCount(*entry);
@@ -308,16 +410,12 @@ namespace Gambit
 					                     .Entry = entry,
 					                     .Count = count ? static_cast<int>(*count) : -1,
 					                     .Objects = entry->Kind == ApiEntryKind::Method ? 1 : 0 });
-					if (type == m_Types.end())
+					if (type != m_Types.end())
 					{
-						lua_setfield(lua, table, member.c_str());
+						luaL_getsubtable(lua, types, type->Name.c_str());
+						lua_replace(lua, table);
 					}
-					else
-					{
-						luaL_getsubtable(lua, types, owner.c_str());
-						lua_insert(lua, -2);
-						lua_setfield(lua, -2, member.c_str());
-					}
+					lua_setfield(lua, table, member);
 				}
 			}
 			lua_settop(lua, types);
@@ -335,7 +433,7 @@ namespace Gambit
 		for (const BoundType& type : m_Types)
 		{
 			luaL_getsubtable(lua, types, type.Name.c_str());
-			const int functions = lua_gettop(lua);
+			const int members = lua_gettop(lua);
 			const ApiEntry* entry = api.Find(type.Name);
 			for (const std::string& metatable : type.Metatables)
 			{
@@ -344,19 +442,25 @@ namespace Gambit
 					// What Lua's own errors and tostring call a value of this type, instead of its C++ name.
 					lua_pushstring(lua, type.Name.c_str());
 					lua_setfield(lua, -2, "__name");
-					ReplaceMembers(lua, functions);
-					ReplaceIndex(lua, functions);
+					// sol2 looks members up with a function only where there are properties, or where the type brings
+					// its own `__index`.
+					const bool asks = lua_getfield(lua, -1, "__index") == LUA_TFUNCTION;
+					lua_pop(lua, 1);
+					const bool answersItself = asks && !withProperties.contains(type.Name);
+					AddUndocumentedMembers(lua, members, asks);
+					ReplaceMembers(lua, members);
+					ReplaceIndex(lua, members, CheckedIndex{ .Api = &api, .Type = answersItself ? nullptr : entry });
 					if (entry != nullptr)
 					{
 						CheckMetamethods(lua, api, *entry);
 					}
 				}
-				lua_settop(lua, functions);
+				lua_settop(lua, members);
 			}
 			// Vec3.Lerp: the global is an empty table that finds everything through its metatable.
 			if (lua_getglobal(lua, type.Name.c_str()) == LUA_TTABLE && lua_getmetatable(lua, -1) != 0)
 			{
-				ReplaceIndex(lua, functions);
+				ReplaceIndex(lua, members, CheckedIndex{ .Api = &api, .Type = entry, .IsType = true });
 			}
 			lua_settop(lua, types);
 		}
@@ -364,6 +468,31 @@ namespace Gambit
 		for (const std::function<void()>& function : m_WhenBound)
 		{
 			function();
+		}
+	}
+
+	void ScriptBindingContext::GuardTables(const ApiRegistry& api)
+	{
+		lua_State* lua = m_Lua.lua_state();
+		for (const ApiEntry* entry : api.GetEntries())
+		{
+			// A table of constants that raises for unknown names itself has a metatable.
+			if ((entry->Kind == ApiEntryKind::Table || entry->Kind == ApiEntryKind::Constant)
+			    && OwnerOf(*entry).empty())
+			{
+				if (lua_getglobal(lua, entry->Name.c_str()) == LUA_TTABLE)
+				{
+					if (lua_getmetatable(lua, -1) == 0)
+					{
+						Bindings::GuardMembers(lua, -1, api, entry->Name);
+					}
+					else
+					{
+						lua_pop(lua, 1);
+					}
+				}
+				lua_pop(lua, 1);
+			}
 		}
 	}
 }

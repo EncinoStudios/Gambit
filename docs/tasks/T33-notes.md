@@ -4,7 +4,6 @@
 - Checkpoint a) done: arguments are compared with the documented signature once a call has failed
   (`Scripting/Bindings/ArgumentTypes.cpp`, the wrappers in `ArgumentChecks.cpp`, `Gambit/Lua/Arguments.lua` for the
   engine's Lua library); `GambitTests/src/Scripting/ArgumentTypeTests.cpp` walks the whole registry.
-- Dist: without sol2's precision check, `Random:Int(7.5)` and the like are accepted as before; the tests allow it.
 - Checkpoint b) done: `docs/guides/Scripting.md` and the add-script-api skill; the `Scripting:`, `Physics:` and
   `Animation:` tests and the FeatureTest project under the address sanitizer (no error; the only leak reported is 112
   bytes inside the Vulkan driver); cost below.
@@ -27,8 +26,7 @@ pays one more C call, which it did not have before.
   "sol.Gambit::ScriptMathValue<...>".
 
 ## What the engine converts (kept as it was)
-- Integer parameters of the binding library (`Mat4:Get`, `Random:Int`, `Int()`) refuse whole floats such as `2.0` in
-  Debug and Release; Dist builds, without sol2's number precision check, take them.
+- Integer parameters of the binding library (`Mat4:Get`, `Random:Int`, `Int()`) refuse whole floats such as `2.0`.
 - Its string parameters take no numbers and its number parameters no numeric strings. Lua's own functions
   (`math.random`, `math.randomseed`, the optional names of `load`) convert between the two.
 

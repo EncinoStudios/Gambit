@@ -52,6 +52,5 @@ fresh renderers; no validation errors; all shaders compile on macOS and Windows 
 visible to a CI checkout (30 to 60 s before and after). Nothing in the engine letterboxes yet: noted in T17.
 
 ## Open
-- **Proposed, for a decision:** the reference can raise the threshold where depth shows no edge (`SMAA_PREDICATION`). That would spare
-  textures and text on surfaces, for one more input of the edge pass. Not done: it changes D-134 to D-136 and wants a look at real scenes.
+- Predication by depth (`SMAA_PREDICATION`) was proposed and decided against: D-143.
 - No figure from a real GPU.

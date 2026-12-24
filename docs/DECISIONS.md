@@ -807,13 +807,13 @@ come from it and the hash covers it, so it is made in every tick whether a camer
 clips stand still. What does not show is not computed: a layer of weight 0 only moves its time. Names of joints are
 looked up once per clip and skeleton. A game that has far more characters than it needs to simulate disables those entities.
 
-**D-133 Errors speak the language of the script (decided for T33; extends D-129).** An argument of a wrong type is reported
+**D-133 Errors speak the language of the script (T33; confirmed; extends D-129).** An argument of a wrong type is reported
 with the names a script author knows from the documentation: function, position, parameter, documented type, and what was
 given ("World:Destroy: argument 1 ('entity') must be an Entity, got a string"). C++ or sol2 type names never reach a script,
 an agent or a log. What is expected comes from the signature in the `ApiRegistry`, like the limits of D-129, so
 the documentation of an argument cannot be wrong without a test noticing. The normal call pays next to nothing.
 
-**D-134 Where anti-aliasing sits (decided for T32; extends D-121, D-058).** `Rendering.AntiAliasing` of the project is the default of every
+**D-134 Where anti-aliasing sits (T32; confirmed; extends D-121, D-058).** `Rendering.AntiAliasing` of the project is the default of every
 scene, `RenderSettings.AntiAliasing` replaces it (with the rest of the component), and a `RenderView` may override both, which
 is how pixel-perfect views (T17) and tests ask for `None`. The default is `SMAA`, in one quality (the reference's `High`): a second one is
 a setting nobody can judge. The pass runs between tonemapping and debug lines, so lines, UI and text stay as they are drawn. A pixel
@@ -831,13 +831,13 @@ which is not built and makes it large (about 65 MB checked out).
 are never anti-aliased. A target that is neither 8-bit RGBA/BGRA nor a float format is served through a 16-bit float
 intermediate, so there the pixels without edges are not bit for bit those of `None`.
 
-**D-137 A member that does not exist is an error (decided for the T33 review; extends D-129, D-133).** Lua answers `nil` for a typo, and the
+**D-137 A member that does not exist is an error (T33 review; confirmed; extends D-129, D-133).** Lua answers `nil` for a typo, and the
 script goes on: `if entity.IsVald then` is never true, `e.Transform` fails one step later as "attempt to index a nil value". Reading
 or calling a member that an engine type or an engine table (`Physics`, `Vec3`, `t`, `World`, ...) does not have raises an error that names
 type and member, the closest existing name when one is close, and for an entity that components are read with `Get`. Tables of
 scripts, component data given as tables and Lua's own library behave as Lua does. Only the miss costs time.
 
-**D-138 Scripts do not depend on the build configuration (decided for the T33 review).** What Debug refuses, Dist refuses, with the same message: a
+**D-138 Scripts do not depend on the build configuration (T33 review; confirmed).** What Debug refuses, Dist refuses, with the same message: a
 game tested in one configuration must not behave differently in the one it ships in, nor may a replay. Checks that Dist
 leaves out may only be checks of the engine itself (`GB_CORE_ASSERT`), never of what a script passes.
 
@@ -869,3 +869,9 @@ It does not handle collisions of the cloth with itself.
 `_CAPSULECOL` become colliders and are not drawn (`ImportColliders`, on: nobody uses these names by accident). Lights
 (`KHR_lights_punctual`) and cameras are imported on request (`ImportLights`, `ImportCameras`, off: exporters add the ones of the default
 scene). An imported camera is never the primary one.
+
+**D-143 SMAA without predication (T32 review).** SMAA halves the error at edges of geometry and softens textures with hard edges, which
+texture filtering has smoothed already (up to twice the error on a checkerboard of 5 pixels). The reference can raise its threshold where
+depth shows no edge, but it only doubles it: edges as hard as those of a checkerboard or of text pass it all the same, while
+soft shadow and highlight edges would lose their smoothing. So the filter stays as it is. Games full of printed surfaces draw them larger or
+switch the filter off per project, scene or view (D-134). Reopened only by a look at real scenes on a real GPU (T28, T31).

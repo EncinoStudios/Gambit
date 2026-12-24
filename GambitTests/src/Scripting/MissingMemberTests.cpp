@@ -131,6 +131,8 @@ TEST_CASE("Scripting: the error for a missing member helps")
 	check("return e.isvalid", "Entity has no member 'isvalid' (did you mean 'IsValid'?)");
 	check("return Vec3(1, 2, 3).X", "Vec3 has no member 'X' (did you mean 'x'?)");
 	check("return Vec3(1, 2, 3):Lenght()", "Vec3 has no member 'Lenght' (did you mean 'Length'?)");
+	// Every other letter is one change from "x": none is a guess.
+	check("return Vec3(1, 2, 3).w", "Vec3 has no member 'w'");
 	check("return world:FindEntity('A')", "World has no member 'FindEntity' (did you mean 'Find'?)");
 	check("return Math.Smoothstep(0, 1, 0.5)", "Math has no member 'Smoothstep' (did you mean 'SmoothStep'?)");
 	check("return Math.Banana", "Math has no member 'Banana'");

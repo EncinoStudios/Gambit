@@ -61,7 +61,8 @@ namespace Gambit
 			const size_t distance = EditDistance(wanted, name);
 			// A name that merely extends or abbreviates the text is also a good guess, but not a letter ("zero", "z").
 			const bool related = name.starts_with(wanted) || (name.size() > 2 && wanted.starts_with(name));
-			if (distance <= threshold || related)
+			// Any other letter is one change away from a single one ("w", "x"): only the other case of it is close.
+			if (text.size() == 1 ? distance == 0 : distance <= threshold || related)
 			{
 				scored.emplace_back(related ? std::min<size_t>(distance, 1) : distance, candidate);
 			}

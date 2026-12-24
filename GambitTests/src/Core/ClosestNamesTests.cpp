@@ -28,4 +28,6 @@ TEST_CASE("Core: a similar name may differ in case, and a short one hardly at al
 	CHECK(FindClosestNames("Step", names).empty()); // two letters from Skip
 	CHECK(FindClosestNames("xylophone", names).empty());
 	CHECK(FindClosestNames("X", names) == std::vector<std::string>{ "x" });
+	CHECK(FindClosestNames("w", names).empty());
+	CHECK(FindClosestNames("T", names).empty()); // "Tick" is no misspelling of one letter
 }

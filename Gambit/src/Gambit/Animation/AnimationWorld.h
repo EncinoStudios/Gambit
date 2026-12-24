@@ -84,6 +84,14 @@ namespace Gambit
 		void Reset() override;
 		[[nodiscard]] std::span<const std::string> GetProblems() const noexcept override { return m_Problems; }
 
+		// Notes that the IK of `animator` found its target entity `target`; TargetSeen tells apart one that went away
+		// (play does that) from one that never existed (a problem).
+		void SeeTarget(UUID animator, UUID target) { m_SeenTargets.emplace(animator, target); }
+		[[nodiscard]] bool TargetSeen(UUID animator, UUID target) const
+		{
+			return m_SeenTargets.contains({ animator, target });
+		}
+
 		// Records a problem once (the first 100).
 		void Report(std::string problem);
 
@@ -118,5 +126,6 @@ namespace Gambit
 		std::vector<std::string> m_Problems;
 		std::set<std::string, std::less<>> m_Reported;
 		std::map<std::pair<UUID, UUID>, BoundJoints> m_Bindings; // by clip and skeleton
+		std::set<std::pair<UUID, UUID>> m_SeenTargets;           // by animator and target entity
 	};
 }

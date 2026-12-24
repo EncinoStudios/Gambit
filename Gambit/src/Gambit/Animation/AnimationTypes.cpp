@@ -67,6 +67,48 @@ namespace Gambit
 			.Field("Rotation", &BoneAttachmentComponent::Rotation)
 			.Field("Scale", &BoneAttachmentComponent::Scale);
 
+		registry.RegisterStruct<IKTarget>("IKTarget")
+			.Field("Entity", &IKTarget::Entity, Attr::Tooltip{ "Empty: Position and Rotation are in the world" })
+			.Field("Position", &IKTarget::Position)
+			.Field("Rotation", &IKTarget::Rotation);
+		registry.RegisterStruct<LookAtJoint>("LookAtJoint")
+			.Field("Joint", &LookAtJoint::Joint)
+			.Field("Share", &LookAtJoint::Share, Attr::Range{ 0.0, 1000.0 });
+		registry.RegisterStruct<LookAtAim>("LookAtAim")
+			.Field("Joints", &LookAtAim::Joints)
+			.Field("Target", &LookAtAim::Target)
+			.Field("Forward", &LookAtAim::Forward)
+			.Field("Up", &LookAtAim::Up)
+			.Field("MaxAngle", &LookAtAim::MaxAngle, Attr::Range{ 0.0, 180.0 }, Attr::Tooltip{ "Degrees" })
+			.Field("Weight", &LookAtAim::Weight, Attr::Range{ 0.0, 1.0 });
+		registry.RegisterStruct<IKChainLimit>("IKChainLimit")
+			.Field("Joint", &IKChainLimit::Joint)
+			.Field("ConeAngle", &IKChainLimit::ConeAngle, Attr::Range{ 0.0, 180.0 }, Attr::Tooltip{ "Degrees" })
+			.Field("HingeAxis", &IKChainLimit::HingeAxis, Attr::Tooltip{ "Zero: no hinge" })
+			.Field("MinAngle", &IKChainLimit::MinAngle, Attr::Range{ -180.0, 180.0 })
+			.Field("MaxAngle", &IKChainLimit::MaxAngle, Attr::Range{ -180.0, 180.0 });
+		registry.RegisterStruct<IKChainGoal>("IKChainGoal")
+			.Field("Root", &IKChainGoal::Root)
+			.Field("Tip", &IKChainGoal::Tip)
+			.Field("Target", &IKChainGoal::Target)
+			.Field("Iterations", &IKChainGoal::Iterations, Attr::Range{ 0.0, 100.0 })
+			.Field("Tolerance", &IKChainGoal::Tolerance)
+			.Field("Weight", &IKChainGoal::Weight, Attr::Range{ 0.0, 1.0 })
+			.Field("Limits", &IKChainGoal::Limits);
+		registry.RegisterStruct<IKLimb>("IKLimb")
+			.Field("End", &IKLimb::End)
+			.Field("Mid", &IKLimb::Mid, Attr::Tooltip{ "Empty: the parent of End" })
+			.Field("Root", &IKLimb::Root, Attr::Tooltip{ "Empty: the parent of Mid" })
+			.Field("Target", &IKLimb::Target)
+			.Field("UsePole", &IKLimb::UsePole)
+			.Field("Pole", &IKLimb::Pole)
+			.Field("Softness", &IKLimb::Softness, Attr::Range{ 0.0, 1.0 })
+			.Field("Weight", &IKLimb::Weight, Attr::Range{ 0.0, 1.0 })
+			.Field("RotationWeight", &IKLimb::RotationWeight, Attr::Range{ 0.0, 1.0 });
+		registry.RegisterComponent<LookAtComponent>("LookAt").Field("Aims", &LookAtComponent::Aims);
+		registry.RegisterComponent<ChainIKComponent>("ChainIK").Field("Chains", &ChainIKComponent::Chains);
+		registry.RegisterComponent<TwoBoneIKComponent>("TwoBoneIK").Field("Limbs", &TwoBoneIKComponent::Limbs);
+
 		auto easing = registry.RegisterEnum<TweenEasing>("TweenEasing");
 		for (const TweenEasing value : GetTweenEasings())
 		{

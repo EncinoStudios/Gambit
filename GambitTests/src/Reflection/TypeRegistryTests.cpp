@@ -82,6 +82,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "BoxCollider",
 	                                 "Camera",
 	                                 "CapsuleCollider",
+	                                 "ChainIK",
 	                                 "CharacterController",
 	                                 "ConvexHullCollider",
 	                                 "CylinderCollider",
@@ -95,6 +96,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "HingeJoint",
 	                                 "ID",
 	                                 "Inactive",
+	                                 "LookAt",
 	                                 "MeshCollider",
 	                                 "MeshRenderer",
 	                                 "PlayerTag",
@@ -112,6 +114,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "Tag",
 	                                 "Transform",
 	                                 "Tween",
+	                                 "TwoBoneIK",
 	                                 "WorldTransform" });
 }
 

@@ -111,6 +111,86 @@ namespace Gambit
 		glm::vec3 Scale{ 1.0f };
 	};
 
+	// Where a solver of inverse kinematics reaches (D-139): a place in the space of an entity, or in the world.
+	struct IKTarget
+	{
+		UUID Entity; // null: Position and Rotation are in the world
+		glm::vec3 Position{ 0.0f };
+		glm::quat Rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+	};
+
+	// A joint that takes part in a look-at.
+	struct LookAtJoint
+	{
+		std::string Joint;
+		float Share = 1.0f; // of the turn, relative to the other shares
+	};
+
+	// Turns a chain of joints until the last one of them looks at the target.
+	struct LookAtAim
+	{
+		// The joint that looks, and any above it that help turning: the one furthest down the skeleton looks.
+		std::vector<LookAtJoint> Joints;
+		IKTarget Target;
+		glm::vec3 Forward{ 0.0f, 0.0f, 1.0f }; // the direction of the looking joint that looks, in its own space
+		glm::vec3 Up{ 0.0f, 1.0f, 0.0f };      // its up, whose roll the pose keeps
+		float MaxAngle = 90.0f;                // degrees from where the pose looks
+		float Weight = 1.0f;                   // 0: the pose as it is, 1: the look-at
+	};
+
+	// What one joint of a chain may do, against its rest rotation.
+	struct IKChainLimit
+	{
+		std::string Joint;
+		float ConeAngle = 180.0f;    // degrees the bone may leave its rest direction by; 180: any
+		glm::vec3 HingeAxis{ 0.0f }; // in the joint's space: it turns about this only; zero: no hinge
+		float MinAngle = -180.0f;    // of the hinge, degrees from the rest rotation
+		float MaxAngle = 180.0f;
+	};
+
+	// Bends the joints from Root to Tip (FABRIK) until Tip is at the target.
+	struct IKChainGoal
+	{
+		std::string Root;
+		std::string Tip;
+		IKTarget Target;
+		int32_t Iterations = 10;
+		float Tolerance = 0.001f; // in the animator's space
+		float Weight = 1.0f;
+		std::vector<IKChainLimit> Limits;
+	};
+
+	// Two bones, bent so that the joint End is at the target.
+	struct IKLimb
+	{
+		std::string End;
+		std::string Mid;  // empty: the parent of End
+		std::string Root; // empty: the parent of Mid
+		IKTarget Target;
+		bool UsePole = false;
+		IKTarget Pole;               // Mid bends towards it (its rotation says nothing)
+		float Softness = 0.0f;       // 0..1 of the limb's length: from there on it straightens gently
+		float Weight = 1.0f;         // 0: the pose as it is, 1: the target
+		float RotationWeight = 0.0f; // how far End takes the target's rotation
+	};
+
+	// The IK of an animator's skeleton. They apply after the overrides, in this order: LookAt, ChainIK, TwoBoneIK, each
+	// list from first to last.
+	struct LookAtComponent
+	{
+		std::vector<LookAtAim> Aims;
+	};
+
+	struct ChainIKComponent
+	{
+		std::vector<IKChainGoal> Chains;
+	};
+
+	struct TwoBoneIKComponent
+	{
+		std::vector<IKLimb> Limbs;
+	};
+
 	// How a tween's progress maps to the value: In starts slowly, Out ends slowly, InOut both.
 	enum class TweenEasing : uint8_t
 	{
@@ -167,6 +247,6 @@ namespace Gambit
 	};
 
 	// Registers the components above and their enums and structs: "Animator", "Pose", "SkinnedMesh",
-	// "BoneAttachment", "Tween", and the events "AnimationEvent" and "TweenFinished".
+	// "BoneAttachment", "LookAt", "ChainIK", "TwoBoneIK", "Tween", and the events "AnimationEvent" and "TweenFinished".
 	void RegisterAnimationTypes(TypeRegistry& registry);
 }

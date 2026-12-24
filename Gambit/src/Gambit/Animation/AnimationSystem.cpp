@@ -7,6 +7,7 @@
 #include "Gambit/Animation/AnimationTime.h"
 #include "Gambit/Animation/AnimationWorld.h"
 #include "Gambit/Animation/Internal/BoneAttachmentSystem.h"
+#include "Gambit/Animation/Internal/IKPass.h"
 #include "Gambit/Animation/Internal/RootMotion.h"
 #include "Gambit/Animation/Tween.h"
 #include "Gambit/Asset/AssetManager.h"
@@ -132,6 +133,8 @@ namespace Gambit
 				}
 				std::ranges::sort(ids);
 				animation.Keep(ids);
+				// IK follows on the poses of all animators: a target may hang on another character (D-139).
+				Internal::SolveIK(world, animation);
 				if (advance)
 				{
 					animation.DropOverrides();

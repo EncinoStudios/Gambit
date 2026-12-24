@@ -875,3 +875,11 @@ texture filtering has smoothed already (up to twice the error on a checkerboard 
 depth shows no edge, but it only doubles it: edges as hard as those of a checkerboard or of text pass it all the same, while
 soft shadow and highlight edges would lose their smoothing. So the filter stays as it is. Games full of printed surfaces draw them larger or
 switch the filter off per project, scene or view (D-134). Reopened only by a look at real scenes on a real GPU (T28, T31).
+
+**D-144 How IK behaves (T15; needs confirmation; extends D-139).** The solvers work in the parent space of the first joint of
+their limb, so scales above it, also uneven and negative, do not cost accuracy; two-bone IK stays exact with uneven scales inside
+the limb, FABRIK only gets near then. `Softness` is a share of the limb's length, a chain's `Tolerance` is in the animator's space,
+angles in components are degrees (as with physics joints), and a cone of 180 or a hinge axis of zero is no limit. Of the joints
+of a look-at the one furthest down the skeleton looks, the shares are relative (the turn is always complete up to `MaxAngle`), and
+`Up` keeps the roll of the pose. A target entity that never existed is a problem (D-113); one that went away or is disabled is
+none, and its element waits. A foot placement that keeps the lift of walk clips needs the pose before IK, which nothing gives yet.

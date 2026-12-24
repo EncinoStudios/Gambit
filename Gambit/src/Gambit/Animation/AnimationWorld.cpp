@@ -22,6 +22,7 @@ namespace Gambit
 		m_Problems.clear();
 		m_Reported.clear();
 		m_Bindings.clear();
+		m_SeenTargets.clear();
 		AnimatedTick = 0;
 		Previewing = false;
 		Initialized = false;

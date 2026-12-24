@@ -11,7 +11,9 @@
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/LuaBindings.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace Gambit
 {
@@ -369,6 +371,448 @@ namespace Gambit
 			};
 		}
 
+		// ---- Inverse kinematics ----
+
+		double RequireNumber(
+			const sol::table& table, const char* key, double fallback, double min, double max, std::string_view what)
+		{
+			const double value = GetOptionalArgument<double>(
+									 table.raw_get<sol::object>(key), std::format("{}.{}", what, key), "a number")
+									 .value_or(fallback);
+			static_cast<void>(CheckNumber(value, what, key, min, max));
+			return value;
+		}
+
+		std::optional<glm::vec3> ReadVector(const sol::table& table, const char* key, std::string_view what)
+		{
+			const std::optional<ScriptVec3> value = GetOptionalArgument<ScriptVec3>(
+				table.raw_get<sol::object>(key), std::format("{}.{}", what, key), "a Vec3");
+			if (!value)
+			{
+				return std::nullopt;
+			}
+			const glm::vec3 vector = value->Get();
+			if (!std::isfinite(vector.x + vector.y + vector.z))
+			{
+				ThrowScriptError("{}.{} must be finite", what, key);
+			}
+			return vector;
+		}
+
+		// A goal given as a place in the world (Vec3) or an entity to follow.
+		IKTarget ReadPlace(ScriptEngine& engine, const sol::object& value, std::string_view what)
+		{
+			IKTarget target;
+			if (value.is<ScriptEntity>())
+			{
+				target.Entity = ResolveEntity(engine, value.as<const ScriptEntity&>()).GetUUID();
+				return target;
+			}
+			if (value.is<ScriptVec3>())
+			{
+				target.Position = value.as<const ScriptVec3&>().Get();
+				if (std::isfinite(target.Position.x + target.Position.y + target.Position.z))
+				{
+					return target;
+				}
+				ThrowScriptError("{} must be finite", what);
+			}
+			ThrowScriptError("{}: expected a Vec3 or an Entity, got {}", what, GetLuaTypeName(value));
+		}
+
+		// Applies Target, Offset and Rotation of the options to a goal; `required` for one that has none yet.
+		void ReadTarget(
+			ScriptEngine& engine, const sol::table& table, IKTarget& target, bool required, std::string_view what)
+		{
+			const sol::object place = table.raw_get<sol::object>("Target");
+			if (place.valid())
+			{
+				target = ReadPlace(engine, place, std::format("{}.Target", what));
+			}
+			else if (required)
+			{
+				ThrowScriptError("{}: a new goal needs a Target (a Vec3 or an Entity)", what);
+			}
+			if (const std::optional<glm::vec3> offset = ReadVector(table, "Offset", what))
+			{
+				if (!target.Entity.IsValid())
+				{
+					ThrowScriptError("{}.Offset is for a Target that is an Entity", what);
+				}
+				target.Position = *offset;
+			}
+			if (const std::optional<ScriptQuat> rotation = GetOptionalArgument<ScriptQuat>(
+					table.raw_get<sol::object>("Rotation"), std::format("{}.Rotation", what), "a Quat"))
+			{
+				const glm::quat turn = rotation->Get();
+				const float length = glm::length(turn);
+				if (!std::isfinite(length) || length < 1.0e-3f)
+				{
+					ThrowScriptError("{}.Rotation: not a rotation", what);
+				}
+				target.Rotation = turn / length;
+			}
+		}
+
+		sol::table ReadIKOptions(
+			ScriptEngine& engine, const sol::object& value, std::initializer_list<std::string_view> known,
+			std::string_view what)
+		{
+			if (!value.valid())
+			{
+				return sol::state_view(value.lua_state() != nullptr ? value.lua_state() : engine.GetLuaState())
+					.create_table();
+			}
+			return RequireOptions(value, what, known);
+		}
+
+		std::string JointName(const Target& target, const sol::object& value, std::string_view function)
+		{
+			const uint32_t joint = RequireJoint(target, value, function);
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), function);
+			return skeleton->GetJoints()[joint].Name;
+		}
+
+		// The entity's component, added when it has none: only once everything about the call is known to be right.
+		template<typename Component>
+		Component& Require(Entity entity)
+		{
+			Component* component = entity.TryGetComponent<Component>();
+			return component != nullptr ? *component : entity.AddComponent<Component>();
+		}
+
+		// The first element the predicate names, or a new one; `index` is its place.
+		template<typename Component, typename Element, typename Match>
+		Element Find(Entity entity, std::vector<Element> Component::*list, const Match& match, size_t& index)
+		{
+			if (const Component* component = entity.TryGetComponent<Component>())
+			{
+				const std::vector<Element>& elements = component->*list;
+				const auto found = std::ranges::find_if(elements, match);
+				index = static_cast<size_t>(found - elements.begin());
+				if (found != elements.end())
+				{
+					return *found;
+				}
+				return Element();
+			}
+			index = 0;
+			return Element();
+		}
+
+		template<typename Component, typename Element>
+		size_t Store(Entity entity, std::vector<Element> Component::*list, size_t index, Element element)
+		{
+			std::vector<Element>& elements = Require<Component>(entity).*list;
+			if (index < elements.size())
+			{
+				elements[index] = std::move(element);
+			}
+			else
+			{
+				elements.push_back(std::move(element));
+				index = elements.size() - 1;
+			}
+			return index + 1;
+		}
+
+		size_t SetTwoBoneIK(
+			ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint, const sol::object& options)
+		{
+			constexpr std::string_view Function = "Animation.SetTwoBoneIK";
+			const Target target = Resolve(engine, entity, Function, JointWork);
+			const std::string what = std::format("{}: options", Function);
+			const std::string end = JointName(target, joint, Function);
+			const sol::table table = ReadIKOptions(
+				engine, options,
+				{ "Target", "Offset", "Rotation", "Pole", "Mid", "Root", "Weight", "RotationWeight", "Softness" },
+				what);
+			size_t index = 0;
+			IKLimb limb = Find(
+				target.Self, &TwoBoneIKComponent::Limbs, [&](const IKLimb& each) { return each.End == end; }, index);
+			const bool added = limb.End.empty();
+			limb.End = end;
+			ReadTarget(engine, table, limb.Target, added, what);
+			if (const sol::object pole = table.raw_get<sol::object>("Pole"); pole.valid())
+			{
+				if (pole.is<bool>() && !pole.as<bool>())
+				{
+					limb.UsePole = false;
+				}
+				else
+				{
+					limb.Pole = ReadPlace(engine, pole, what + ".Pole");
+					limb.UsePole = true;
+				}
+			}
+			if (const sol::object mid = table.raw_get<sol::object>("Mid"); mid.valid())
+			{
+				limb.Mid = JointName(target, mid, Function);
+			}
+			if (const sol::object root = table.raw_get<sol::object>("Root"); root.valid())
+			{
+				limb.Root = JointName(target, root, Function);
+			}
+			limb.Weight = static_cast<float>(RequireNumber(table, "Weight", limb.Weight, 0.0, 1.0, what));
+			limb.RotationWeight =
+				static_cast<float>(RequireNumber(table, "RotationWeight", limb.RotationWeight, 0.0, 1.0, what));
+			limb.Softness = static_cast<float>(RequireNumber(table, "Softness", limb.Softness, 0.0, 1.0, what));
+
+			// The joints above must be there, in this order.
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), Function);
+			const auto above = [&](std::string_view name, uint32_t below) {
+				int32_t at = skeleton->GetJoints()[below].Parent;
+				if (!name.empty())
+				{
+					const std::optional<uint32_t> wanted = skeleton->FindJoint(name);
+					while (at >= 0 && (!wanted || static_cast<uint32_t>(at) != *wanted))
+					{
+						at = skeleton->GetJoints()[at].Parent;
+					}
+				}
+				if (at < 0)
+				{
+					ThrowScriptError(
+						"{}: there is no joint {}above '{}'", Function,
+						name.empty() ? std::string() : std::format("'{}' ", name), skeleton->GetJoints()[below].Name);
+				}
+				return static_cast<uint32_t>(at);
+			};
+			static_cast<void>(above(limb.Root, above(limb.Mid, *skeleton->FindJoint(end))));
+			return Store(target.Self, &TwoBoneIKComponent::Limbs, index, std::move(limb));
+		}
+
+		// Whether `ancestor` is a joint above `joint`.
+		bool IsAbove(const Skeleton& skeleton, uint32_t ancestor, uint32_t joint)
+		{
+			for (int32_t at = skeleton.GetJoints()[joint].Parent; at >= 0; at = skeleton.GetJoints()[at].Parent)
+			{
+				if (static_cast<uint32_t>(at) == ancestor)
+				{
+					return true;
+				}
+			}
+			return false;
+		}
+
+		std::vector<IKChainLimit> ReadLimits(const Target& target, const sol::object& value, std::string_view function)
+		{
+			const std::string what = std::format("{}: options.Limits", function);
+			if (value.get_type() != sol::type::table)
+			{
+				ThrowScriptError("{}: expected a table of joint names", what);
+			}
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), function);
+			std::map<uint32_t, IKChainLimit> limits; // by joint: the order of a Lua table is none
+			for (const auto& [key, member] : value.as<sol::table>())
+			{
+				const uint32_t joint = RequireJoint(target, key.template as<sol::object>(), function);
+				const sol::table table = RequireOptions(member, what, { "Cone", "Axis", "Min", "Max" });
+				IKChainLimit limit;
+				limit.Joint = skeleton->GetJoints()[joint].Name;
+				limit.ConeAngle = static_cast<float>(RequireNumber(table, "Cone", 180.0, 0.0, 180.0, what));
+				limit.HingeAxis = ReadVector(table, "Axis", what).value_or(glm::vec3(0.0f));
+				limit.MinAngle = static_cast<float>(RequireNumber(table, "Min", -180.0, -180.0, 180.0, what));
+				limit.MaxAngle = static_cast<float>(RequireNumber(table, "Max", 180.0, -180.0, 180.0, what));
+				limits[joint] = std::move(limit);
+			}
+			std::vector<IKChainLimit> result;
+			for (auto& [joint, limit] : limits)
+			{
+				result.push_back(std::move(limit));
+			}
+			return result;
+		}
+
+		size_t SetChainIK(
+			ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint, const sol::object& options)
+		{
+			constexpr std::string_view Function = "Animation.SetChainIK";
+			const Target target = Resolve(engine, entity, Function, JointWork);
+			const std::string what = std::format("{}: options", Function);
+			const std::string tip = JointName(target, joint, Function);
+			const sol::table table = ReadIKOptions(
+				engine, options,
+				{ "Root", "Target", "Offset", "Rotation", "Weight", "Iterations", "Tolerance", "Limits" }, what);
+			size_t index = 0;
+			IKChainGoal chain = Find(
+				target.Self, &ChainIKComponent::Chains, [&](const IKChainGoal& each) { return each.Tip == tip; },
+				index);
+			const bool added = chain.Tip.empty();
+			chain.Tip = tip;
+			if (const sol::object root = table.raw_get<sol::object>("Root"); root.valid())
+			{
+				chain.Root = JointName(target, root, Function);
+			}
+			else if (added)
+			{
+				ThrowScriptError("{}: a new chain needs a Root (the joint it starts at)", what);
+			}
+			ReadTarget(engine, table, chain.Target, added, what);
+			chain.Weight = static_cast<float>(RequireNumber(table, "Weight", chain.Weight, 0.0, 1.0, what));
+			const double iterations = RequireNumber(table, "Iterations", chain.Iterations, 0.0, 100.0, what);
+			chain.Iterations = static_cast<int32_t>(iterations);
+			chain.Tolerance = static_cast<float>(RequireNumber(table, "Tolerance", chain.Tolerance, 0.0, 1.0e6, what));
+			if (const sol::object limits = table.raw_get<sol::object>("Limits"); limits.valid())
+			{
+				chain.Limits = ReadLimits(target, limits, Function);
+			}
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), Function);
+			const std::optional<uint32_t> root = skeleton->FindJoint(chain.Root);
+			const uint32_t end = *skeleton->FindJoint(tip);
+			if (!root || !IsAbove(*skeleton, *root, end))
+			{
+				ThrowScriptError("{}: '{}' is no joint above '{}'", Function, chain.Root, tip);
+			}
+			for (const IKChainLimit& limit : chain.Limits)
+			{
+				const std::optional<uint32_t> limited = skeleton->FindJoint(limit.Joint);
+				if (!limited || !IsAbove(*skeleton, *limited, end)
+				    || (*limited != *root && !IsAbove(*skeleton, *root, *limited)))
+				{
+					ThrowScriptError("{}: the chain does not turn the limited joint '{}'", Function, limit.Joint);
+				}
+			}
+			return Store(target.Self, &ChainIKComponent::Chains, index, std::move(chain));
+		}
+
+		// The joint of an aim that looks: the one furthest down (parents come before children).
+		std::string LookingJoint(const Skeleton& skeleton, const LookAtAim& aim)
+		{
+			std::optional<uint32_t> last;
+			for (const LookAtJoint& each : aim.Joints)
+			{
+				if (const std::optional<uint32_t> joint = skeleton.FindJoint(each.Joint))
+				{
+					last = std::max(last.value_or(0), *joint);
+				}
+			}
+			return last ? skeleton.GetJoints()[*last].Name : std::string();
+		}
+
+		size_t SetLookAt(
+			ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint, const sol::object& options)
+		{
+			constexpr std::string_view Function = "Animation.SetLookAt";
+			const Target target = Resolve(engine, entity, Function, JointWork);
+			const std::string what = std::format("{}: options", Function);
+			const std::string tip = JointName(target, joint, Function);
+			const sol::table table = ReadIKOptions(
+				engine, options, { "Target", "Offset", "Share", "Shares", "Forward", "Up", "MaxAngle", "Weight" },
+				what);
+			const Ref<Skeleton> skeleton = Unwrap(FindSkeleton(*target.Scene, target.Self), Function);
+			const uint32_t end = *skeleton->FindJoint(tip);
+			size_t index = 0;
+			LookAtAim aim = Find(
+				target.Self, &LookAtComponent::Aims,
+				[&](const LookAtAim& each) { return LookingJoint(*skeleton, each) == tip; }, index);
+			const bool added = aim.Joints.empty();
+			float share = 1.0f;
+			for (const LookAtJoint& each : aim.Joints)
+			{
+				share = each.Joint == tip ? each.Share : share;
+			}
+			share = static_cast<float>(RequireNumber(table, "Share", share, 0.0, 1000.0, what));
+			std::map<uint32_t, float> shares; // by joint: root first, as the skeleton orders them
+			const sol::object others = table.raw_get<sol::object>("Shares");
+			if (others.valid())
+			{
+				if (others.get_type() != sol::type::table)
+				{
+					ThrowScriptError("{}.Shares: expected a table of joint names and shares", what);
+				}
+				for (const auto& [key, value] : others.as<sol::table>())
+				{
+					const uint32_t other = RequireJoint(target, key.template as<sol::object>(), Function);
+					if (!IsAbove(*skeleton, other, end))
+					{
+						ThrowScriptError(
+							"{}.Shares: '{}' is no joint above '{}'", what, skeleton->GetJoints()[other].Name, tip);
+					}
+					const std::optional<double> number =
+						GetOptionalArgument<double>(value.template as<sol::object>(), what + ".Shares", "a number");
+					shares[other] = CheckNumber(number.value_or(0.0), what, "Shares", 0.0, 1000.0);
+				}
+			}
+			else
+			{
+				for (const LookAtJoint& each : aim.Joints)
+				{
+					if (const std::optional<uint32_t> other = skeleton->FindJoint(each.Joint); other && *other != end)
+					{
+						shares[*other] = each.Share;
+					}
+				}
+			}
+			shares[end] = share;
+			aim.Joints.clear();
+			for (const auto& [each, part] : shares)
+			{
+				aim.Joints.push_back({ skeleton->GetJoints()[each].Name, part });
+			}
+			ReadTarget(engine, table, aim.Target, added, what);
+			if (const std::optional<glm::vec3> forward = ReadVector(table, "Forward", what))
+			{
+				aim.Forward = *forward;
+			}
+			if (const std::optional<glm::vec3> up = ReadVector(table, "Up", what))
+			{
+				aim.Up = *up;
+			}
+			if (aim.Forward == glm::vec3(0.0f) || aim.Up == glm::vec3(0.0f))
+			{
+				ThrowScriptError("{}: Forward and Up must be directions", what);
+			}
+			aim.MaxAngle = static_cast<float>(RequireNumber(table, "MaxAngle", aim.MaxAngle, 0.0, 180.0, what));
+			aim.Weight = static_cast<float>(RequireNumber(table, "Weight", aim.Weight, 0.0, 1.0, what));
+			return Store(target.Self, &LookAtComponent::Aims, index, std::move(aim));
+		}
+
+		size_t RemoveIK(ScriptEngine& engine, const ScriptEntity& entity, const sol::object& joint)
+		{
+			constexpr std::string_view Function = "Animation.RemoveIK";
+			const Target target = Resolve(engine, entity, Function, JointWork);
+			const std::optional<std::string> name =
+				joint.valid() ? std::optional(JointName(target, joint, Function)) : std::nullopt;
+			const Ref<Skeleton> skeleton = name ? Unwrap(FindSkeleton(*target.Scene, target.Self), Function) : nullptr;
+			Entity self = target.Self;
+			size_t removed = 0;
+			// Takes the elements out, and the component with its last one.
+			const auto remove =
+				[&]<typename Component, typename Element>(std::vector<Element> Component::*list, const auto& matches) {
+					if (Component* component = self.TryGetComponent<Component>())
+					{
+						removed += std::erase_if(
+							component->*list, [&](const Element& element) { return !name || matches(element); });
+						if ((component->*list).empty())
+						{
+							self.RemoveComponent<Component>();
+						}
+					}
+				};
+			remove(&LookAtComponent::Aims, [&](const LookAtAim& aim) { return LookingJoint(*skeleton, aim) == *name; });
+			remove(&ChainIKComponent::Chains, [&](const IKChainGoal& chain) { return chain.Tip == *name; });
+			remove(&TwoBoneIKComponent::Limbs, [&](const IKLimb& limb) { return limb.End == *name; });
+			return removed;
+		}
+
+		void BindIK(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["SetTwoBoneIK"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object options) {
+				return SetTwoBoneIK(*engine, entity, joint, options);
+			};
+			table["SetChainIK"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object options) {
+				return SetChainIK(*engine, entity, joint, options);
+			};
+			table["SetLookAt"] = [engine](const ScriptEntity& entity, sol::object joint, sol::object options) {
+				return SetLookAt(*engine, entity, joint, options);
+			};
+			table["RemoveIK"] = [engine](const ScriptEntity& entity, sol::object joint) {
+				return RemoveIK(*engine, entity, joint);
+			};
+		}
+
 		// The numbers of a tween's value: a number, a vector, a color or a rotation.
 		std::vector<double> ReadNumbers(const sol::object& value, uint32_t width, std::string_view what)
 		{
@@ -497,6 +941,7 @@ namespace Gambit
 			context.GetGlobals()["Animation"] = table;
 			BindPlayback(context, table);
 			BindJointFunctions(context, table);
+			BindIK(context, table);
 			BindTweens(context, table);
 		}
 
@@ -582,6 +1027,41 @@ namespace Gambit
 				"Rotation?: Quat, Scale?: Vec3 })",
 				"Like SetJointLocal, relative to the animator's entity.",
 				"Animation.SetJointModel(hero, \"Hand.R\", { Translation = Vec3(0, 1, 0.5) })");
+			function(
+				"Animation.SetTwoBoneIK",
+				"Animation.SetTwoBoneIK(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, "
+				"Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, Root?: "
+				"string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer",
+				"Bends the two bones above `joint` (a hand, a foot) so that it is at Target: a place in the world, or "
+				"an entity to follow, Offset in its space. Adds or changes the element of the TwoBoneIK component for "
+				"that joint (a new one needs a Target) and returns its number; what the options do not name stays. "
+				"The knee or elbow bends towards Pole (false: as the pose bends it). RotationWeight turns the joint to "
+				"the target's rotation.",
+				"Animation.SetTwoBoneIK(hero, \"Foot.L\", { Target = Vec3(0.2, 0.3, 0.5), RotationWeight = 1 })");
+			function(
+				"Animation.SetChainIK",
+				"Animation.SetChainIK(entity: Entity, joint: string|integer, options?: { Root?: string|integer, "
+				"Target?: Vec3|Entity, Offset?: Vec3, Rotation?: Quat, Weight?: number, Iterations?: number, "
+				"Tolerance?: number, Limits?: table }) -> integer",
+				"Bends the joints from Root to `joint` until `joint` is at Target (FABRIK). Limits maps joint names to "
+				"{ Cone = degrees } or { Axis = Vec3, Min = degrees, Max = degrees } (a hinge). Adds or changes the "
+				"element of the ChainIK component for that joint and returns its number.",
+				"Animation.SetChainIK(hero, \"Hand.R\", { Root = \"Chest\", Target = Vec3(0, 1, 1) })");
+			function(
+				"Animation.SetLookAt",
+				"Animation.SetLookAt(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, "
+				"Offset?: Vec3, Share?: number, Shares?: table, Forward?: Vec3, Up?: Vec3, MaxAngle?: number, Weight?: "
+				"number }) -> integer",
+				"Turns `joint` to look at Target. Shares maps joints above it to their part of the turn, relative to "
+				"Share, its own (1). Forward and Up are directions in the joint's space (+Z and +Y). MaxAngle is in "
+				"degrees. Adds or changes the element of the LookAt component for that joint and returns its number.",
+				"Animation.SetLookAt(hero, \"Head\", { Target = ball, Shares = { Neck = 0.5 } })");
+			function(
+				"Animation.RemoveIK", "Animation.RemoveIK(entity: Entity, joint?: string|integer) -> integer",
+				"Removes the IK elements whose end, tip or looking joint that is (all of them without one); returns "
+				"how "
+				"many.",
+				"Animation.RemoveIK(hero, \"Foot.L\")");
 			function(
 				"Animation.Tween",
 				"Animation.Tween(entity: Entity, field: string, to: number|Vec2|Vec3|Vec4|Quat|Color, duration: "

@@ -2143,6 +2143,26 @@ Starts a clip (its name in Animator.Clips, or its handle) from the beginning, wi
 Animation.Play(hero, "wave", { Layer = "Arms", Loop = false })
 ```
 
+### Animation.RemoveIK
+
+`Animation.RemoveIK(entity: Entity, joint?: string|integer) -> integer`
+
+Removes the IK elements whose end, tip or looking joint that is (all of them without one); returns how many.
+
+```lua
+Animation.RemoveIK(hero, "Foot.L")
+```
+
+### Animation.SetChainIK
+
+`Animation.SetChainIK(entity: Entity, joint: string|integer, options?: { Root?: string|integer, Target?: Vec3|Entity, Offset?: Vec3, Rotation?: Quat, Weight?: number, Iterations?: number, Tolerance?: number, Limits?: table }) -> integer`
+
+Bends the joints from Root to `joint` until `joint` is at Target (FABRIK). Limits maps joint names to { Cone = degrees } or { Axis = Vec3, Min = degrees, Max = degrees } (a hinge). Adds or changes the element of the ChainIK component for that joint and returns its number.
+
+```lua
+Animation.SetChainIK(hero, "Hand.R", { Root = "Chest", Target = Vec3(0, 1, 1) })
+```
+
 ### Animation.SetJointLocal
 
 `Animation.SetJointLocal(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, Rotation?: Quat, Scale?: Vec3 })`
@@ -2173,6 +2193,16 @@ How much a layer counts, from 0 to 1. A layer of weight 0 fires no events.
 Animation.SetLayerWeight(hero, "Arms", 0.5)
 ```
 
+### Animation.SetLookAt
+
+`Animation.SetLookAt(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, Offset?: Vec3, Share?: number, Shares?: table, Forward?: Vec3, Up?: Vec3, MaxAngle?: number, Weight?: number }) -> integer`
+
+Turns `joint` to look at Target. Shares maps joints above it to their part of the turn, relative to Share, its own (1). Forward and Up are directions in the joint's space (+Z and +Y). MaxAngle is in degrees. Adds or changes the element of the LookAt component for that joint and returns its number.
+
+```lua
+Animation.SetLookAt(hero, "Head", { Target = ball, Shares = { Neck = 0.5 } })
+```
+
 ### Animation.SetSpeed
 
 `Animation.SetSpeed(entity: Entity, speed: number, layer?: string|integer)`
@@ -2191,6 +2221,16 @@ Jumps to a time of the clip the layer plays (or fades to); no events fire for wh
 
 ```lua
 Animation.SetTime(hero, 0.5)
+```
+
+### Animation.SetTwoBoneIK
+
+`Animation.SetTwoBoneIK(entity: Entity, joint: string|integer, options?: { Target?: Vec3|Entity, Offset?: Vec3, Rotation?: Quat, Pole?: Vec3|Entity|boolean, Mid?: string|integer, Root?: string|integer, Weight?: number, RotationWeight?: number, Softness?: number }) -> integer`
+
+Bends the two bones above `joint` (a hand, a foot) so that it is at Target: a place in the world, or an entity to follow, Offset in its space. Adds or changes the element of the TwoBoneIK component for that joint (a new one needs a Target) and returns its number; what the options do not name stays. The knee or elbow bends towards Pole (false: as the pose bends it). RotationWeight turns the joint to the target's rotation.
+
+```lua
+Animation.SetTwoBoneIK(hero, "Foot.L", { Target = Vec3(0.2, 0.3, 0.5), RotationWeight = 1 })
 ```
 
 ### Animation.Stop
@@ -2783,6 +2823,12 @@ Projects add their own with `Component`.
 | `Offset` | Vec3 | `[0.0,0.0,0.0]` |  |
 | `Rotation` | Quat | `[0.0,0.0,0.0,1.0]` |  |
 
+### ChainIK
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Chains` | IKChainGoal[] | `[]` |  |
+
 ### CharacterController
 
 | Field | Type | Default | Description |
@@ -2902,6 +2948,12 @@ No fields.
 ### Inactive
 
 No fields.
+
+### LookAt
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Aims` | LookAtAim[] | `[]` |  |
 
 ### MeshCollider
 
@@ -3052,6 +3104,12 @@ No fields.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `Tracks` | TweenTrack[] | `[]` |  |
+
+### TwoBoneIK
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Limbs` | IKLimb[] | `[]` |  |
 
 ### WorldTransform
 

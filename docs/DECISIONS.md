@@ -899,3 +899,10 @@ joint's own; it needs no `Target`. The place is taken after layers and `SetJoint
 the hips does not lower the ground. So the order is layers, overrides, places for `FromPose`, offsets, look-at, chains, limbs. With it
 the foot placement of FeatureTest works for a standing and a walking character: the ground's height below a foot, against the plane the
 character stands on, is the foot's offset, and the lowest of them that of the hips.
+
+**D-147 A look-at lets go of what passes behind (T15 review; to be confirmed; extends D-144).** Up to `MaxAngle` a look-at follows its target,
+and beyond it stays at that angle, on the target's side. Exactly behind there is no side, and a target that passes there would
+throw the head from one shoulder to the other in one tick. So from halfway between `MaxAngle` and straight back the head turns back
+to where the pose looks, all the way for a target straight behind: every path of a target gives a path of the head without a jump.
+A free `ChainIK` straightens gently over the last tenth of its length for the same reason; with limits its passes can still change
+sides in a jump, as there may be several poses that fit.

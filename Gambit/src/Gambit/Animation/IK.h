@@ -35,7 +35,8 @@ namespace Gambit
 
 	// Analytic IK of two bones. Without a pole (or with one on the line to the target) the middle joint keeps the side
 	// it bends to; a straight limb takes it from `rest` (the rest pose of the same joints). A target out of reach is
-	// approached as far as the limb goes. Returns false (chain unchanged) when a bone has no length.
+	// approached as far as the limb goes. Scales inside the limb are fine; only very uneven ones (about 1 to 1.5 and
+	// more) can have it bend in a jump. Returns false (chain unchanged) when a bone has no length or no size.
 	[[nodiscard]] bool SolveTwoBoneIK(IKChain& chain, const IKChain& rest, const TwoBoneGoal& goal);
 
 	// What a joint of a FABRIK chain may do, against its rest rotation. A hinge wins over a cone.
@@ -58,8 +59,9 @@ namespace Gambit
 
 	// FABRIK from the first joint of the chain to its last. It counts on bones that keep their length: with scales that
 	// are not uniform on joints inside the chain (above it they do no harm) it only gets near the target. A limited
-	// joint stays within its limit, also when the pose given does not. Returns false (chain unchanged) when the chain
-	// has no length.
+	// joint stays within its limit, also when the pose given does not; limits can keep the chain from a target that it
+	// could reach another way around, and have it change sides in a jump. Returns false (chain unchanged) when the
+	// chain has no length.
 	[[nodiscard]] bool SolveChainIK(IKChain& chain, const IKChain& rest, const ChainGoal& goal);
 
 	struct LookAtGoal
@@ -67,7 +69,7 @@ namespace Gambit
 		glm::vec3 Target{ 0.0f };
 		glm::vec3 Forward{ 0.0f, 0.0f, 1.0f }; // of the last joint, in its own space
 		glm::vec3 Up{ 0.0f, 1.0f, 0.0f };      // likewise; keeps the roll of the pose
-		float MaxAngle = 1.5707964f;           // radians from where the pose looks
+		float MaxAngle = 1.5707964f;           // radians from where the pose looks; behind it turns back (D-147)
 		std::vector<float> Shares;             // one per joint of the chain: its part of the turn
 	};
 

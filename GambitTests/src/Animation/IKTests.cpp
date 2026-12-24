@@ -90,6 +90,55 @@ namespace
 		return { random.RangeFloat(-extent, extent), random.RangeFloat(-extent, extent),
 			     random.RangeFloat(-extent, extent) };
 	}
+
+	// How far apart two poses of a chain are: joints, and points a little off them, which show how they are turned.
+	float Apart(const IKChain& a, const IKChain& b)
+	{
+		const std::vector<glm::mat4> first = ComputeChainMatrices(a);
+		const std::vector<glm::mat4> second = ComputeChainMatrices(b);
+		float apart = 0.0f;
+		for (size_t joint = 0; joint < first.size(); ++joint)
+		{
+			apart = std::max(apart, glm::length(glm::vec3(first[joint][3] - second[joint][3])));
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				const glm::vec4 point = first[joint][3] + first[joint][axis] * 0.2f;
+				apart = std::max(apart, glm::length(glm::vec3(point - second[joint][3] - second[joint][axis] * 0.2f)));
+			}
+		}
+		return apart;
+	}
+
+	// The largest jump that the pose `solve(t)` makes while t goes from 0 to 1: what is left of a large step after
+	// halving it until its ends are as good as the same t.
+	template<typename Solve>
+	float LargestJump(const Solve& solve, int steps = 200)
+	{
+		float largest = 0.0f;
+		IKChain last = solve(0.0);
+		for (int step = 1; step <= steps; ++step)
+		{
+			IKChain now = solve(static_cast<double>(step) / steps);
+			if (Apart(last, now) > 0.02f)
+			{
+				double low = static_cast<double>(step - 1) / steps;
+				double high = static_cast<double>(step) / steps;
+				IKChain before = last;
+				IKChain after = now;
+				for (int halving = 0; halving < 25; ++halving)
+				{
+					const double middle = 0.5 * (low + high);
+					IKChain between = solve(middle);
+					const bool first = Apart(before, between) > Apart(between, after);
+					(first ? high : low) = middle;
+					(first ? after : before) = std::move(between);
+				}
+				largest = std::max(largest, Apart(before, after));
+			}
+			last = std::move(now);
+		}
+		return largest;
+	}
 }
 
 TEST_CASE("Animation: two-bone IK reaches every reachable target")
@@ -237,6 +286,79 @@ TEST_CASE("Animation: a target that jumps does not flip the knee")
 	}
 }
 
+TEST_CASE("Animation: a limb with a long lower bone does not turn over when its target comes near")
+{
+	// The target passes the first joint nearer than the limb folds to.
+	IKChain leg = Leg();
+	leg.Joints[2].Translation = { 0.0f, -0.8f, 0.0f };
+	const glm::vec3 root(0.0f, 1.0f, 0.0f);
+	for (const bool poled : { false, true })
+	{
+		const auto solve = [&](double t) {
+			TwoBoneGoal goal;
+			goal.Target = root + glm::vec3(0.1f, 0.1f, 1.0f - 2.0f * static_cast<float>(t));
+			if (poled)
+			{
+				goal.Pole = root + glm::vec3(2.0f, 1.0f, 0.0f);
+			}
+			return Solved(leg, leg, goal);
+		};
+		CHECK(LargestJump(solve) < 0.01f);
+	}
+}
+
+TEST_CASE("Animation: two-bone IK with uneven scales inside the limb meets its target and does not jump")
+{
+	Random random(23);
+	const auto rotation = [&] {
+		return glm::normalize(glm::quat(
+			random.RangeFloat(-1.0f, 1.0f), random.RangeFloat(-1.0f, 1.0f), random.RangeFloat(-1.0f, 1.0f),
+			random.RangeFloat(-1.0f, 1.0f)));
+	};
+	const auto limb = [&](float largest) {
+		const auto scale = [&] { return random.RangeFloat(1.0f / largest, largest); };
+		IKChain chain;
+		for (int joint = 0; joint < 3; ++joint)
+		{
+			const glm::vec3 bone = glm::normalize(RandomPoint(random, 1.0f)) * 0.5f;
+			chain.Joints.push_back({ bone, rotation(), { scale(), scale(), scale() } });
+		}
+		return chain;
+	};
+	// Where the end is after turning the joints some way: the middle one in the plane that the two bones span, on
+	// which it depends how far the limb reaches.
+	const auto turned = [&](IKChain chain) {
+		JointPose& mid = chain.Joints[1];
+		const glm::vec3 lower = mid.Rotation * (mid.Scale * chain.Joints[2].Translation);
+		const glm::vec3 axis = glm::normalize(glm::cross(mid.Translation, lower));
+		mid.Rotation = glm::normalize(About(axis, random.RangeFloat(-Pi, Pi)) * mid.Rotation);
+		chain.Joints[0].Rotation = rotation();
+		return End(chain);
+	};
+	const auto solved = [&](const IKChain& pose, const glm::vec3& target) {
+		TwoBoneGoal goal;
+		goal.Target = target;
+		IKChain chain = pose;
+		REQUIRE(SolveTwoBoneIK(chain, pose, goal));
+		return chain;
+	};
+	for (int sample = 0; sample < 200; ++sample)
+	{
+		const IKChain pose = limb(2.0f);
+		const glm::vec3 target = turned(pose);
+		INFO("sample ", sample);
+		CHECK(glm::length(End(solved(pose, target)) - target) <= 1e-3f);
+	}
+	for (int sample = 0; sample < 5; ++sample)
+	{
+		const IKChain pose = limb(1.25f);
+		const glm::dvec3 from(turned(pose));
+		const glm::dvec3 to(turned(pose));
+		INFO("sample ", sample);
+		CHECK(LargestJump([&](double t) { return solved(pose, glm::vec3(glm::mix(from, to, t))); }, 50) < 0.02f);
+	}
+}
+
 TEST_CASE("Animation: two-bone IK with targets at the root, behind, along the bone, and no bone at all")
 {
 	const IKChain leg = Leg(0.0f);
@@ -381,6 +503,24 @@ TEST_CASE("Animation: FABRIK converges, stretches towards what is out of reach, 
 	CHECK_FALSE(SolveChainIK(nothing, nothing, goal));
 }
 
+TEST_CASE("Animation: a FABRIK chain does not snap straight where its target goes out of reach")
+{
+	IKChain rope = Rope(4);
+	for (size_t joint = 0; joint < 4; ++joint)
+	{
+		rope.Joints[joint].Rotation = About({ 0, 0, 1 }, joint % 2 == 0 ? 0.5f : -0.7f);
+	}
+	const auto solve = [&](double t) {
+		ChainGoal goal;
+		goal.Target = glm::vec3(0.6f, 0.8f, 0.0f) * static_cast<float>(3.0 + 2.0 * t);
+		IKChain chain = rope;
+		REQUIRE(SolveChainIK(chain, rope, goal));
+		return chain;
+	};
+	CHECK(LargestJump(solve) < 0.02f);
+	CHECK(glm::length(End(solve(1.0)) - glm::vec3(2.4f, 3.2f, 0.0f)) <= 1e-4f);
+}
+
 TEST_CASE("Animation: FABRIK keeps every joint within its cone")
 {
 	Random random(5);
@@ -518,12 +658,15 @@ TEST_CASE("Animation: look-at turns no further than its maximum angle, and copes
 	goal.Shares = { 0.0f, 0.0f, 1.0f };
 	goal.MaxAngle = 0.5f;
 	for (const glm::vec3 target :
-	     { glm::vec3(5, 1.6f, 0), glm::vec3(0, 1.6f, -5), glm::vec3(0, 9, 0), glm::vec3(0, -9, 0) })
+	     { glm::vec3(5, 1.6f, 0), glm::vec3(5, 1.6f, -1), glm::vec3(0, 9, 0), glm::vec3(0, -9, 0) })
 	{
 		goal.Target = target;
 		const IKChain solved = LookedAt(goal);
 		CHECK(std::acos(std::clamp(Looks(solved).z, -1.0f, 1.0f)) == doctest::Approx(0.5f).epsilon(1e-4));
 	}
+	// Straight behind there is no side to turn to (D-147).
+	goal.Target = { 0.0f, 1.6f, -5.0f };
+	CHECK(Looks(LookedAt(goal)).z == doctest::Approx(1.0f));
 	goal.MaxAngle = Pi;
 	for (const glm::vec3 target : { glm::vec3(0, 1.6f, -5), glm::vec3(0, 9, 0), glm::vec3(0, -9, 0) })
 	{
@@ -553,6 +696,38 @@ TEST_CASE("Animation: look-at turns no further than its maximum angle, and copes
 	goal.Target.y = std::numeric_limits<float>::infinity();
 	CHECK_FALSE(SolveLookAt(chain, goal));
 	CHECK(chain.Joints == Spine().Joints);
+}
+
+TEST_CASE("Animation: a target that goes all around a head never throws it from one side to the other")
+{
+	for (const float maximum : { 0.5f, Pi / 2.0f })
+	{
+		for (const float height : { 1.6f, 1.7f, 2.4f })
+		{
+			const auto solve = [&](double t) {
+				const float angle = 2.0f * Pi * static_cast<float>(t);
+				LookAtGoal goal;
+				goal.Shares = { 0.0f, 0.4f, 1.0f };
+				goal.MaxAngle = maximum;
+				goal.Target = { 3.0f * std::sin(angle), height, 3.0f * std::cos(angle) };
+				return LookedAt(goal);
+			};
+			INFO("maximum ", maximum, ", height ", height);
+			CHECK(LargestJump(solve) < 0.01f);
+			// It follows as far as it may, and beyond that it stays there for a while.
+			CHECK(std::acos(Looks(solve(0.25)).z) > 0.95f * maximum);
+			CHECK(std::acos(Looks(solve(0.5)).z) < 0.3f * maximum);
+		}
+	}
+	// Nor does one that goes over it and below it, along the up of the pose.
+	const auto over = [&](double t) {
+		const float angle = 2.0f * Pi * static_cast<float>(t);
+		LookAtGoal goal;
+		goal.Shares = { 0.0f, 0.4f, 1.0f };
+		goal.Target = { 0.0f, 1.6f + 3.0f * std::sin(angle), 3.0f * std::cos(angle) };
+		return LookedAt(goal);
+	};
+	CHECK(LargestJump(over) < 0.01f);
 }
 
 TEST_CASE("Animation: the end of a limb takes the world rotation asked for")

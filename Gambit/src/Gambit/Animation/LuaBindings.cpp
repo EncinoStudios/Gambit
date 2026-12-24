@@ -1187,8 +1187,9 @@ namespace Gambit
 				"Offset?: Vec3, Share?: number, Shares?: table, Forward?: Vec3, Up?: Vec3, MaxAngle?: number, Weight?: "
 				"number }) -> integer",
 				"Turns `joint` to look at Target. Shares maps joints above it to their part of the turn, relative to "
-				"Share, its own (1). Forward and Up are directions in the joint's space (+Z and +Y). MaxAngle is in "
-				"degrees. Adds or changes the element of the LookAt component for that joint and returns its number.",
+				"Share, its own (1). Forward and Up are directions in the joint's space (+Z and +Y). It turns by up to "
+				"MaxAngle degrees (90), and back again for a target behind it. Adds or changes the element of the "
+				"LookAt component for that joint and returns its number.",
 				"Animation.SetLookAt(hero, \"Head\", { Target = ball, Shares = { Neck = 0.5 } })");
 			function(
 				"Animation.RemoveIK", "Animation.RemoveIK(entity: Entity, joint?: string|integer) -> integer",

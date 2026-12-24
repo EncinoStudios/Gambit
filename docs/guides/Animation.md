@@ -103,6 +103,8 @@ component data like any other: the inspector, commands, scene files and tweens (
   last. What should come after IK is set in `LateUpdate`.
 - Solvers turn joints and never change lengths. `Weight` 0 leaves the pose as it is; `RotationWeight` turns the end of a
   limb (a foot, a hand) to the target's rotation. Out of reach, a limb points at the target.
+- A look-at follows up to `MaxAngle` and stays there; a target further behind lets the head turn back to the pose, so that
+  it does not swing from one shoulder to the other when something passes behind it (D-147).
 - **Edit mode** shows IK too, so targets can be dragged into place in the editor.
 - A missing joint, a chain that does not run downwards, a value that is not a number and a target entity that never
   existed are reported like other animation problems. A target entity that is destroyed or disabled later is not: its
@@ -110,7 +112,8 @@ component data like any other: the inspector, commands, scene files and tweens (
 
 **Limits of FABRIK.** It counts on bones of fixed length, so uneven scales on joints inside a chain make it only get near
 the target (scales above the chain do no harm; two-bone IK stays exact either way). With tight limits it may stop short
-of a target that another pose within them would reach: give the chain more `Iterations`, or split it.
+of a target that another pose within them would reach, and jump from one pose to another while the target moves: give the
+chain more `Iterations`, or split it.
 
 **Foot placement.** `Projects/FeatureTest/Scripts/FootPlacement.lua` is the example: in `Update` it casts a ray under each
 foot, lowers the hips to the lower ground and sets a two-bone limb per foot with the ground's height and slope. It is for

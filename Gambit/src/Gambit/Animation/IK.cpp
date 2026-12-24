@@ -18,6 +18,8 @@ namespace Gambit
 		// How much a second opinion counts where the first has next to nothing to say (a straight limb, a pole on the
 		// line): it decides only there, and the result changes without a jump on the way.
 		constexpr double FallbackShare = 1e-3;
+		// The share of its full length from which a FABRIK chain starts out straightened.
+		constexpr double StretchFrom = 0.9;
 
 		bool IsFinite(const glm::dvec3& v)
 		{
@@ -152,6 +154,14 @@ namespace Gambit
 				return true;
 			}
 
+			// The normal of a plane of the model in the parent space of the joint, so that turning the joint about it
+			// moves things in that plane also when the parent is scaled unevenly.
+			[[nodiscard]] glm::dvec3 NormalToParent(size_t joint, const glm::dvec3& normal) const
+			{
+				const glm::dmat3 axes = GetParentAxes(joint);
+				return Unit(glm::transpose(axes) * normal) * (glm::determinant(axes) < 0.0 ? -1.0 : 1.0);
+			}
+
 			void SetRotation(size_t joint, const glm::dquat& rotation)
 			{
 				m_Rotations[joint] = glm::normalize(rotation);
@@ -173,9 +183,7 @@ namespace Gambit
 				{
 					return;
 				}
-				// The axis of a half turn, in the parent's space: a normal, so it mirrors with the space.
-				const double mirror = glm::determinant(inverse) < 0.0 ? -1.0 : 1.0;
-				SetRotation(joint, Arc(a, b, inverse * axis * mirror) * m_Rotations[joint]);
+				SetRotation(joint, Arc(a, b, NormalToParent(joint, axis)) * m_Rotations[joint]);
 			}
 
 			// Turns the joint so that the model directions `first` and (as far as the parent's scale allows) `second`
@@ -240,77 +248,71 @@ namespace Gambit
 			return true;
 		}
 
-		// Brings the end of a limb to `distance` from its first joint by turning the joint `mid` about `axis`, for
-		// limbs with scales that are not uniform, where the angle of a triangle does not give it.
-		void BendTo(Solver& solver, size_t mid, const glm::dvec3& axis, double distance, double full)
+		// The direction that the lower bone of a limb takes, for the end to be at `distance` from the first joint:
+		// how much of it goes along `bone`, the direction of the upper one, which is `upper` long, and how much along
+		// `aside`, which is at right angles to that. `lower` is the length of the lower bone in the parent space of
+		// the middle joint, where turning it keeps it; `inverse` leads there. A distance out of reach gives the
+		// direction that comes closest.
+		glm::dvec2 FindBend(
+			const glm::dvec3& bone, const glm::dvec3& aside, const glm::dmat3& inverse, double upper, double lower,
+			double distance)
 		{
-			const size_t end = solver.GetCount() - 1;
-			glm::dmat3 inverse(1.0);
-			if (!solver.GetParentInverse(mid, inverse))
+			const glm::dvec3 along = inverse * bone;
+			const glm::dvec3 across = inverse * aside;
+			const double size = glm::dot(along, along);
+			// Scales that keep circles in this plane keep the length of the lower bone: a triangle of known sides.
+			if (std::abs(glm::dot(across, across) - size) <= 1e-6 * size
+			    && std::abs(glm::dot(along, across)) <= 1e-6 * size)
 			{
-				return;
+				const double length = lower / std::sqrt(size);
+				const double cosine = std::clamp(
+					(distance * distance - upper * upper - length * length) / (2.0 * upper * length), -1.0, 1.0);
+				return { cosine, std::sqrt(1.0 - cosine * cosine) };
 			}
-			const glm::dquat start = solver.GetRotation(mid);
-			const double mirror = glm::determinant(inverse) < 0.0 ? -1.0 : 1.0;
-			const glm::dvec3 about = Unit(inverse * axis * mirror);
-			if (glm::dot(about, about) == 0.0)
-			{
-				return;
-			}
-			const auto miss = [&](double angle) {
-				solver.SetRotation(mid, AxisAngle(about, angle) * start);
-				return glm::length(solver.GetPosition(end) - solver.GetPosition(0)) - distance;
+
+			// Others make the end run along an ellipse, which is the same after half a turn: it is furthest from the
+			// first joint somewhere within a quarter turn of straight on, and nearest to it within one of folded back.
+			// These two angles do not depend on the distance asked for, so the one found between them does not jump.
+			const auto reached = [&](double angle) {
+				const double cosine = DMath::Cos(angle);
+				const double length = lower / glm::length(along * cosine + across * DMath::Sin(angle));
+				return std::sqrt(std::max(0.0, upper * upper + length * length + 2.0 * upper * length * cosine));
 			};
-			const double first = miss(0.0);
-			if (std::abs(first) <= 1e-7 * full)
-			{
-				return;
-			}
-			double best = 0.0;
-			double bestMiss = std::abs(first);
-			// Outwards in both directions until the distance is passed, then halving that interval.
-			for (int step = 1; step <= 64; ++step)
-			{
-				const double angle = (step % 2 == 0 ? -1.0 : 1.0) * static_cast<double>((step + 1) / 2) * (Pi / 32.0);
-				const double value = miss(angle);
-				if (std::abs(value) < bestMiss)
+			// The angle in the half turn from `start` where the distance times `sign` is greatest: the best of a few,
+			// then between its neighbours.
+			const auto extreme = [&](double start, double sign) {
+				constexpr int Steps = 32;
+				const auto value = [&](double angle) { return sign * reached(angle); };
+				double best = start;
+				for (int step = 1; step <= Steps; ++step)
 				{
-					best = angle;
-					bestMiss = std::abs(value);
+					const double angle = start + step * Pi / Steps;
+					best = value(angle) > value(best) ? angle : best;
 				}
-				if ((value < 0.0) != (first < 0.0))
+				double low = std::max(best - Pi / Steps, start);
+				double high = std::min(best + Pi / Steps, start + Pi);
+				for (int step = 0; step < 40; ++step)
 				{
-					double near = angle - (angle > 0.0 ? Pi / 32.0 : -Pi / 32.0);
-					double far = angle;
-					for (int halving = 0; halving < 40; ++halving)
+					const double third = (high - low) / 3.0;
+					if (value(low + third) >= value(high - third))
 					{
-						const double middle = 0.5 * (near + far);
-						((miss(middle) < 0.0) == (first < 0.0) ? near : far) = middle;
+						high -= third;
 					}
-					static_cast<void>(miss(0.5 * (near + far)));
-					return;
+					else
+					{
+						low += third;
+					}
 				}
-			}
-			// The distance is out of reach: the angle that comes closest, found more finely.
-			double low = best - Pi / 32.0;
-			double high = best + Pi / 32.0;
-			for (int step = 0; step < 40; ++step)
+				return 0.5 * (low + high);
+			};
+			double far = extreme(-0.5 * Pi, 1.0);
+			double near = extreme(0.5 * Pi, -1.0);
+			for (int halving = 0; halving < 48; ++halving)
 			{
-				const double third = (high - low) / 3.0;
-				if (std::abs(miss(low + third)) < std::abs(miss(high - third)))
-				{
-					high -= third;
-				}
-				else
-				{
-					low += third;
-				}
+				const double middle = 0.5 * (far + near);
+				(reached(middle) >= distance ? far : near) = middle;
 			}
-			const double found = std::abs(miss(0.5 * (low + high)));
-			if (!(found < bestMiss - 1e-9 * full))
-			{
-				static_cast<void>(miss(best));
-			}
+			return { DMath::Cos(0.5 * (far + near)), DMath::Sin(0.5 * (far + near)) };
 		}
 
 		// The side the middle joint bends to in the rest pose, in the space of the first joint; zero when straight.
@@ -365,6 +367,20 @@ namespace Gambit
 			}
 			const glm::dvec3 axis = Unit(glm::cross(center, direction), Perpendicular(center));
 			return AxisAngle(axis, angle) * center;
+		}
+
+		// Where a look-at looks when its target is in `direction` and it may turn by `maximum` from `ahead` (all unit):
+		// there, or as far towards it as it may. Behind, halfway from the limit to straight back, the turn begins to
+		// go back, down to none at all: a target that passes behind would else throw it from one side to the other.
+		glm::dvec3 ClampGaze(const glm::dvec3& direction, const glm::dvec3& ahead, double maximum)
+		{
+			const double angle = DMath::Acos(std::clamp(glm::dot(direction, ahead), -1.0, 1.0));
+			if (angle <= maximum)
+			{
+				return direction;
+			}
+			const double left = std::min(2.0 * (Pi - angle) / (Pi - maximum), 1.0);
+			return ClampToCone(direction, ahead, maximum * left * left * (3.0 - 2.0 * left));
 		}
 
 		// Turns joint `index` of a FABRIK chain so that the model vector `moving` (of something below it) points
@@ -489,18 +505,21 @@ namespace Gambit
 			}
 		}
 
-		// First the middle joint takes the angle of the triangle with sides upper, lower and distance ...
-		const double cosine =
-			std::clamp((distance * distance - upper * upper - lower * lower) / (2.0 * upper * lower), -1.0, 1.0);
+		// First the middle joint turns the lower bone, in the plane of the bend, until the end is at the distance ...
+		glm::dmat3 above(1.0);
+		if (!solver.GetParentInverse(mid, above))
+		{
+			return false;
+		}
 		const glm::dvec3 outwards = Unit(Reject(side, bone), Perpendicular(bone));
-		const glm::dvec3 folded = bone * cosine - outwards * std::sqrt(std::max(0.0, 1.0 - cosine * cosine));
-		const glm::dvec3 axis = glm::cross(outwards, bone);
-		solver.Aim(mid, c - b, folded, axis);
-		BendTo(solver, mid, axis, distance, full);
+		const glm::dvec2 bend = FindBend(bone, -outwards, above, upper, glm::length(above * (c - b)), distance);
+		const glm::dvec3 normal = glm::cross(outwards, bone);
+		solver.Aim(mid, c - b, bone * bend.x - outwards * bend.y, normal);
 
-		// ... then the first joint turns the bent limb, as a whole, to the target.
+		// ... then the first joint turns the bent limb, as a whole, to the target. The middle joint is on this side of
+		// the chord also where the limb is straight or folded flat and shows none.
 		const glm::dvec3 bentChord = Unit(solver.GetPosition(end) - a, bone);
-		const glm::dvec3 bentSide = Reject(b - a, bentChord) / upper + Unit(Reject(side, bentChord)) * FallbackShare;
+		const glm::dvec3 bentSide = glm::cross(bentChord, normal);
 		solver.Align(0, bentChord, bentSide, reach, wanted);
 		solver.Store(chain);
 		return true;
@@ -519,7 +538,6 @@ namespace Gambit
 		{
 			return false;
 		}
-		const glm::dvec3 target(inverse * glm::dvec4(glm::dvec3(goal.Target), 1.0));
 		const glm::dmat3 above(chain.Base);
 		Solver solver(detached);
 		const size_t end = count - 1;
@@ -552,11 +570,38 @@ namespace Gambit
 		}
 
 		const double tolerance = goal.Tolerance > 0.0f ? goal.Tolerance : 0.0;
-		// How far the last joint is from the target, in the model.
-		const auto miss = [&] { return glm::length(above * (solver.GetPosition(end) - target)); };
+		const int iterations = std::clamp(goal.Iterations, 0, 1000);
+		const bool limited = !goal.Limits.empty();
 		const glm::dvec3 root = solver.GetPosition(0);
+		const glm::dvec3 target(inverse * glm::dvec4(glm::dvec3(goal.Target), 1.0));
 		const double distance = glm::length(target - root);
 		const glm::dvec3 line = Unit(target - root, glm::dvec3(0.0, 1.0, 0.0));
+		// How far the last joint is from the target, in the model.
+		const auto miss = [&] { return glm::length(above * (solver.GetPosition(end) - target)); };
+
+		// Near its full length a free chain starts out the straighter the nearer it is: the passes below would come to
+		// a straight chain only after very many rounds, and it would snap straight where the target goes out of reach.
+		const double stretch = std::clamp((distance / total - StretchFrom) / (1.0 - StretchFrom), 0.0, 1.0);
+		if (!limited && stretch > 0.0 && iterations > 0)
+		{
+			const double share = stretch * stretch * (3.0 - 2.0 * stretch);
+			std::vector<glm::dvec3> bones(end);
+			for (size_t index = 0; index < end; ++index)
+			{
+				bones[index] = Unit(solver.GetPosition(index + 1) - solver.GetPosition(index));
+			}
+			for (size_t index = 0; index < end; ++index)
+			{
+				solver.Aim(
+					index, solver.GetPosition(index + 1) - solver.GetPosition(index),
+					bones[index] * (1.0 - share) + line * share, glm::dvec3(0.0));
+			}
+			if (stretch == 1.0)
+			{
+				solver.Store(chain);
+				return true;
+			}
+		}
 		// A chain that lies on the line to a target it could fold towards would only ever slide along it: it is bent a
 		// little first.
 		bool onLine = distance < total - 1e-6 * total && miss() > tolerance;
@@ -585,9 +630,7 @@ namespace Gambit
 			}
 		}
 
-		const bool limited = !goal.Limits.empty();
 		std::vector<glm::dvec3> wanted(count);
-		const int iterations = std::clamp(goal.Iterations, 0, 1000);
 		for (int iteration = 0; iteration < iterations; ++iteration)
 		{
 			if (miss() <= tolerance)
@@ -596,6 +639,7 @@ namespace Gambit
 			}
 			if (distance >= total)
 			{
+				// Out of reach: a straight line towards it.
 				wanted[0] = root;
 				for (size_t index = 0; index < end; ++index)
 				{
@@ -683,24 +727,28 @@ namespace Gambit
 				{
 					break;
 				}
-				const glm::dvec3 direction = ClampToCone(Unit(toTarget), looking, maximum);
+				const glm::dvec3 direction = ClampGaze(Unit(toTarget), looking, maximum);
 				const glm::dvec3 now = Unit(solver.GetAxes(tip) * forward);
 				const glm::dvec3 nowUp = solver.GetAxes(tip) * up;
-				const glm::dquat straight = Arc(now, direction, nowUp);
-				// The pose's up, or where looking straight along it, the up that the shortest turn would give.
-				double along = glm::dot(upright, direction);
-				for (int square = 0; square < 6; ++square)
+				// The shortest way there, which is no jump from its neighbours; the joint that completes the turn also
+				// brings the up right.
+				glm::dquat turn = Arc(now, direction, nowUp);
+				if (last)
 				{
-					along *= along;
-				}
-				const glm::dvec3 newUp = Reject(upright, direction)
-					+ Reject(Arc(looking, direction, upright) * upright, direction) * (FallbackShare * along);
-				glm::dmat3 from(1.0);
-				glm::dmat3 to(1.0);
-				glm::dquat turn = straight;
-				if (Frame(now, nowUp, from) && Frame(direction, newUp, to))
-				{
-					turn = glm::quat_cast(to * glm::transpose(from));
+					// The pose's up, or where looking straight along it, the up that the shortest turn would give.
+					double along = glm::dot(upright, direction);
+					for (int square = 0; square < 6; ++square)
+					{
+						along *= along;
+					}
+					const glm::dvec3 newUp = Reject(upright, direction)
+						+ Reject(Arc(looking, direction, upright) * upright, direction) * (FallbackShare * along);
+					glm::dmat3 from(1.0);
+					glm::dmat3 to(1.0);
+					if (Frame(now, nowUp, from) && Frame(direction, newUp, to))
+					{
+						turn = glm::quat_cast(to * glm::transpose(from));
+					}
 				}
 				const glm::dquat part = Part(turn, fraction);
 				const glm::dvec3 first = solver.GetAxes(joint) * forward;

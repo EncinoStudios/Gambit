@@ -9,10 +9,14 @@ Running log of the implementation of `T16.md`. Newest state at the top of each l
   tests. Committed together with a).
 - [x] c) mixer: extraction, pulled rendering, buses, spatial, voices, limiter, streaming, tests on samples (D-162,
   D-163)
-- [ ] d) real and null device, loss and recovery, thread sanitizer, `--no-audio`, `sim.run` with sound, settings
+- [x] d) real and null device (`AudioOutput`), loss and recovery, `--no-audio`, `sim.run` with sound
+  (`AudioRecorder`), project settings; thread sanitizer (clang, `Audio: *`): no reports; ASan+UBSan after d): clean
+- No executable runs a game interactively yet (the runtime and the editor have no play mode), so `AudioOutput` has no
+  caller outside the tests; whoever adds play mode keeps one next to the world and passes
+  `ApplicationSpecification::EnableAudio`.
 - [ ] e) FeatureTest scene, guides, API docs, cost, ROADMAP `review`
 - [x] ASan + UBSan (clang) over `Audio: *` after b): clean. UBSan was off for libogg and libvorbis themselves, which
-  do pointer arithmetic on null and shift into the sign bit in correct files; ASan was on. Rerun after c) and d).
+  do pointer arithmetic on null and shift into the sign bit in correct files; ASan was on. Rerun after d): clean.
 
 ## Decisions of the simulation not written in D-157 (to be kept in the Audio guide)
 - A sound does not advance in the tick it starts in; fades run from the tick they are asked for in.

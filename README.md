@@ -61,7 +61,7 @@ Choose the compiler with `CC` / `CXX`, e.g. `CC=clang CXX=clang++ python3 script
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md): what Gambit must do
 - [docs/DECISIONS.md](docs/DECISIONS.md): design decisions, cited as `D-0xx`
 - [docs/ROADMAP.md](docs/ROADMAP.md): plan and status; task briefs live in `docs/tasks/`
-- Guides: [ECS](docs/guides/ECS.md), [Rendering](docs/guides/Rendering.md)
+- Guides: [ECS](docs/guides/ECS.md), [Rendering](docs/guides/Rendering.md), [Audio](docs/guides/Audio.md)
 - [.claude/skills/build-and-test](.claude/skills/build-and-test/SKILL.md),
   [.claude/skills/code-review](.claude/skills/code-review/SKILL.md) and
   [.claude/skills/add-shader](.claude/skills/add-shader/SKILL.md)

@@ -75,6 +75,10 @@ namespace Gambit
 		{
 			specification.EnableGraphics = false;
 		}
+		if (args.HasFlag("--no-audio"))
+		{
+			specification.EnableAudio = false;
+		}
 		const bool wantsFrames = args.HasFlag("--frames")
 			|| std::ranges::any_of(args.Args, [](const std::string& arg) { return arg.starts_with("--frames="); });
 		if (wantsFrames)

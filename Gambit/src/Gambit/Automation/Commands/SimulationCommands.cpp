@@ -1,5 +1,6 @@
 #include "gbpch.h"
 
+#include "Gambit/Audio/AudioRecorder.h"
 #include "Gambit/Automation/BuiltinCommands.h"
 #include "Gambit/Automation/Commands/CommandSupport.h"
 #include "Gambit/Core/LogSinks.h"
@@ -12,6 +13,40 @@ namespace Gambit::Commands
 		using namespace CommandSupport;
 
 		constexpr int64_t MaxTicks = 1'000'000;
+
+		Json LevelsJson(const AudioLevels& levels)
+		{
+			Json json = Json::object();
+			json["peak"] = levels.Peak;
+			json["loudness"] = levels.Loudness;
+			json["clipped"] = levels.Limited;
+			return json;
+		}
+
+		// Where sim.run writes its sound: a new .wav file of the project (normalized).
+		Result<std::string> SoundPath(EditorContext& context, const Json& arguments)
+		{
+			if (context.IsDryRun())
+			{
+				return MakeCommandError(CommandErrorCode::Unsupported, "a dry run writes no sound file");
+			}
+			Result<std::string> path = FileSystem::NormalizePath(GetString(arguments, "audio"));
+			if (!path)
+			{
+				return MakeCommandError(CommandErrorCode::InvalidArguments, path.GetError().Message);
+			}
+			if (!path->ends_with(".wav") || FileSystem::IsAbsolutePath(*path))
+			{
+				return MakeCommandError(
+					CommandErrorCode::InvalidArguments, "audio must be a .wav file below the project directory");
+			}
+			if (!GetBool(arguments, "overwrite", false) && context.GetProject()->GetVFS().Exists(*path))
+			{
+				return MakeCommandError(
+					CommandErrorCode::AlreadyExists, std::format("'{}' exists (pass overwrite to replace it)", *path));
+			}
+			return path;
+		}
 
 		CommandResult SimRun(EditorContext& context, const Json& arguments)
 		{
@@ -47,12 +82,47 @@ namespace Gambit::Commands
 			const auto ticks = static_cast<uint64_t>(GetInteger(arguments, "ticks"));
 			const bool recordHashes = GetBool(arguments, "hashes", false);
 
+			// The sound of the run, pulled from the mixer in step with the ticks (D-159).
+			Scope<AudioRecorder> recorder;
+			std::string soundPath;
+			if (Has(arguments, "audio"))
+			{
+				Result<std::string> path = SoundPath(context, arguments);
+				if (!path)
+				{
+					return Fail(path.GetError());
+				}
+				soundPath = std::move(*path);
+				if (ticks > static_cast<uint64_t>(AudioRecorder::MaxSeconds) * hz)
+				{
+					return Fail(
+						CommandErrorCode::InvalidArguments,
+						std::format("a recording is at most {} seconds long", AudioRecorder::MaxSeconds));
+				}
+				AudioRecorderSettings settings;
+				settings.SimulationHz = hz;
+				settings.MaxVoices = context.GetProject()->GetSettings().Audio.MaxVoices;
+				Result<Scope<AudioRecorder>> made = AudioRecorder::Create(settings);
+				if (!made)
+				{
+					return Fail(made.GetError());
+				}
+				recorder = std::move(*made);
+			}
+
 			Json data = Json::object();
 			data["initialHash"] = HexText(world.ComputeStateHash());
 			Json hashes = Json::array();
 			for (uint64_t tick = 0; tick < ticks; ++tick)
 			{
 				world.Tick(step, SimulationMode::Play);
+				if (recorder != nullptr)
+				{
+					if (Result<void> captured = recorder->Capture(world); !captured)
+					{
+						return Fail(captured.GetError());
+					}
+				}
 				if (recordHashes)
 				{
 					hashes.push_back(HexText(world.ComputeStateHash()));
@@ -69,6 +139,29 @@ namespace Gambit::Commands
 			if (recordHashes)
 			{
 				data["hashes"] = std::move(hashes);
+			}
+
+			if (recorder != nullptr)
+			{
+				const std::vector<std::byte> file = recorder->EncodeWav();
+				if (Result<void> written =
+				        context.GetProject()->GetVFS().Write(soundPath, std::span<const std::byte>(file));
+				    !written)
+				{
+					return Fail(written.GetError());
+				}
+				Json audio = LevelsJson(recorder->GetLevels());
+				audio["path"] = soundPath;
+				audio["sampleRate"] = recorder->GetSampleRate();
+				audio["frames"] = recorder->GetFrameCount();
+				audio["voicesStarted"] = recorder->GetVoicesStarted();
+				Json seconds = Json::array();
+				for (const AudioLevels& levels : recorder->GetSeconds())
+				{
+					seconds.push_back(LevelsJson(levels));
+				}
+				audio["seconds"] = std::move(seconds);
+				data["audio"] = std::move(audio);
 			}
 
 			const ScriptEngine* scripts = ScriptEngine::Find(world);
@@ -211,10 +304,17 @@ namespace Gambit::Commands
 		                       BooleanArg("hashes", "Also return the state hash after every tick").WithDefault(false),
 		                       ArrayArg(
 								   "components", ArgumentType::String,
-								   "Component types whose values to return for every entity that has them") },
+								   "Component types whose values to return for every entity that has them"),
+		                       StringArg(
+								   "audio",
+								   "Write what the run sounds like to this new .wav file of the project (48 kHz "
+								   "stereo, "
+								   "at most 600 s of ticks) and report its levels"),
+		                       BooleanArg("overwrite", "Replace the sound file if it exists").WithDefault(false) },
 				.ResultDescription = "{ ticks, simulationHz, seed, tick, time, entityCount, initialHash, stateHash, "
 									 "scriptErrors, loadedScenes, "
-									 "hashes?, dump? }",
+									 "hashes?, dump?, audio?: { path, sampleRate, frames, voicesStarted, peak, "
+									 "loudness, clipped, seconds: [{ peak, loudness, clipped }] } }",
 				.Flags = CommandFlags::RequiresScene,
 			},
 			SimRun);

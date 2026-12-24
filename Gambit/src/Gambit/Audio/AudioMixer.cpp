@@ -150,6 +150,7 @@ namespace Gambit
 		// Of the mixer's thread.
 		float LimiterGain = 1.0f;
 		float LimiterRelease = 0.0f;
+		std::atomic<uint64_t> LimitedFrames{ 0 };
 
 		// The streams to decode ahead; the lock is never taken by the mixer's thread.
 		std::mutex StreamMutex;
@@ -471,6 +472,10 @@ namespace Gambit
 				{
 					LimiterGain = LimiterCeiling / peak;
 				}
+				if (peak > LimiterCeiling)
+				{
+					LimitedFrames.fetch_add(1, std::memory_order_relaxed);
+				}
 				frame[0] = std::clamp(frame[0] * LimiterGain, -LimiterCeiling, LimiterCeiling);
 				frame[1] = std::clamp(frame[1] * LimiterGain, -LimiterCeiling, LimiterCeiling);
 			}
@@ -561,7 +566,9 @@ namespace Gambit
 
 	AudioMixerStats AudioMixer::GetStats() const noexcept
 	{
-		return m_State->Stats;
+		AudioMixerStats stats = m_State->Stats;
+		stats.LimitedFrames = m_State->LimitedFrames.load(std::memory_order_relaxed);
+		return stats;
 	}
 
 	void AudioMixer::SetPlayerVolume(AudioBus bus, float volume)

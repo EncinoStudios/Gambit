@@ -34,8 +34,8 @@ namespace Gambit
 			scene.Items.push_back(std::move(item));
 		};
 
-		for (const auto&& [handle, id, source, transform] :
-		     world.View<const IDComponent, const AudioSourceComponent, const WorldTransformComponent>().each())
+		entt::registry& registry = world.GetRegistry();
+		for (const auto&& [handle, id, source] : world.View<const IDComponent, const AudioSourceComponent>().each())
 		{
 			const AudioSourceState* state = audio->FindSourceState(id.ID);
 			if (!source.Playing || state == nullptr || !state->Running)
@@ -55,8 +55,10 @@ namespace Gambit
 			item.Pitch = std::min(source.Pitch, MaxAudioPitch);
 			item.Gain = std::clamp(source.Volume, 0.0f, MaxAudioVolume) * state->Fade.Get();
 			item.Bus = source.Bus;
-			item.Spatial = source.Spatial;
-			item.Position = glm::vec3(transform.Matrix[3]);
+			// A source without a place is heard the same everywhere.
+			const auto* transform = registry.try_get<WorldTransformComponent>(handle);
+			item.Spatial = source.Spatial && transform != nullptr;
+			item.Position = transform != nullptr ? glm::vec3(transform->Matrix[3]) : glm::vec3(0.0f);
 			item.Distance = { source.DistanceModel, source.MinDistance, source.MaxDistance, source.Rolloff };
 			item.Priority = source.Priority;
 			add(std::move(item), state->Velocity, source.Doppler);

@@ -54,12 +54,15 @@ namespace Gambit
 		// VSync and ApplicationName fields of Graphics are taken from this specification). Frames then render between
 		// the device's BeginFrame and Present.
 		bool EnableGraphics = false;
+		// Whether a host that runs a simulation plays its sound (AudioOutput); off: nothing is mixed. Sound is part of
+		// the simulation either way (D-157).
+		bool EnableAudio = true;
 		GraphicsDeviceSpecification Graphics;
 	};
 
 	// Applies the arguments every Gambit executable understands to `specification`: --headless, --frames N (sets
-	// FrameLimit), --hz N (SimulationHz) and --no-gpu (no graphics device, for machines without Vulkan and dedicated
-	// simulation runs). Fails with a message for malformed values.
+	// FrameLimit), --hz N (SimulationHz), --no-gpu (no graphics device, for machines without Vulkan and dedicated
+	// simulation runs) and --no-audio (no sound). Fails with a message for malformed values.
 	[[nodiscard]] Result<void>
 	ApplyStandardArguments(const ApplicationCommandLineArgs& args, ApplicationSpecification& specification);
 

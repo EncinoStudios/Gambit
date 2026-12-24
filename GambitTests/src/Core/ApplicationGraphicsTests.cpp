@@ -112,3 +112,12 @@ TEST_CASE("Core: Application without graphics has no graphics device")
 	REQUIRE(application.Initialize().HasValue());
 	CHECK_FALSE(application.HasGraphicsDevice());
 }
+
+TEST_CASE("Core: ApplyStandardArguments --no-audio turns sound off")
+{
+	ApplicationSpecification specification;
+	CHECK(specification.EnableAudio);
+	const char* arguments[] = { "app", "--no-audio" };
+	REQUIRE(ApplyStandardArguments({ 2, arguments }, specification).HasValue());
+	CHECK_FALSE(specification.EnableAudio);
+}

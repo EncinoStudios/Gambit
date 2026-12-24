@@ -15,7 +15,7 @@ namespace Gambit
 		if (const Result<void> parsed = ApplyStandardArguments(args, specification); !parsed)
 		{
 			GB_ERROR("{}", parsed.GetError().Message);
-			GB_ERROR("Usage: GambitRuntime [--headless] [--frames N] [--hz N] [--no-gpu]");
+			GB_ERROR("Usage: GambitRuntime [--headless] [--frames N] [--hz N] [--no-gpu] [--no-audio]");
 			return nullptr;
 		}
 

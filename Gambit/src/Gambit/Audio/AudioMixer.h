@@ -22,6 +22,7 @@ namespace Gambit
 		uint32_t Voices = 0;        // sounds with a voice, as of the last Update
 		uint32_t Silenced = 0;      // sounds without one, because MaxVoices others matter more
 		uint64_t VoicesStarted = 0; // since the mixer was made
+		uint64_t LimitedFrames = 0; // output frames that were too loud and that the limiter turned down
 	};
 
 	// Makes the sound of a simulation (D-158): stereo frames of an AudioScene. Update is called by the game's thread,

@@ -151,6 +151,9 @@ Notes on behaviour that is easy to get wrong:
   are 64-bit unsigned integers (`seed` takes the whole range). Its `warnings` name the data of the scene, and of scenes and
   prefabs that scripts load during the run, that could not be read (D-097), and content
   that physics could not simulate (D-113): the run went on without it.
+- `sim.run` with `audio` also writes what the run sounds like to that new `.wav` file of the project (`overwrite` to
+  replace one; not in a dry run; at most 600 s of ticks) and returns `audio` with `peak`, `loudness` (dBFS), `clipped`
+  and the same for every second (`docs/guides/Audio.md`, D-159).
 - `test.run` fails (`failed`, or `not-found` when no test matches) when a test fails, raises or a script does not load,
   and its result carries the data **also then** (`{"ok": false, "error": {...}, "data": {...}}`). `gambit test` (without
   `list` or `run`) is the form for people and CI: a summary, `--junit <file>`, exit code 0, 1 or 2 (wrong options)

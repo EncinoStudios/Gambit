@@ -48,6 +48,7 @@ one of `Input`, `PreUpdate`, `Update`, `PrePhysics`, `Physics`, `PostPhysics`, `
 | Events | `world:Emit(name, payload)`, `world:Events(name)` |
 | Input | `Input.IsDown/WasPressed/WasReleased/GetAxis/GetAxis2D(action)`, raw keys, mouse and gamepads with `Key`, `MouseButton`, `GamepadButton`, `GamepadAxis` |
 | Math | `Vec2`, `Vec3`, `Vec4`, `Quat`, `Color`, `Mat4`, `Math.*` |
+| Sound | `Audio.Play/Stop/Pause/Resume/Seek`, `PlayOneShot`, `PlayMusic`, `SetBusVolume`, `GetBusVolume`, `GetDuration`, `StopAll` (`docs/guides/Audio.md`) |
 | Output | `print`, `Log.Info/Warn/Error`, `Debug.DrawLine/DrawBox/DrawSphere` |
 | Library | `SortedPairs`, `Table.Copy/Keys/Count`, `StateMachine` |
 

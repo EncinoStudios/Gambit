@@ -116,7 +116,9 @@ The reflected struct `ProjectSettings` after `"Version"`. A new project has thes
   "Rendering": { "Environment": "0x0000000000000000", "Tonemapper": "ACES", "ExposureEV100": 15.0 },
   "Export": { "OutputName": "Demo", "Compress": true },
   "Physics": { "Gravity": [0.0, -9.81, 0.0], "CollisionSteps": 1, "Layers": ["Default"], "Collisions": [],
-               "MaxBodies": 10240, "MaxBodyPairs": 65536, "MaxContactConstraints": 20480 }
+               "MaxBodies": 10240, "MaxBodyPairs": 65536, "MaxContactConstraints": 20480 },
+  "Audio": { "MaxVoices": 64, "MasterVolume": 1.0, "MusicVolume": 1.0, "SFXVolume": 1.0, "VoiceVolume": 1.0,
+             "UIVolume": 1.0, "DopplerFactor": 1.0, "SpeedOfSound": 343.0 }
 }
 ```
 
@@ -127,7 +129,7 @@ the defaults of every scene (D-058; the fields of `ShadowSettings` and `AmbientO
 their defaults). `Physics` is `PhysicsSettings`: up to 32 named `Layers`, and `Collisions`
 (`{ "Layer": name, "CollidesWith": [names] }`; a layer without a rule collides with every layer). Version 1 files had a linear `Exposure` multiplier (and called the
 Khronos tonemapper `PBRNeutral`); they load with `ExposureEV100 = 15 - log2(Exposure)` and are written as version 2 when
-saved. The file is named `<Name>.gproject`; tools accept the file or the
+saved. `Audio` is `AudioSettings` (`docs/guides/Audio.md`). The file is named `<Name>.gproject`; tools accept the file or the
 directory that holds exactly one. `Project::New` also creates the folders, a default `InputActions.json` and
 `Scenes/Main.gscene` with a camera, a sun and the sky (D-067; or empty), and never overwrites files that exist.
 
@@ -148,7 +150,8 @@ does not break references:
 `ImportSettings` belong to the importer of the type (textures: the reflected struct `TextureImportSettings`,
 `{ "Srgb": true, "GenerateMips": true, "Filter": "Linear", "WrapU": "Repeat", "WrapV": "Repeat" }`, `Filter` also
 `Nearest`, wraps also `ClampToEdge` and `MirroredRepeat`; glTF models: `ModelImportSettings`,
-`{ "ImportColliders": true, "ImportLights": false, "ImportCameras": false }`; missing members take these defaults). Files that contain
+`{ "ImportColliders": true, "ImportLights": false, "ImportCameras": false }`; audio: `Streaming`, `LoopStart`, `LoopEnd`,
+`Gain`, see `docs/guides/Audio.md`; missing members take these defaults). Files that contain
 assets (glTF models, D-038) list them with their handles, so that re-importing keeps references to them:
 
 ```json
@@ -170,7 +173,7 @@ comes back gets its old handle. Keys and handles are unique. A listed handle tha
 merged from another one, or a built-in handle) is not registered by the scan, and the next import gives its key a new
 handle and rewrites the `.meta` file, with a warning. Commit the `.meta` files together with the assets. A scan of the
 project (`AssetManager::Scan`) finds every file whose name says it is an asset (`DetectAssetType`: `.gscene` `.gprefab`
-`.png` `.jpg` `.tga` `.bmp` (textures), `.hdr` (environments), `.glb` `.gltf` (models), `.gmat` `.lua` `.wav` `.ogg`
+`.png` `.jpg` `.tga` `.bmp` (textures), `.hdr` (environments), `.glb` `.gltf` (models), `.gmat` `.lua` `.wav` `.ogg` `.mp3` `.flac`
 `.ttf` `.svg` `.csv`, and `InputActions.json`) below the
 asset directories (`Assets`, `Scenes`, `Data`, `Scripts`) and creates the `.meta` file of the ones that have none. It
 warns about:

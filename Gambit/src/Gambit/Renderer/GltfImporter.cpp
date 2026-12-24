@@ -1011,6 +1011,14 @@ namespace Gambit
 				{
 					return targets.GetError();
 				}
+				if (mesh.Normals.empty() || mesh.Tangents.empty())
+				{
+					// The vertices of their own that the corners get below are moved like the ones they come from.
+					if (Result<void> spent = m_Budget.Spend(CountDeltasOfCorners(mesh), MorphDeltaSize); !spent)
+					{
+						return spent.GetError();
+					}
+				}
 				Submesh submesh;
 				submesh.IndexCount = static_cast<uint32_t>(mesh.Indices.size());
 				submesh.VertexCount = static_cast<uint32_t>(vertexCount);
@@ -1048,6 +1056,29 @@ namespace Gambit
 				for (const MorphTarget& target : mesh.Morphs)
 				{
 					count += target.Vertices.size();
+				}
+				return count;
+			}
+
+			// How many deltas there are when every corner of every triangle has a vertex of its own.
+			static size_t CountDeltasOfCorners(const MeshData& mesh)
+			{
+				if (mesh.Morphs.empty())
+				{
+					return 0;
+				}
+				std::vector<size_t> deltas(mesh.Positions.size(), 0);
+				for (const MorphTarget& target : mesh.Morphs)
+				{
+					for (const uint32_t vertex : target.Vertices)
+					{
+						++deltas[vertex];
+					}
+				}
+				size_t count = 0;
+				for (const uint32_t vertex : mesh.Indices)
+				{
+					count += deltas[vertex];
 				}
 				return count;
 			}

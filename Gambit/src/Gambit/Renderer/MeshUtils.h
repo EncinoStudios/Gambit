@@ -25,7 +25,7 @@ namespace Gambit
 		void AddMorphOffset(AABB& moved, const AABB& deltas, float weight);
 
 		// The weight of every morph target of a mesh with the default weights `defaults`: those of `weights`, the
-		// defaults beyond them.
+		// defaults beyond them and where a weight is not finite (a script may have divided by zero).
 		[[nodiscard]] std::vector<float>
 		ResolveMorphWeights(std::span<const float> defaults, std::span<const float> weights);
 

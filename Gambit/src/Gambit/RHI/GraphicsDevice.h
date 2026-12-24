@@ -98,6 +98,7 @@ namespace Gambit
 		uint32_t MaxTextureArrayLayers = 0;
 		uint32_t MaxColorAttachments = 0;
 		uint32_t MaxPushConstantsSize = 0;
+		uint32_t MaxStorageBufferRange = 0; // bytes of a storage buffer that a shader can see
 		uint32_t MaxBoundDescriptorSets = 0;
 		uint32_t MaxComputeWorkGroupInvocations = 0;
 		glm::uvec3 MaxComputeWorkGroupSize{ 0 };

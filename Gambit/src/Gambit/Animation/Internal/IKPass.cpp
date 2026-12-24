@@ -36,7 +36,7 @@ namespace Gambit::Internal
 		bool IsInvertible(const glm::mat4& matrix)
 		{
 			const float determinant = glm::determinant(glm::mat3(matrix));
-			return std::isfinite(determinant) && determinant != 0.0f;
+			return std::isfinite(determinant) && determinant != 0.0f && IsFinite(glm::vec3(matrix[3]));
 		}
 
 		// The pose of an animator as it is now, IK included, with the matrices of its joints in the animator's space.
@@ -510,7 +510,13 @@ namespace Gambit::Internal
 				{
 					return std::nullopt;
 				}
-				return WorldOf(entity) * local;
+				const glm::mat4 place = WorldOf(entity) * local;
+				if (!IsFinite(glm::vec3(place[3])))
+				{
+					Report(character.Owner, std::format("its {} has a target that is not finite", component));
+					return std::nullopt;
+				}
+				return place;
 			}
 
 			// Finds the joints from `from` down to `to` for m_Path; false when `from` is not above `to`.

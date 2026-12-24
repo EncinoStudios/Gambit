@@ -212,7 +212,13 @@ namespace Gambit::MeshUtils
 	std::vector<float> ResolveMorphWeights(std::span<const float> defaults, std::span<const float> weights)
 	{
 		std::vector<float> resolved(defaults.begin(), defaults.end());
-		std::copy_n(weights.begin(), std::min(weights.size(), resolved.size()), resolved.begin());
+		for (size_t target = 0; target < std::min(weights.size(), resolved.size()); ++target)
+		{
+			if (std::isfinite(weights[target]))
+			{
+				resolved[target] = weights[target];
+			}
+		}
 		return resolved;
 	}
 

@@ -780,6 +780,7 @@ namespace Gambit
 		out.MaxTextureArrayLayers = limits.maxImageArrayLayers;
 		out.MaxColorAttachments = limits.maxColorAttachments;
 		out.MaxPushConstantsSize = limits.maxPushConstantsSize;
+		out.MaxStorageBufferRange = limits.maxStorageBufferRange;
 		out.MaxBoundDescriptorSets = limits.maxBoundDescriptorSets;
 		out.MaxComputeWorkGroupInvocations = limits.maxComputeWorkGroupInvocations;
 		out.MaxComputeWorkGroupSize = glm::uvec3(

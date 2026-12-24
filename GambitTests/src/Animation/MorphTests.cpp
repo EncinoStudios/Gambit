@@ -273,7 +273,7 @@ TEST_CASE("Animation: morph targets that cannot be are errors of the import")
 		fails(quad, "not finite");
 	}
 	{
-		// The same accessor again and again asks for more than the budget gives.
+		// The same accessor again and again is fine as long as it is little (HostileRigTests has the rest).
 		Quad quad;
 		const int positions = quad.Vectors({ 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 });
 		quad.Gltf.Document["accessors"][positions] = Json{
@@ -411,6 +411,71 @@ TEST_CASE("Animation: a tween moves a morph weight, and a weight it moves is in 
 	CHECK(scene.Scene->ComputeStateHash() != before);
 }
 
+TEST_CASE("Animation: a model reloaded with other morph targets while a clip moves them")
+{
+	// `count` targets at the weights `defaults`, which the clip moves to 1, 2, 3, ...
+	const auto file = [](int count) {
+		Quad quad;
+		Json names = Json::array();
+		std::vector<float> keys(static_cast<size_t>(count), 0.0f);
+		for (int target = 0; target < count; ++target)
+		{
+			quad.Target(Json{ { "POSITION", quad.Vectors(std::vector<float>(12, 1.0f)) } });
+			names.push_back(std::format("T{}", target));
+			keys.push_back(static_cast<float>(target + 1));
+		}
+		Json& document = quad.Gltf.Document;
+		document["meshes"][0]["extras"] = { { "targetNames", names } };
+		document["meshes"][0]["weights"] = std::vector<float>(static_cast<size_t>(count), 0.5f);
+		const int times = quad.Gltf.Accessor<float>({ 0, 1 }, GltfBuilder::Float, "SCALAR");
+		const int weights = quad.Gltf.Accessor<float>(keys, GltfBuilder::Float, "SCALAR");
+		document["animations"] = Json::array(
+			{ Json{ { "name", "swell" },
+		            { "samplers", Json::array({ Json{ { "input", times }, { "output", weights } } }) },
+		            { "channels",
+		              Json::array({ Json{ { "sampler", 0 },
+		                                  { "target", Json{ { "node", 0 }, { "path", "weights" } } } } }) } } });
+		return quad;
+	};
+	RendererProject project;
+	Quad first = file(2);
+	const Result<Ref<Asset>> loaded = first.Load(project);
+	REQUIRE(loaded.HasValue());
+	World world(project.Types.Registry);
+	REQUIRE(ModelUtils::Instantiate(world, *std::static_pointer_cast<Model>(*loaded)).HasValue());
+	REQUIRE(AttachAnimation(world, { &project.Assets }).HasValue());
+	Entity quad = world.FindEntityByName("Quad");
+	Entity animator;
+	for (const entt::entity entity : world.View<AnimatorComponent>())
+	{
+		animator = Entity(entity, &world);
+	}
+	REQUIRE((quad && animator));
+	PlayOptions options;
+	options.Loop = false;
+	const UUID clip = animator.GetComponent<AnimatorComponent>().Clips.at(0);
+	REQUIRE(PlayClip(world, animator, clip, options).HasValue());
+	const auto step = [&world] { world.Tick(TimeStep(0.5f), SimulationMode::Play); };
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 0.5f, 1.0f });
+
+	const auto reload = [&project, &file](int count) {
+		project.Directory.WriteFile("Assets/Q.gltf", file(count).Gltf.Text());
+		REQUIRE(project.Assets.ReloadAsset(project.Assets.GetHandle("Assets/Q.gltf")).HasValue());
+	};
+	reload(4);
+	step();
+	step();
+	CheckWeights(MorphScene::Weights(quad), { 1.0f, 2.0f, 3.0f, 4.0f });
+	reload(1);
+	step();
+	// Entries beyond the targets of the mesh mean nothing: what is drawn counts.
+	const Ref<MeshSource> mesh = project.Assets.GetAsset<MeshSource>(quad.GetComponent<MeshRendererComponent>().Mesh);
+	REQUIRE(mesh != nullptr);
+	CheckWeights(MeshUtils::ResolveMorphWeights(mesh->GetData().MorphWeights, MorphScene::Weights(quad)), { 1.0f });
+	CHECK(AnimationWorld::Find(world)->GetProblems().empty());
+}
+
 TEST_CASE("Animation: morph weights resolve against the mesh: missing ones are the defaults, extra ones nothing")
 {
 	MorphScene scene;
@@ -422,6 +487,9 @@ TEST_CASE("Animation: morph weights resolve against the mesh: missing ones are t
 	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, one) == std::vector<float>{ 2.0f, 0.25f, -1.0f });
 	const std::array<float, 5> five{ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f };
 	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, five) == std::vector<float>{ 1.0f, 2.0f, 3.0f });
+	const std::array<float, 3> bad{ std::numeric_limits<float>::quiet_NaN(), 3.0f,
+		                            std::numeric_limits<float>::infinity() };
+	CHECK(MeshUtils::ResolveMorphWeights(data.MorphWeights, bad) == std::vector<float>{ 0.5f, 3.0f, -1.0f });
 }
 
 TEST_CASE("Animation: extraction gives the morph weights of the last two ticks and snaps them")

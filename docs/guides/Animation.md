@@ -142,12 +142,14 @@ Animation.Tween(head, "MorphWeights.Weights.1", 1, 0.3)
 
 Clips blend the weights they have curves for like joints: layers, crossfades and additive layers apply, and a layer that
 stops gives the rest values back. A weight that no clip animates is gameplay's. Like other entity values, weights are not
-previewed in edit mode.
+previewed in edit mode. A weight that is not a finite number counts as the mesh's own.
 
 A compute pass deforms the mesh before it is skinned, so shadows, depth and colour agree, and weights are interpolated
 between ticks. It runs when an entity's weights change, once however many views draw it, and only for what a view or a
 shadow map draws; a mesh with all weights at 0 costs nothing. Bounds grow by how far the targets reach, so nothing is
-culled by mistake. Physics does not see morphs.
+culled by mistake. Physics does not see morphs. Every vertex that a target moves takes 40 bytes on the GPU; a mesh whose
+targets together need more than the device shows a shader at once (128 MB on the smallest, gigabytes on most) is drawn
+without them, with a warning.
 
 ## Order in a tick
 

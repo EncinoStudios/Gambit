@@ -42,7 +42,7 @@ namespace Gambit
 
 	struct RenderDrawItem
 	{
-		UUID Entity;
+		UUID Entity; // of one item only: a morphed mesh has its vertex streams by it
 		RenderTransform Transform;
 		AssetHandle Mesh; // a Mesh or a Model
 		int32_t SubmeshIndex = -1;

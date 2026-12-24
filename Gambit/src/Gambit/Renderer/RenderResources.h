@@ -138,6 +138,10 @@ namespace Gambit
 		void Clear();
 
 	private:
+		// Whether the shader that applies the mesh's morph targets can see all of its buffers on this device; reports
+		// it if not.
+		[[nodiscard]] bool CanMorph(const MeshData& mesh, std::string_view debugName) const;
+
 		// A GPU copy and the asset object it was made from. Object is null when making it failed: the failure was
 		// reported and is not retried while Source stays the same.
 		template<typename T>

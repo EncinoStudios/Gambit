@@ -36,7 +36,6 @@ namespace Gambit
 		Orthographic
 	};
 
-	// A camera looking along the entity's -Z axis. The aspect ratio comes from the view it renders.
 	// How far the morph targets of the entity's mesh are applied (D-140), by the order of the targets. Targets
 	// without a weight here keep the mesh's default, so does a mesh without this component.
 	struct MorphWeightsComponent
@@ -44,6 +43,7 @@ namespace Gambit
 		std::vector<float> Weights;
 	};
 
+	// A camera looking along the entity's -Z axis. The aspect ratio comes from the view it renders.
 	struct CameraComponent
 	{
 		ProjectionType Projection = ProjectionType::Perspective;

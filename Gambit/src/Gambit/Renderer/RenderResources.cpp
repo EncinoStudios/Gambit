@@ -256,6 +256,27 @@ namespace Gambit
 		return result;
 	}
 
+	bool RenderResources::CanMorph(const MeshData& mesh, std::string_view debugName) const
+	{
+		size_t deltas = 0;
+		for (const MorphTarget& target : mesh.Morphs)
+		{
+			deltas += target.Vertices.size();
+		}
+		const size_t needed =
+			std::max(deltas * sizeof(Gpu::MorphDelta), mesh.Positions.size() * sizeof(Gpu::VertexAttributes));
+		const size_t visible = m_Device.GetInfo().Limits.MaxStorageBufferRange;
+		if (needed > visible)
+		{
+			GB_CORE_WARN(
+				"Renderer: the morph targets of '{}' need a buffer of {} bytes, but this graphics device shows a "
+				"shader {} at most; the mesh is drawn without them",
+				debugName, needed, visible);
+			return false;
+		}
+		return true;
+	}
+
 	Result<GpuMesh> RenderResources::CreateMesh(const MeshData& mesh, std::string_view debugName)
 	{
 		if (Result<void> valid = mesh.Validate(); !valid)
@@ -303,11 +324,11 @@ namespace Gambit
 					.setDebugName(std::format("{} ({})", debugName, stream)));
 		};
 		GpuMesh result;
-		const bool morphed = !mesh.Morphs.empty();
+		const bool morphed = !mesh.Morphs.empty() && CanMorph(mesh, debugName);
 		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions", morphed);
 		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes", morphed);
 		std::vector<Gpu::MorphDelta> deltas;
-		for (const MorphTarget& target : mesh.Morphs)
+		for (const MorphTarget& target : morphed ? std::span(mesh.Morphs) : std::span<const MorphTarget>())
 		{
 			GpuMorphTarget& morph = result.Morphs.emplace_back();
 			morph.FirstDelta = static_cast<uint32_t>(deltas.size());

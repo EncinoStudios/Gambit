@@ -413,6 +413,37 @@ TEST_CASE("Animation: IK that cannot be is a problem; a target that went away or
 	CHECK(std::vector<JointPose>{ scene.Local("UpperArm.L"), scene.Local("UpperLeg.L") } == before);
 }
 
+TEST_CASE("Animation: IK whose target or character is at no place leaves the pose and says so")
+{
+	const float none = std::numeric_limits<float>::quiet_NaN();
+	AnimationScene scene;
+	World& world = *scene.Scene;
+	Entity lost = world.CreateEntity("Lost");
+	lost.AddComponent<TransformComponent>().Translation.y = none;
+	IKLimb limb = Limb("Hand.L", glm::vec3(0.0f));
+	limb.Target.Entity = lost.GetUUID();
+	Limbs(scene.Animator) = { limb };
+	scene.Step(1);
+	const glm::quat rest(1.0f, 0.0f, 0.0f, 0.0f);
+	CHECK(scene.Local("UpperArm.L").Rotation == rest);
+	CHECK(world.GetProblems().size() == 1);
+	CHECK(Mentions(world.GetProblems(), "has a target that is not finite"));
+
+	// A character without a size is drawn as nothing and reaches for nothing.
+	Limbs(scene.Animator) = { Limb("Hand.L", glm::vec3(0.4f, 1.3f, 0.3f)) };
+	for (const glm::vec3 scale : { glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 1.0f), glm::vec3(none) })
+	{
+		scene.Animator.GetComponent<TransformComponent>().Scale = scale;
+		scene.Step(1);
+		CHECK(scene.Local("UpperArm.L").Rotation == rest);
+	}
+	scene.Animator.GetComponent<TransformComponent>().Scale = glm::vec3(1.0f);
+	scene.Animator.GetComponent<TransformComponent>().Translation.x = none;
+	scene.Step(1);
+	CHECK(scene.Local("UpperArm.L").Rotation == rest);
+	CHECK(world.GetProblems().size() == 1);
+}
+
 TEST_CASE("Animation: IK is part of the simulation: equal worlds, copies and hashes")
 {
 	const auto build = [](AnimationScene& scene) {

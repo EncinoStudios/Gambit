@@ -317,6 +317,35 @@ TEST_CASE("Animation: a skeleton reloaded with other joints during an interrupte
 	CHECK(scene.Local("A").Translation.x == 10.0f);
 }
 
+TEST_CASE("Animation: a skeleton reloaded without a joint that IK and an offset are for")
+{
+	GltfBuilder larger = ConstantClips();
+	larger.Document["nodes"].push_back(Json{ { "name", "C" }, { "translation", { 0, 1, 0 } } });
+	larger.Document["nodes"][2]["children"] = Json::array({ 4 });
+	larger.Document["skins"][0]["joints"] = Json::array({ 1, 2, 4 });
+	AnimationScene scene(larger);
+	IKLimb& limb = scene.Animator.AddComponent<TwoBoneIKComponent>().Limbs.emplace_back();
+	limb.End = "C";
+	limb.FromPose = true;
+	limb.Target.Position = { 0.1f, -0.5f, 0.0f };
+	const glm::vec3 before = glm::vec3(GetJointModel(*scene.Scene, scene.Animator, 2)->operator[](3));
+	scene.Step(1);
+	const glm::vec3 moved = glm::vec3(GetJointModel(*scene.Scene, scene.Animator, 2)->operator[](3));
+	CHECK(glm::length(moved - before - limb.Target.Position) <= 1e-4f);
+	JointOverride offset;
+	offset.Joint = scene.Joint("C");
+	offset.Translation = glm::vec3(1.0f, 0.0f, 0.0f);
+	offset.Offset = true;
+	REQUIRE(OverrideJoint(*scene.Scene, scene.Animator, offset).HasValue());
+
+	scene.Project.Directory.WriteFile("Assets/T.gltf", ConstantClips().Text());
+	REQUIRE(scene.Project.Assets.ReloadAsset(scene.Project.Assets.GetHandle(scene.Path)).HasValue());
+	scene.Step(2);
+	CHECK(scene.Animator.GetComponent<PoseComponent>().Translations.size() == 2);
+	REQUIRE(scene.Scene->GetProblems().size() == 1);
+	CHECK(scene.Scene->GetProblems()[0].find("finds no joint 'C'") != std::string::npos);
+}
+
 TEST_CASE("Animation: a clip reloaded with other tracks moves what these name")
 {
 	AnimationScene scene(ConstantClips());

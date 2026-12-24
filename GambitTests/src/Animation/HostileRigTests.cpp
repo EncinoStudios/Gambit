@@ -388,6 +388,42 @@ TEST_CASE("Animation: data that is referred to again and again runs into the bud
 	CHECK(LoadError(meshes).find("does not fit into memory") != std::string::npos);
 }
 
+TEST_CASE("Animation: morph targets that cost a file nothing run into the budget" * doctest::test_suite("slow"))
+{
+	// One accessor of a hundred thousand vertices as each of a thousand targets.
+	GltfBuilder dense;
+	const int positions = dense.Accessor<float>(std::vector<float>(300'000, 1.0f), GltfBuilder::Float, "VEC3");
+	Json primitive{ { "attributes", Json{ { "POSITION", positions }, { "NORMAL", positions } } } };
+	primitive["targets"] = Json::array();
+	for (int target = 0; target < 1'000; ++target)
+	{
+		primitive["targets"].push_back(Json{ { "POSITION", positions } });
+	}
+	dense.Document["meshes"] = Json::array({ Json{ { "primitives", Json::array({ primitive }) } } });
+	dense.Document["nodes"] = Json::array({ Json{ { "mesh", 0 } } });
+	CHECK(LoadError(dense).find("does not fit into memory") != std::string::npos);
+
+	// Three vertices, moved by three thousand targets and named by a million corners. Without normals each corner gets
+	// a vertex of its own, and with it a copy of what every target does to it.
+	GltfBuilder corners;
+	const int triangle = corners.Accessor<float>({ 0, 0, 0, 1, 0, 0, 0, 1, 0 }, GltfBuilder::Float, "VEC3");
+	std::vector<uint8_t> indices(999'999);
+	for (size_t index = 0; index < indices.size(); ++index)
+	{
+		indices[index] = static_cast<uint8_t>(index % 3);
+	}
+	const int faces = corners.Accessor<uint8_t>(indices, GltfBuilder::UnsignedByte, "SCALAR");
+	primitive = Json{ { "attributes", Json{ { "POSITION", triangle } } }, { "indices", faces } };
+	primitive["targets"] = Json::array();
+	for (int target = 0; target < 3'000; ++target)
+	{
+		primitive["targets"].push_back(Json{ { "POSITION", triangle } });
+	}
+	corners.Document["meshes"] = Json::array({ Json{ { "primitives", Json::array({ primitive }) } } });
+	corners.Document["nodes"] = Json::array({ Json{ { "mesh", 0 } } });
+	CHECK(LoadError(corners).find("does not fit into memory") != std::string::npos);
+}
+
 TEST_CASE("Animation: many skins, clips and events take time in proportion" * doctest::test_suite("slow"))
 {
 	// Skins that all reach from one end of a deep hierarchy to the other.

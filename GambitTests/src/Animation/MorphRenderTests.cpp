@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <numeric>
 
 using namespace Gambit;
 using namespace Gambit::Tests;
@@ -535,6 +537,68 @@ TEST_CASE("Animation: a morphed mesh is culled by where its targets put it" * do
 	const Image brought = ReadBack(picture.Fixture.Renderer.GetDevice(), picture.Fixture.Target);
 	picture.Clear();
 	CHECK(CountDifferences(picture.Render(), brought) > 300);
+}
+
+TEST_CASE("Animation: weights that are no numbers are the mesh's own and spoil nothing" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	MorphPicture picture(device);
+	const float none = std::numeric_limits<float>::quiet_NaN();
+	const float endless = std::numeric_limits<float>::infinity();
+	const auto draw = [&picture](const std::vector<float>& weights) {
+		picture.Clear();
+		picture.Draw(picture.FaceMesh, MorphPicture::FaceAt(-0.6f), weights);
+		// Its neighbour, whose shadow falls on the same ground.
+		picture.Draw(picture.FaceMesh, MorphPicture::FaceAt(0.6f), { 1.0f, 0.0f, 0.0f });
+	};
+	draw({ 0.0f, 0.5f, 0.0f });
+	const Image expected = picture.Render();
+	for (const float bad : { none, endless, -endless })
+	{
+		draw({ bad, 0.5f, bad });
+		CHECK(CountDifferences(picture.Render(), expected) == 0);
+		CHECK(picture.Deformed() == 0); // equal weights: not deformed again in every frame
+	}
+	// Interpolated from nothing.
+	draw({ 0.0f, 0.5f, 0.0f });
+	picture.Scene.DrawItems[1].MorphPrevious = { none, 0.5f, endless };
+	CHECK(CountDifferences(picture.Render(nullptr, 0.5f), expected) == 0);
+}
+
+TEST_CASE(
+	"Animation: a mesh whose morph targets are more than a shader can see is drawn without them"
+	* doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	const size_t visible = device.GetInfo().Limits.MaxStorageBufferRange / sizeof(Gpu::MorphDelta);
+	REQUIRE(visible > 0);
+	if (visible > 4'000'000)
+	{
+		return; // gigabytes: more than a test should ask for
+	}
+	MorphPicture picture(device);
+	MeshData data = picture.Mesh(picture.FaceMesh)->GetData();
+	data.Morphs.clear();
+	data.MorphWeights.clear();
+	picture.DrawReference(data, MorphPicture::FaceAt(0.0f));
+	const Image still = picture.Render();
+
+	MorphTarget target;
+	target.Vertices.resize(data.Positions.size());
+	std::iota(target.Vertices.begin(), target.Vertices.end(), 0u);
+	target.Positions.assign(data.Positions.size(), glm::vec3(0.0f, 0.2f, 0.0f));
+	data.Morphs.assign(visible / data.Positions.size() + 1, target);
+	for (size_t index = 0; index < data.Morphs.size(); ++index)
+	{
+		data.Morphs[index].Name = std::format("Target {}", index);
+	}
+	data.MorphWeights.assign(data.Morphs.size(), 0.0f);
+	data.MorphWeights.back() = 1.0f;
+	picture.Clear();
+	picture.DrawReference(data, MorphPicture::FaceAt(0.0f));
+	uint32_t deformed = 1;
+	CHECK(CountDifferences(picture.Render(&deformed), still) == 0);
+	CHECK(deformed == 0);
 }
 
 TEST_CASE("Animation: the bounds of a morphed mesh hold every vertex, skinned or not")

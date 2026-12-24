@@ -394,6 +394,23 @@ TEST_CASE("Animation: cloth settings and meshes that cannot be baked are refused
 		}),
 		"ascending");
 	refused(mesh, with([](ClothSettings& s) { s.PinColor = ClothPinColor{}; }), "vertex colours");
+	refused(mesh, with([](ClothSettings& s) { s.PinAbove = std::numeric_limits<float>::quiet_NaN(); }), "pinAbove");
+	refused(mesh, with([](ClothSettings& s) { s.Colliders.emplace_back().Rotation = glm::quat(0, 0, 0, 0); }), "unit");
+	refused(
+		mesh, with([](ClothSettings& s) {
+			s.Colliders.emplace_back().Keys = {
+				{ 0.0f, {}, glm::quat(std::numeric_limits<float>::infinity(), 0, 0, 0) }
+			};
+		}),
+		"unit");
+	// Every number within its range, and years of work.
+	refused(
+		Sheet(100), with([](ClothSettings& s) {
+			s.Substeps = MaxClothSubsteps;
+			s.FrameRate = 240.0f;
+			s.Warmup = MaxClothWarmup;
+		}),
+		"vertex steps");
 
 	MeshData flat = mesh;
 	for (glm::vec3& position : flat.Positions)

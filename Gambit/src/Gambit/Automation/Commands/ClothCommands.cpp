@@ -399,7 +399,12 @@ namespace Gambit
 				CommandResult result = CommandResult::Success(
 					std::move(data),
 					std::format("Baked {} frames of {} vertices into '{}'", settings->Frames, bake.VertexCount, *path));
-				if (bake.PinnedCount == 0 && settings->Colliders.empty())
+				if (bake.PinnedCount == 0 && (settings->PinAbove || !settings->PinBoxes.empty() || settings->PinColor))
+				{
+					result.Warnings.push_back("no vertex is where the pins are: they are in the space of the mesh "
+					                          "(asset.info has its bounds)");
+				}
+				else if (bake.PinnedCount == 0 && settings->Colliders.empty())
 				{
 					result.Warnings.push_back("nothing is pinned and there is no collider: the cloth only falls");
 				}

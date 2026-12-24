@@ -180,6 +180,46 @@ TEST_CASE("Renderer: the compute pass decodes and interpolates a vertex cache" *
 	CheckStreams(device, *streams, Play(data, *moved, samples.back()));
 }
 
+TEST_CASE("Renderer: a mesh changes between a vertex cache and its morph targets" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	RendererProject project;
+	RenderResources resources(device, project.Assets);
+	MeshData data = ShuffledSphere();
+	MorphTarget lift;
+	lift.Name = "Lift";
+	lift.Vertices = { 3, 40, 41 };
+	lift.Positions = { glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 2.0f) };
+	data.Morphs = { lift };
+	data.MorphWeights = { 0.0f };
+	const Result<GpuMesh> mesh = resources.CreateMesh(data, "Morphed and cached sphere");
+	REQUIRE(mesh.HasValue());
+	const Ref<VertexCache> cache = TurningSphere(data);
+	const VertexCacheSample sample{ 1, 2, 0.25f };
+	const MeshData played = Play(data, *cache, sample);
+	MeshData morphed = data;
+	for (size_t index = 0; index < lift.Vertices.size(); ++index)
+	{
+		morphed.Positions[lift.Vertices[index]] += 0.5f * lift.Positions[index];
+	}
+
+	// One instance and the same sample and weights every time: what the other has left in its streams must not stay.
+	MorphPass pass(device);
+	const MorphInstance instance{ UUID(1), AssetHandle(2), 0 };
+	const std::array<float, 1> weights = { 0.5f };
+	for (int turn = 0; turn < 4; ++turn)
+	{
+		CAPTURE(turn);
+		const bool cached = turn % 2 == 0;
+		pass.BeginRender();
+		const Result<MorphStreams> streams =
+			cached ? pass.AddCache(instance, *mesh, cache, sample) : pass.Add(instance, *mesh, weights);
+		REQUIRE(streams.HasValue());
+		Submit(device, pass, 1);
+		CheckStreams(device, *streams, cached ? played : morphed);
+	}
+}
+
 TEST_CASE(
 	"Renderer: a vertex cache is drawn as its frames say, shadows and bounds included" * doctest::test_suite("gpu"))
 {

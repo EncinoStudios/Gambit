@@ -963,3 +963,8 @@ smooth mesh, so five more golden images changed: the lines on the pillow of `Mor
 tool. Fitted in the node's space alone, a cube scaled to a rail of 3 x 0.2 x 0.1 became a ball of radius 5.2. So sphere and capsule are fitted to the vertices
 at the node's own scale and divided by what physics multiplies them with; the scales of its parents count as before (exact when they are even). The number
 that makes a name unique may also follow without a dot (`Crate_BOXCOL1`, as Maya and Houdini append it): such a proxy was drawn instead of colliding.
+
+**D-156 A bake has a bounded amount of work (T34 review; to be confirmed; extends D-152).** The limit on vertices times frames bounds a bake's memory, but a
+warmup of a minute with 100 substeps on a large mesh passed every check and would have run for weeks. Vertices times frames (of the warmup and the loop too) times substeps are at most
+2^31, some twenty minutes; more is refused before anything is simulated. Colliders and keys need unit rotations, and pins that hold no vertex are a
+warning of `cloth.bake`: they are usually given in another unit or space than the mesh's.

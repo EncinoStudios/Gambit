@@ -16,6 +16,8 @@ namespace Gambit
 	inline constexpr uint32_t MaxClothFrames = 10000;
 	// Particles times frames of one bake, which bounds its memory.
 	inline constexpr uint64_t MaxClothSamples = 1u << 23;
+	// Vertices times simulation steps of one bake, warmup included, which bounds its time: some twenty minutes.
+	inline constexpr uint64_t MaxClothSteps = 1u << 31;
 	inline constexpr uint32_t MaxClothSubsteps = 100;
 	inline constexpr float MaxClothWarmup = 60.0f;
 

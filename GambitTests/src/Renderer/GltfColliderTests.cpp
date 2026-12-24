@@ -302,6 +302,52 @@ TEST_CASE("Renderer: colliders of turned, scaled and mirrored nodes are where th
 	}
 }
 
+TEST_CASE("Renderer: collider proxies are the shape of a body above them that moves (D-105)")
+{
+	// A drawn crate with two proxies below it, one of them on its side: the lowest point is 1.5 below the origin.
+	const auto drop = [](std::string_view suffix) {
+		Proxies file;
+		const int box = file.Box({ -0.5f, -0.5f, -0.5f }, { 0.5f, 0.5f, 0.5f });
+		const int bar = file.Box({ -1.0f, -0.25f, -0.25f }, { 1.0f, 0.25f, 0.25f });
+		Json& post = file.Node("Post" + std::string(suffix), bar);
+		post["translation"] = { 0, -0.5, 0 };
+		post["rotation"] = { 0, 0, std::sqrt(0.5), std::sqrt(0.5) };
+		file.Node("Top" + std::string(suffix), box)["scale"] = { 3.0, 0.5, 3.0 };
+		Json& crate = file.Node("Crate", box);
+		crate["children"] = { 0, 1 };
+		crate["translation"] = { 0, 1.6, 0 };
+		auto project = CreateScope<RendererProject>();
+		const Ref<Model> model = file.Load(*project);
+		REQUIRE(model != nullptr);
+		World world(project->Types.Registry);
+		REQUIRE(ModelUtils::Instantiate(world, *model).HasValue());
+		Entity ground = world.CreateEntity("Ground");
+		ground.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(10.0f, 0.5f, 10.0f);
+		ground.AddComponent<TransformComponent>().Translation.y = -0.5f;
+		Entity crateEntity = world.FindEntityByName("Crate");
+		crateEntity.AddComponent<RigidBodyComponent>().LockRotation = { true, true, true };
+		REQUIRE(world.GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+		REQUIRE(AttachPhysics(world, { {}, &project->Assets }).HasValue());
+		for (int tick = 0; tick < 90; ++tick)
+		{
+			world.Tick(TimeStep(1.0f / 60.0f));
+		}
+		const std::span<const std::string> problems = PhysicsWorld::Find(world)->GetProblems();
+		return std::pair(
+			crateEntity.GetComponent<TransformComponent>().Translation.y,
+			std::vector<std::string>(problems.begin(), problems.end()));
+	};
+	for (const std::string_view suffix : { "_BOXCOL", "_CONVEXCOL" })
+	{
+		CAPTURE(suffix);
+		const auto [height, problems] = drop(suffix);
+		CHECK(problems.empty());
+		CHECK(height == doctest::Approx(1.5f).epsilon(0.02));
+	}
+	// Triangles enclose nothing that could have a mass: the simulation says that they do not fall.
+	CHECK_FALSE(drop("_COL").second.empty());
+}
+
 TEST_CASE("Renderer: the import settings decide about colliders, lights and cameras (D-142)")
 {
 	Proxies file;

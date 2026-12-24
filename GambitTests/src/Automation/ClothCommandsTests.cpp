@@ -123,6 +123,29 @@ TEST_CASE("Automation: cloth.bake writes a vertex cache of a mesh and replaces i
 	fixture.Succeed("cloth.bake", plain);
 }
 
+TEST_CASE("Automation: cloth.bake warns about cloth that nothing holds")
+{
+	ClothFixture fixture;
+	fixture.Import("Flag.gltf");
+	const auto warnings = [&fixture](std::string_view changes) {
+		Json arguments = J(R"({"mesh": "Assets/Flag.gltf", "path": "Assets/Loose.gvcache", "frames": 4, "warmup": 0,
+			"overwrite": true})");
+		arguments.update(J(changes));
+		const CommandResult result = fixture.Run("cloth.bake", arguments);
+		REQUIRE_MESSAGE(result.Ok, result.Message);
+		return result.Warnings;
+	};
+	CHECK(warnings(R"({"pinAbove": -0.1})").empty());
+	const std::vector<std::string> loose = warnings("{}");
+	REQUIRE(loose.size() == 1);
+	CHECK(loose[0].find("only falls") != std::string::npos);
+	// Pins that miss the mesh, as those of a tool in centimetres would, whatever else holds the cloth.
+	const std::vector<std::string> missed =
+		warnings(R"({"pinAbove": 150, "colliders": [{"shape": "plane", "position": [0, -5, 0]}]})");
+	REQUIRE(missed.size() == 1);
+	CHECK(missed[0].find("no vertex is where the pins are") != std::string::npos);
+}
+
 TEST_CASE("Automation: cloth.bake refuses arguments it cannot use and writes nothing then")
 {
 	ClothFixture fixture;

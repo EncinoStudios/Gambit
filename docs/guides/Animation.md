@@ -196,8 +196,13 @@ gambit cloth.bake --mesh Assets/Cloth/Flag.gltf --path Assets/Cloth/Flag.gvcache
 - The cloth does not collide with itself.
 
 The same arguments give the same file, byte for byte, on every platform. A host can show progress and cancel
-(`EditorContext::SetProgressHandler`); a cancelled bake writes nothing. A fine mesh stretches further than `maxStretch`
-with the default substeps (the command says by how much): 5041 vertices reach 13 percent with 20 and 7 with 40.
+(`EditorContext::SetProgressHandler`); a cancelled bake writes nothing. A bake simulates at most 2^31 vertex steps
+(vertices times frames, those of the warmup and the loop included, times substeps), some twenty minutes.
+
+A fine mesh stretches further than `maxStretch` with the default substeps (the command says by how much): 5041 vertices
+reach 13 percent in a light wind and 36 in a strong one with 20, and 7 instead of 13 with 40. Keep cloth to about 5000
+vertices: 20 000 crumple and stretch to twice their length, with 60 substeps too, because a step carries a correction
+only so many edges far.
 
 A tool's own simulation arrives the same way, as a `.gvcache` or as glTF shape keys with a clip
 ([docs/pipeline](../pipeline/README.md#simulated-cloth-and-other-moving-shapes)).

@@ -832,6 +832,7 @@ namespace Gambit
 		const auto finite = [](const glm::vec3& value) {
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		};
+		const auto turns = [within](const glm::quat& value) { return within(glm::length(value), 0.999f, 1.001f); };
 		if (settings.Frames < 2 || settings.Frames > MaxClothFrames)
 		{
 			return Error(std::format("frames is from 2 to {}", MaxClothFrames));
@@ -867,6 +868,10 @@ namespace Gambit
 		{
 			return Error("gravity and wind are finite");
 		}
+		if (settings.PinAbove && !std::isfinite(*settings.PinAbove))
+		{
+			return Error("pinAbove is finite");
+		}
 		if (settings.BlendFrames && *settings.BlendFrames > settings.Frames)
 		{
 			return Error("blendFrames is at most frames");
@@ -882,6 +887,10 @@ namespace Gambit
 			    || glm::any(glm::lessThanEqual(collider.HalfExtents, glm::vec3(0.0f))))
 			{
 				return Error("a collider has a radius and half extents above 0 and a height of 0 or more");
+			}
+			if (!turns(collider.Rotation) || !std::ranges::all_of(collider.Keys, turns, &ClothColliderKey::Rotation))
+			{
+				return Error("the rotations of a collider and its keys are unit quaternions");
 			}
 			for (size_t index = 0; index < collider.Keys.size(); ++index)
 			{
@@ -920,6 +929,15 @@ namespace Gambit
 				"{} vertices over {} frames are more than a bake holds ({} vertex frames)", sources,
 				settings.Frames + blend, MaxClothSamples));
 		}
+		const auto warmup = static_cast<uint32_t>(settings.Warmup * settings.FrameRate + 0.5f);
+		const uint32_t simulated = settings.Frames + blend;
+		if (uint64_t{ sources } * (warmup + simulated) * settings.Substeps > MaxClothSteps)
+		{
+			return Error(std::format(
+				"{} vertices over {} frames of {} substeps, warmup included, are more than a bake simulates ({} vertex "
+				"steps)",
+				sources, warmup + simulated, settings.Substeps, MaxClothSteps));
+		}
 		if (settings.PinColor && mesh.Colors.empty())
 		{
 			return Error("pinColor: the mesh has no vertex colours");
@@ -931,8 +949,6 @@ namespace Gambit
 		}
 
 		Simulator simulator(cloth, settings);
-		const auto warmup = static_cast<uint32_t>(settings.Warmup * settings.FrameRate + 0.5f);
-		const uint32_t simulated = settings.Frames + blend;
 		const uint32_t total = warmup + simulated + blend;
 		const size_t particles = cloth.Rest.size();
 		std::vector<glm::vec3> frames;

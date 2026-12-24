@@ -15,11 +15,11 @@ namespace Gambit::Commands
 	{
 		using namespace CommandSupport;
 
-		constexpr std::array<AssetType, 15> AllAssetTypes = {
+		constexpr std::array<AssetType, 16> AllAssetTypes = {
 			AssetType::Scene,    AssetType::Prefab,        AssetType::Texture,   AssetType::Mesh,
 			AssetType::Material, AssetType::Environment,   AssetType::Script,    AssetType::Audio,
 			AssetType::Font,     AssetType::VectorGraphic, AssetType::DataTable, AssetType::AnimationClip,
-			AssetType::Skeleton, AssetType::InputActions,  AssetType::Model,
+			AssetType::Skeleton, AssetType::InputActions,  AssetType::Model,     AssetType::VertexCache,
 		};
 
 		std::vector<std::string> AssetTypeNames()

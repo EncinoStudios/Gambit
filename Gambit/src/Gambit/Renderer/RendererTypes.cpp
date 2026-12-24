@@ -10,6 +10,7 @@
 #include "Gambit/Renderer/MeshFactory.h"
 #include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/Texture.h"
+#include "Gambit/Renderer/VertexCache.h"
 
 namespace Gambit
 {
@@ -27,6 +28,7 @@ namespace Gambit
 		manager.RegisterImporter(CreateScope<TextureImporter>());
 		manager.RegisterImporter(CreateScope<MaterialImporter>());
 		manager.RegisterImporter(CreateScope<GltfImporter>());
+		manager.RegisterImporter(CreateScope<VertexCacheImporter>());
 		MeshFactory::RegisterBuiltinAssets(manager);
 		RegisterDefaultTextures(manager);
 		RegisterDefaultMaterial(manager);

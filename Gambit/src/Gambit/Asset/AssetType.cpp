@@ -12,7 +12,7 @@ namespace Gambit
 			std::string_view Name;
 		};
 
-		constexpr std::array<TypeName, 16> TypeNames = { {
+		constexpr std::array<TypeName, 17> TypeNames = { {
 			{ AssetType::None, "None" },
 			{ AssetType::Scene, "Scene" },
 			{ AssetType::Prefab, "Prefab" },
@@ -29,6 +29,7 @@ namespace Gambit
 			{ AssetType::Skeleton, "Skeleton" },
 			{ AssetType::InputActions, "InputActions" },
 			{ AssetType::Model, "Model" },
+			{ AssetType::VertexCache, "VertexCache" },
 		} };
 
 		struct Extension
@@ -37,14 +38,28 @@ namespace Gambit
 			AssetType Type;
 		};
 
-		constexpr std::array<Extension, 20> Extensions = { {
-			{ ".gscene", AssetType::Scene },      { ".gprefab", AssetType::Prefab },  { ".png", AssetType::Texture },
-			{ ".jpg", AssetType::Texture },       { ".jpeg", AssetType::Texture },    { ".tga", AssetType::Texture },
-			{ ".bmp", AssetType::Texture },       { ".hdr", AssetType::Environment }, { ".glb", AssetType::Model },
-			{ ".gltf", AssetType::Model },        { ".gmat", AssetType::Material },   { ".lua", AssetType::Script },
-			{ ".wav", AssetType::Audio },         { ".ogg", AssetType::Audio },       { ".mp3", AssetType::Audio },
-			{ ".flac", AssetType::Audio },        { ".ttf", AssetType::Font },        { ".otf", AssetType::Font },
-			{ ".svg", AssetType::VectorGraphic }, { ".csv", AssetType::DataTable },
+		constexpr std::array<Extension, 21> Extensions = { {
+			{ ".gscene", AssetType::Scene },
+			{ ".gprefab", AssetType::Prefab },
+			{ ".png", AssetType::Texture },
+			{ ".jpg", AssetType::Texture },
+			{ ".jpeg", AssetType::Texture },
+			{ ".tga", AssetType::Texture },
+			{ ".bmp", AssetType::Texture },
+			{ ".hdr", AssetType::Environment },
+			{ ".glb", AssetType::Model },
+			{ ".gltf", AssetType::Model },
+			{ ".gmat", AssetType::Material },
+			{ ".lua", AssetType::Script },
+			{ ".wav", AssetType::Audio },
+			{ ".ogg", AssetType::Audio },
+			{ ".mp3", AssetType::Audio },
+			{ ".flac", AssetType::Audio },
+			{ ".ttf", AssetType::Font },
+			{ ".otf", AssetType::Font },
+			{ ".svg", AssetType::VectorGraphic },
+			{ ".csv", AssetType::DataTable },
+			{ ".gvcache", AssetType::VertexCache },
 		} };
 
 		constexpr std::string_view InputActionsFileName = "InputActions.json";

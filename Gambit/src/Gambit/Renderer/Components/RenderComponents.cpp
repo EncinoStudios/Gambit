@@ -31,6 +31,13 @@ namespace Gambit
 				"Weights", &MorphWeightsComponent::Weights,
 				Attr::Tooltip{ "One per morph target of the mesh, 1 applies it fully; more and less than that works" });
 
+		registry.RegisterComponent<VertexCacheComponent>("VertexCache")
+			.Field("Cache", &VertexCacheComponent::Cache, Attr::AssetType{ "VertexCache" })
+			.Field("Time", &VertexCacheComponent::Time, Attr::Tooltip{ "Seconds within the cache" })
+			.Field("Speed", &VertexCacheComponent::Speed)
+			.Field("Loop", &VertexCacheComponent::Loop, Attr::Tooltip{ "From the last frame on to the first" })
+			.Field("Playing", &VertexCacheComponent::Playing);
+
 		registry.RegisterComponent<CameraComponent>("Camera")
 			.Field("Projection", &CameraComponent::Projection)
 			.Field(

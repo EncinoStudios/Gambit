@@ -116,6 +116,7 @@ TEST_CASE("Reflection: components are found by name, id and type")
 	                                 "Transform",
 	                                 "Tween",
 	                                 "TwoBoneIK",
+	                                 "VertexCache",
 	                                 "WorldTransform" });
 }
 

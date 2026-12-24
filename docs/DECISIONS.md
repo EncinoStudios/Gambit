@@ -924,3 +924,11 @@ as Blender makes names unique) does not count for the suffix. Box, sphere and ca
 node's space; a capsule lies along the longest side of their box and is a sphere when nothing straight is left. A side of no
 size gets 1 mm. A skinned node is no collider and stays drawn, with a warning. Lights with negative or endless numbers and
 cameras that describe no view are left out, with a warning.
+
+**D-151 Vertex cache format and playback (T34; needs confirmation; extends D-141).** Vertex i of a cache is source vertex i of the
+mesh: the vertices of the file the mesh came from (glTF accessors in order), not those the importer splits for tangents or flat
+normals, so that a pipeline can write caches without knowing the importer (`MeshData::SourceVertices`). A frame is 10 bytes per
+vertex, stored as byte planes of differences, in one LZ4 block; all blocks are checked when the file is loaded, under the budget of
+D-131. A looped cache of n frames lasts n frame times (the last goes on to the first), one that does not loop n - 1 and holds the
+last. `Animation.PlayCache` adds the component, `StopCache` removes it; a cache that does not fit its mesh, on a model drawn whole or
+on a mesh with morph targets is a problem (D-113), and with morph targets the cache is used.

@@ -71,6 +71,20 @@ namespace Gambit
 		std::optional<MeshSkin> Skin; // skinned meshes: then Joints and Weights are present
 		std::vector<MorphTarget> Morphs;
 		std::vector<float> MorphWeights; // the default weight of every morph target
+		// The vertex of the mesh's source that each vertex came from: of a glTF mesh the vertices of the POSITION
+		// accessors of its primitives, one after the other. A vertex cache has one entry per source vertex (D-141).
+		// Empty when every vertex is its own source; else one per vertex, below SourceVertexCount.
+		std::vector<uint32_t> SourceVertices;
+		uint32_t SourceVertexCount = 0; // with SourceVertices only
+
+		[[nodiscard]] size_t GetSourceVertexCount() const noexcept
+		{
+			return SourceVertices.empty() ? Positions.size() : SourceVertexCount;
+		}
+		[[nodiscard]] uint32_t GetSourceVertex(size_t vertex) const noexcept
+		{
+			return SourceVertices.empty() ? static_cast<uint32_t>(vertex) : SourceVertices[vertex];
+		}
 
 		[[nodiscard]] size_t GetVertexCount() const noexcept { return Positions.size(); }
 		// Checks the invariants above: stream sizes, index count a multiple of three, indices inside their submesh's

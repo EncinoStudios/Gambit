@@ -1,3 +1,4 @@
+#include "Renderer/VertexCacheTestSupport.h"
 #include <doctest/doctest.h>
 
 #include "AutomationFixture.h"
@@ -477,4 +478,22 @@ TEST_CASE("Automation: asset.info lists the colliders, lights and cameras of a m
 	CHECK(after.at("lights")[0] == J(R"({"node": "Sun", "type": "Directional"})"));
 	CHECK(after.at("lights")[1] == J(R"({"node": "Torch", "type": "Spot"})"));
 	CHECK(after.at("cameras") == J(R"([{"node": "TopView", "type": "Orthographic"}])"));
+}
+
+TEST_CASE("Automation: asset.info says what is in a vertex cache")
+{
+	AutomationFixture fixture;
+	fixture.CreateProject();
+	const std::vector<std::byte> file = Tests::MakeTestCache(4, 3, 2.0f);
+	const std::filesystem::path source = WriteNative(
+		fixture, "download/Flag.gvcache", std::string_view(reinterpret_cast<const char*>(file.data()), file.size()));
+	Import(fixture, source, "Assets/Flag.gvcache");
+	const Json info = fixture.Succeed("asset.info", J(R"({"asset": "Assets/Flag.gvcache"})"));
+	CHECK(info.at("type") == "VertexCache");
+	const Json& content = info.at("content");
+	CHECK(content.at("vertices") == 4);
+	CHECK(content.at("frames") == 3);
+	CHECK(content.at("frameRate") == 2.0);
+	CHECK(content.at("duration") == 1.5);
+	CHECK(content.at("bounds") == J(R"({"min": [0.0, 0.0, 0.0], "max": [3.0, 2.0, 0.0]})"));
 }

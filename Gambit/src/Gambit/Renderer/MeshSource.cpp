@@ -89,6 +89,13 @@ namespace Gambit
 				}
 			}
 		}
+		if (!SourceVertices.empty()
+		    && (SourceVertices.size() != vertexCount || std::ranges::any_of(SourceVertices, [this](uint32_t source) {
+					return source >= SourceVertexCount;
+				})))
+		{
+			return Error("the source vertices are not one per vertex below their count");
+		}
 		if (MorphWeights.size() != Morphs.size())
 		{
 			return Error::Format("{} morph targets have {} default weights", Morphs.size(), MorphWeights.size());

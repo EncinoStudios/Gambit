@@ -17,6 +17,7 @@
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/MeshSource.h"
 #include "Gambit/Renderer/MeshUtils.h"
+#include "Gambit/Renderer/VertexCache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +106,79 @@ namespace Gambit
 			}
 
 		private:
+			// Moves the time of every vertex cache that plays and reports the ones that cannot (D-141).
+			void PlayCaches(World& world, AnimationWorld& animation, double deltaTime, bool advance)
+			{
+				AssetManager* assets = animation.GetAssets();
+				for (const entt::entity handle : world.View<VertexCacheComponent>())
+				{
+					const Entity entity(handle, &world);
+					auto& component = world.GetRegistry().get<VertexCacheComponent>(handle);
+					if (!component.Cache.IsValid())
+					{
+						continue;
+					}
+					const auto label = [&entity] {
+						return std::format("entity '{}' ({})", entity.GetName(), entity.GetUUID().ToString());
+					};
+					const Ref<VertexCache> cache =
+						assets != nullptr && assets->GetType(component.Cache) == AssetType::VertexCache
+						? assets->GetAsset<VertexCache>(component.Cache)
+						: nullptr;
+					if (cache == nullptr)
+					{
+						animation.Report(std::format(
+							"{}: the vertex cache {} cannot be loaded", label(), component.Cache.ToString()));
+						continue;
+					}
+					CheckCachedMesh(world, animation, entity, *cache);
+					if (advance && component.Playing)
+					{
+						std::vector<const AnimationMarker*> passed; // a cache has none
+						component.Time =
+							AdvanceClipTime(
+								cache->GetDuration(component.Loop), {}, component.Time,
+								deltaTime * static_cast<double>(component.Speed), component.Loop, false, passed)
+								.Time;
+					}
+				}
+			}
+
+			static void
+			CheckCachedMesh(World& world, AnimationWorld& animation, Entity entity, const VertexCache& cache)
+			{
+				const auto* renderer = world.GetRegistry().try_get<MeshRendererComponent>(entity.GetHandle());
+				AssetManager& assets = *animation.GetAssets();
+				if (renderer == nullptr || !renderer->Mesh.IsValid())
+				{
+					return; // nothing is drawn yet
+				}
+				const auto report = [&](std::string_view what) {
+					animation.Report(
+						std::format("entity '{}' ({}): {}", entity.GetName(), entity.GetUUID().ToString(), what));
+				};
+				if (assets.GetType(renderer->Mesh) == AssetType::Model)
+				{
+					report("a model that is drawn whole takes no vertex cache; put it on an entity with one mesh");
+					return;
+				}
+				const Ref<MeshSource> mesh = FindMesh(world, animation, entity.GetUUID());
+				if (mesh == nullptr)
+				{
+					return;
+				}
+				if (mesh->GetData().GetSourceVertexCount() != cache.GetVertexCount())
+				{
+					report(std::format(
+						"the vertex cache has {} vertices and the mesh {}", cache.GetVertexCount(),
+						mesh->GetData().GetSourceVertexCount()));
+				}
+				else if (!mesh->GetMorphs().empty())
+				{
+					report("a mesh is deformed by a vertex cache or by morph targets, not both; the cache is used");
+				}
+			}
+
 			void Update(World& world, double deltaTime, bool advance)
 			{
 				AnimationWorld& animation = *AnimationWorld::Find(world);
@@ -126,6 +200,7 @@ namespace Gambit
 					registry.remove<PoseComponent>(handle);
 				}
 
+				PlayCaches(world, animation, deltaTime, advance);
 				for (const auto& [id, handle] : animators)
 				{
 					Animate(world, animation, Entity(handle, &world), deltaTime, advance);

@@ -13,6 +13,7 @@
 #include "Gambit/Renderer/Components/RenderComponents.h"
 #include "Gambit/Renderer/MeshSource.h"
 #include "Gambit/Renderer/MeshUtils.h"
+#include "Gambit/Renderer/VertexCache.h"
 #include "Gambit/Scripting/ApiRegistry.h"
 #include "Gambit/Scripting/Bindings/MissingMembers.h"
 #include "Gambit/Scripting/LuaBindings.h"
@@ -171,6 +172,55 @@ namespace Gambit
 				ThrowScriptError("{}: unknown key '{}' (known keys: {})", what, name, list);
 			}
 			return table;
+		}
+
+		void BindCaches(ScriptBindingContext& context, sol::table& table)
+		{
+			ScriptEngine* engine = &context.GetEngine();
+			table["PlayCache"] = [engine](const ScriptEntity& entity, std::string_view reference, sol::object options) {
+				constexpr std::string_view Function = "Animation.PlayCache";
+				const Target target = Resolve(*engine, entity, Function);
+				const Ref<VertexCache> cache = RequireAsset<VertexCache>(*engine, reference, Function);
+				VertexCacheComponent component;
+				component.Cache = cache->GetHandle();
+				std::optional<double> time;
+				if (options.valid())
+				{
+					const std::string what = std::format("{}: options", Function);
+					const sol::table values = RequireOptions(options, what, { "Loop", "Speed", "Time" });
+					component.Loop =
+						GetOptionalArgument<bool>(values.raw_get<sol::object>("Loop"), what + ".Loop", "a boolean")
+							.value_or(true);
+					if (const std::optional<double> speed = GetOptionalArgument<double>(
+							values.raw_get<sol::object>("Speed"), what + ".Speed", "a number"))
+					{
+						component.Speed = CheckNumber(*speed, what, "Speed", -MaxSpeed, MaxSpeed);
+					}
+					if (const std::optional<double> at = GetOptionalArgument<double>(
+							values.raw_get<sol::object>("Time"), what + ".Time", "a number"))
+					{
+						time = CheckNumber(*at, what, "Time", 0.0, MaxSeconds);
+					}
+				}
+				// Backwards starts at the end, like a clip.
+				component.Time = time.value_or(component.Speed < 0.0f ? cache->GetDuration(component.Loop) : 0.0);
+				Entity self = target.Self;
+				self.AddOrReplaceComponent<VertexCacheComponent>(component);
+			};
+			table["StopCache"] = [engine](const ScriptEntity& entity) {
+				constexpr std::string_view Function = "Animation.StopCache";
+				Entity self = Resolve(*engine, entity, Function).Self;
+				if (self.HasComponent<VertexCacheComponent>())
+				{
+					self.RemoveComponent<VertexCacheComponent>();
+				}
+			};
+			table["GetCacheDuration"] = [engine](std::string_view reference, sol::object loop) {
+				constexpr std::string_view Function = "Animation.GetCacheDuration";
+				const bool loops =
+					GetOptionalArgument<bool>(loop, std::format("{}: loop", Function), "a boolean").value_or(true);
+				return RequireAsset<VertexCache>(*engine, reference, Function)->GetDuration(loops);
+			};
 		}
 
 		PlayOptions ReadPlayOptions(const sol::object& value, std::string_view function, bool fade)
@@ -1091,6 +1141,7 @@ namespace Gambit
 			BindJointFunctions(context, table);
 			BindIK(context, table);
 			BindMorphs(context, table);
+			BindCaches(context, table);
 			BindTweens(context, table);
 		}
 
@@ -1181,6 +1232,24 @@ namespace Gambit
 				"Sets the weight of one morph target; 1 applies it fully, more and less than that works. A clip that "
 				"animates the weights writes over it while it plays.",
 				"Animation.SetMorphWeight(head, \"Smile\", 0.5)");
+			function(
+				"Animation.PlayCache",
+				"Animation.PlayCache(entity: Entity, cache: string, options?: { Loop?: boolean, Speed?: number, Time?: "
+				"number })",
+				"Plays a vertex cache (its path or handle) on the entity's mesh: adds or replaces its VertexCache "
+				"component, whose Time, Speed, Loop and Playing may be changed afterwards. With a negative Speed it "
+				"starts at the end.",
+				"Animation.PlayCache(flag, \"Assets/Cloth/Flag.gvcache\")");
+			function(
+				"Animation.StopCache", "Animation.StopCache(entity: Entity)",
+				"Removes the entity's VertexCache: its mesh has its own shape again. To hold a frame, set Playing to "
+				"false instead.",
+				"Animation.StopCache(flag)");
+			function(
+				"Animation.GetCacheDuration", "Animation.GetCacheDuration(cache: string, loop?: boolean) -> number",
+				"Seconds from the first frame of a vertex cache to its end; looped (the default) that includes the way "
+				"from the last frame back to the first.",
+				"local seconds = Animation.GetCacheDuration(\"Assets/Cloth/Flag.gvcache\")");
 			function(
 				"Animation.SetJointLocal",
 				"Animation.SetJointLocal(entity: Entity, joint: string|integer, transform: { Translation?: Vec3, "

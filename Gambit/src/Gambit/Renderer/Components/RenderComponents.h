@@ -43,6 +43,17 @@ namespace Gambit
 		std::vector<float> Weights;
 	};
 
+	// Plays a vertex cache on the entity's mesh (D-141): the mesh takes the shape of the cache at Time. Simulation
+	// state like an animation layer (D-118).
+	struct VertexCacheComponent
+	{
+		UUID Cache;         // a VertexCache asset; null: the mesh keeps its shape
+		double Time = 0.0;  // seconds within the cache
+		float Speed = 1.0f; // negative: backwards
+		bool Loop = true;   // from the last frame on to the first
+		bool Playing = true;
+	};
+
 	// A camera looking along the entity's -Z axis. The aspect ratio comes from the view it renders.
 	struct CameraComponent
 	{
@@ -170,8 +181,8 @@ namespace Gambit
 		float Tint = 0.0f;        // -1 greener .. 1 more magenta
 	};
 
-	// Registers the enum "ProjectionType" and the components "MeshRenderer", "Camera", "DirectionalLight",
-	// "PointLight", "SpotLight", "Environment", "RenderSettings" and "PostProcess" and the enums "ShadowFilter",
-	// "RenderDebugView" and "ExposureMode" (after RegisterProjectTypes, whose types they use).
+	// Registers the enum "ProjectionType" and the components "MeshRenderer", "MorphWeights", "VertexCache", "Camera",
+	// "DirectionalLight", "PointLight", "SpotLight", "Environment", "RenderSettings" and "PostProcess" and the enums
+	// "ShadowFilter", "RenderDebugView" and "ExposureMode" (after RegisterProjectTypes, whose types they use).
 	void RegisterRenderComponents(TypeRegistry& registry);
 }

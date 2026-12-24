@@ -239,6 +239,44 @@ The import settings (D-142, D-150) say what else becomes of a node:
 
 `gambit asset import --import-settings '{"ImportLights": true}' ...` sets them; `asset info` lists what came of them.
 
+## Vertex caches (`.gvcache`)
+
+A baked animation of a mesh's vertices (D-141): the position and normal of every vertex in every frame. The
+`VertexCache` component plays one on the mesh of its entity (`Animation.md`); `cloth.bake` writes them, and so can any
+pipeline. All numbers are little-endian.
+
+| Offset | Type | Content |
+|---|---|---|
+| 0 | 4 bytes | `GVCH` |
+| 4 | uint32 | version, 1 |
+| 8 | uint32 | vertices, 1 to 4194304 |
+| 12 | uint32 | frames, 1 to 100000 |
+| 16 | float32 | frames per second, above 0 and up to 1000 |
+| 20 | uint32 | 0 |
+| 24 | 28 bytes per frame | the table: uint32 size of the frame's block, float32 minimum x, y, z and maximum x, y, z of its positions |
+
+The blocks of the frames follow the table back to back, in order, and the file ends with the last one. Each is one LZ4
+block (the block format, not the frame format; `lz4.block.compress(..., store_size=False)` in Python) that decompresses
+to 10 bytes per vertex. So any frame can be read by itself.
+
+**Vertex i** is source vertex i of the mesh: of a glTF mesh the vertices of the `POSITION` accessors of its triangle
+primitives, one primitive after the other (`asset info` says how many as `cacheVertices`); of a built-in mesh its
+vertices. Positions are in the space of the mesh, in metres.
+
+**A decompressed frame** holds five streams of 16-bit values, one value per vertex: position x, y, z and the two parts
+of the normal. Each stream is stored as differences from the vertex before (the first from 0, wrapping at 65536), first
+all the low bytes and then all the high bytes: `stream s, vertex i: low byte at s * 2n + i, high byte at s * 2n + n + i`
+for n vertices. Adding the differences up gives the values.
+
+- A position is `min + (max - min) * value / 65535` per axis, with the bounds of the frame.
+- A normal is octahedral, two signed values (`value / 32767`, -32768 counting as -32767): `x = a, y = b,
+  z = 1 - |a| - |b|`; when z is negative, `x = (1 - |b|) * sign(a)` and `y = (1 - |a|) * sign(b)` (sign of 0 is 1);
+  then normalised. To encode, divide the direction by `|x| + |y| + |z|` and fold the lower half the same way.
+
+A looping cache goes on from the last frame to the first, so the last frame is the one before the first and not a copy
+of it. The loader refuses what does not fit this description, coordinates beyond a million or not finite, and files
+whose frames would decode to more than 256 MiB plus 64 times their size.
+
 ## CSV data tables
 
 `Data/Weapons.csv` (D-027) is RFC 4180 text in UTF-8 (other encodings are errors): comma separated; fields with commas, quotes or line breaks in double quotes

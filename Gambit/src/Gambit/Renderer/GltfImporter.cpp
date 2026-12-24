@@ -845,6 +845,7 @@ namespace Gambit
 				const size_t vertexBase = mesh.Positions.size();
 				const size_t vertexCount = primitive.Positions.size();
 				AppendMorphs(mesh, primitive, static_cast<uint32_t>(vertexBase));
+				AppendSourceVertices(mesh, primitive);
 				const auto merge = [&](auto& to, auto& from, const auto& neutral) {
 					if (to.empty() && from.empty())
 					{
@@ -880,6 +881,26 @@ namespace Gambit
 					mesh.Indices.push_back(static_cast<uint32_t>(vertexBase) + index);
 				}
 				mesh.Submeshes.push_back(std::move(submesh));
+			}
+
+			// Called before the primitive's vertices are appended: its sources follow those of the mesh so far.
+			static void AppendSourceVertices(MeshData& mesh, const MeshData& primitive)
+			{
+				const size_t offset = mesh.GetSourceVertexCount();
+				if (mesh.SourceVertices.empty() && primitive.SourceVertices.empty())
+				{
+					return;
+				}
+				if (mesh.SourceVertices.empty())
+				{
+					mesh.SourceVertices.resize(mesh.Positions.size());
+					std::iota(mesh.SourceVertices.begin(), mesh.SourceVertices.end(), 0u);
+				}
+				for (size_t vertex = 0; vertex < primitive.Positions.size(); ++vertex)
+				{
+					mesh.SourceVertices.push_back(static_cast<uint32_t>(offset + primitive.GetSourceVertex(vertex)));
+				}
+				mesh.SourceVertexCount = static_cast<uint32_t>(offset + primitive.GetSourceVertexCount());
 			}
 
 			template<typename T, size_t Components>
@@ -996,8 +1017,8 @@ namespace Gambit
 				// Three indices per index of a strip or fan; without normals every corner becomes a vertex of its own.
 				const size_t corners = (primitive.indices != nullptr ? primitive.indices->count : vertexCount)
 					* (primitive.type == cgltf_primitive_type_triangles ? 1 : 3);
-				const size_t cornerSize =
-					sizeof(uint32_t) + (mesh.Normals.empty() || mesh.Tangents.empty() ? VertexSize(mesh) : 0);
+				const size_t cornerSize = sizeof(uint32_t)
+					+ (mesh.Normals.empty() || mesh.Tangents.empty() ? VertexSize(mesh) + sizeof(uint32_t) : 0);
 				if (Result<void> spent = m_Budget.Spend(corners, cornerSize); !spent)
 				{
 					return spent.GetError();

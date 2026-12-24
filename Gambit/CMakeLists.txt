@@ -38,7 +38,7 @@ find_package(Threads REQUIRED)
 # sees sol2 must agree on its configuration.
 target_link_libraries(Gambit PUBLIC Threads::Threads glm::glm EnTT::EnTT nlohmann_json::nlohmann_json nvrhi sol2::sol2)
 target_link_libraries(Gambit PRIVATE
-    xxhash::xxhash glfw::glfw stb::stb smaa::smaa cgltf::cgltf mikktspace::mikktspace nvrhi_vk Vulkan::Headers Jolt::Jolt)
+    xxhash::xxhash glfw::glfw stb::stb smaa::smaa cgltf::cgltf mikktspace::mikktspace lz4::lz4 nvrhi_vk Vulkan::Headers Jolt::Jolt)
 
 # Engine shaders (D-031): every <Name>.<stage>.glsl outside Shaders/Include is compiled and embedded.
 file(GLOB_RECURSE GB_ENGINE_SHADERS CONFIGURE_DEPENDS

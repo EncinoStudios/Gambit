@@ -98,6 +98,26 @@ namespace Gambit::MeshUtils
 			}
 		}
 
+		// The source vertices of a rebuilt mesh, which `origins` maps to the vertices of `source`.
+		void RemapSourceVertices(MeshData& target, const MeshData& source, std::span<const uint32_t> origins)
+		{
+			target.SourceVertexCount = static_cast<uint32_t>(source.GetSourceVertexCount());
+			target.SourceVertices.clear();
+			target.SourceVertices.reserve(origins.size());
+			bool identity = origins.size() == source.GetSourceVertexCount();
+			for (const uint32_t origin : origins)
+			{
+				const uint32_t vertex = source.GetSourceVertex(origin);
+				identity = identity && vertex == target.SourceVertices.size();
+				target.SourceVertices.push_back(vertex);
+			}
+			if (identity)
+			{
+				target.SourceVertices.clear();
+				target.SourceVertexCount = 0;
+			}
+		}
+
 		// A unit vector perpendicular to `normal`, for vertices without texture coordinates.
 		glm::vec4 PerpendicularTangent(const glm::vec3& normal)
 		{
@@ -260,6 +280,7 @@ namespace Gambit::MeshUtils
 		result.Bounds = mesh.Bounds;
 		result.Sphere = mesh.Sphere;
 		RemapMorphs(result, mesh, origins);
+		RemapSourceVertices(result, mesh, origins);
 		mesh = std::move(result);
 	}
 
@@ -361,6 +382,7 @@ namespace Gambit::MeshUtils
 		result.Bounds = source.Bounds;
 		result.Sphere = source.Sphere;
 		RemapMorphs(result, source, origins);
+		RemapSourceVertices(result, source, origins);
 		mesh = std::move(result);
 		return {};
 	}

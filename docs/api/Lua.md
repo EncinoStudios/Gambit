@@ -2093,6 +2093,16 @@ The number of a joint of the Animator's skeleton, or nil.
 local hand = Animation.FindJoint(hero, "Hand.R")
 ```
 
+### Animation.GetCacheDuration
+
+`Animation.GetCacheDuration(cache: string, loop?: boolean) -> number`
+
+Seconds from the first frame of a vertex cache to its end; looped (the default) that includes the way from the last frame back to the first.
+
+```lua
+local seconds = Animation.GetCacheDuration("Assets/Cloth/Flag.gvcache")
+```
+
 ### Animation.GetJointLocal
 
 `Animation.GetJointLocal(entity: Entity, joint: string|integer) -> Vec3, Quat, Vec3`
@@ -2171,6 +2181,16 @@ Starts a clip (its name in Animator.Clips, or its handle) from the beginning, wi
 
 ```lua
 Animation.Play(hero, "wave", { Layer = "Arms", Loop = false })
+```
+
+### Animation.PlayCache
+
+`Animation.PlayCache(entity: Entity, cache: string, options?: { Loop?: boolean, Speed?: number, Time?: number })`
+
+Plays a vertex cache (its path or handle) on the entity's mesh: adds or replaces its VertexCache component, whose Time, Speed, Loop and Playing may be changed afterwards. With a negative Speed it starts at the end.
+
+```lua
+Animation.PlayCache(flag, "Assets/Cloth/Flag.gvcache")
 ```
 
 ### Animation.RemoveIK
@@ -2281,6 +2301,16 @@ Stops a layer, at once or fading out over `fade` seconds. What only this layer m
 
 ```lua
 Animation.Stop(hero, "Arms", 0.3)
+```
+
+### Animation.StopCache
+
+`Animation.StopCache(entity: Entity)`
+
+Removes the entity's VertexCache: its mesh has its own shape again. To hold a frame, set Playing to false instead.
+
+```lua
+Animation.StopCache(flag)
 ```
 
 ### Animation.StopTween
@@ -3156,6 +3186,16 @@ No fields.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `Limbs` | IKLimb[] | `[]` |  |
+
+### VertexCache
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `Cache` | AssetHandle (VertexCache) | `"0x0000000000000000"` |  |
+| `Time` | Double | `0.0` | Seconds within the cache |
+| `Speed` | Float | `1.0` |  |
+| `Loop` | Bool | `true` | From the last frame on to the first |
+| `Playing` | Bool | `true` |  |
 
 ### WorldTransform
 

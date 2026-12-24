@@ -7,6 +7,7 @@
 #include "Gambit/Renderer/MeshSource.h"
 #include "Gambit/Renderer/Model.h"
 #include "Gambit/Renderer/ModelUtils.h"
+#include "Gambit/Renderer/VertexCache.h"
 #include "Gambit/Serialization/FieldSerializer.h"
 
 namespace Gambit::CommandSupport
@@ -47,6 +48,8 @@ namespace Gambit::CommandSupport
 			json["vertices"] = data.GetVertexCount();
 			json["triangles"] = data.Indices.size() / 3;
 			json["submeshes"] = data.Submeshes.size();
+			// The vertices a vertex cache of this mesh has (D-141).
+			json["cacheVertices"] = data.GetSourceVertexCount();
 			json["bounds"] = BoundsJson(data.Bounds);
 			json["skeleton"] = data.Skin ? Json(data.Skin->Skeleton.ToString()) : Json();
 			// Animation.SetMorphWeight and MorphWeights.Weights take these by name or number.
@@ -96,6 +99,17 @@ namespace Gambit::CommandSupport
 			json["tracks"] = clip.GetTracks().size();
 			json["events"] = std::move(events);
 			json["problems"] = clip.GetProblems();
+			return json;
+		}
+
+		Json DescribeVertexCache(const VertexCache& cache)
+		{
+			Json json = Json::object();
+			json["vertices"] = cache.GetVertexCount();
+			json["frames"] = cache.GetFrameCount();
+			json["frameRate"] = NumberJson(FieldType::Float, cache.GetFrameRate());
+			json["duration"] = SecondsJson(cache.GetDuration(true));
+			json["bounds"] = BoundsJson(cache.GetBounds());
 			return json;
 		}
 
@@ -213,6 +227,8 @@ namespace Gambit::CommandSupport
 	{
 		switch (asset.GetType())
 		{
+			case AssetType::VertexCache:
+				return DescribeVertexCache(static_cast<const VertexCache&>(asset));
 			case AssetType::Model:
 				return DescribeModel(assets, static_cast<const Model&>(asset));
 			case AssetType::Mesh:

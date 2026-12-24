@@ -342,6 +342,14 @@ TEST_CASE("Animation: additive layers add what their clip changes of the morph w
 	scene.Play("smile");
 	scene.Step(1);
 	CheckWeights(MorphScene::Weights(scene.Face), { 0.75f, 1.0f, 0.25f });
+
+	// Two layers add up, each what its clip moves: a glTF clip always has curves for all targets of a mesh.
+	AnimationLayer second = animator.GetComponent<AnimatorComponent>().Layers.at(0);
+	second.Name = "Second";
+	second.Weight = 0.5f;
+	animator.GetComponent<AnimatorComponent>().Layers.push_back(second);
+	scene.Step(1);
+	CheckWeights(MorphScene::Weights(scene.Face), { 1.75f, 1.0f, 0.75f });
 }
 
 TEST_CASE("Animation: step and cubic weight curves")

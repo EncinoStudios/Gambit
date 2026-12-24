@@ -1,35 +1,49 @@
-# T15 — points for the review
+# T15 review
 
-What the orchestrator checked through Lua on the test rig, all exact to 1e-6 in the same tick: a hand on a falling body; a character that
-moves, turns, waves and is scaled by (1.3, 0.8, -1.1); a hand on a grip held by the other hand, which IK moves; a hand on the
-hand of another character, in both orders; clear errors for bad options.
+Verdict: **APPROVE-WITH-FIXES**. The brief is covered without stubs. IK reached its targets on placed, scaled and mirrored characters, and the
+deformation on the GPU agrees with the one on the CPU. What was wrong: jumps of the solvers in places that a moving target does pass, IK
+that cost six times what it needs, and content made to hurt. D-139, D-140 and D-144 to D-146 are right as they stand; D-147 to D-149 add what was open
+and are **to be confirmed**.
 
-## To do
-1. **D-146**: `Animation.OffsetJoint`, `FromPose`, and the foot placement example for walking: up a slope, over steps, on flat ground bit
-   for bit the clip. Feet do not slide or pop when the ground's height jumps (the example smooths the offsets over time).
-2. **Cost**: two-bone IK takes 1.48 ms for 200 limbs, over 7 microseconds each, more than sampling and blending a whole character. The mathematics
-   needs a fraction of that. Measure where it goes (names of joints looked up each tick, model matrices of the whole
-   skeleton per limb, `ComputeWorldTransform` per target, allocations) and get it below 0.4 ms if nothing speaks against it.
+Evidence: each fix has a regression test that was seen to fail without it. Commits `T15 review: ...`.
 
-## IK
-- Second implementation or numerical check for all three solvers with random rigs, scales and limits: the joint is where it should be,
-  bone lengths unchanged, limits kept, the shorter way taken, the same result from any history.
-- Continuity: a target moving on a random smooth path never makes elbow or knee jump, also near full reach (with `Softness`), at the shoulder, when
-  the pole crosses the line, when the look-at target passes behind the head, when a weight goes from 0 to 1.
-- Circles of characters, targets that are disabled, destroyed, reparented under the character itself; animators that are off;
-  the target below a joint that this very limb moves.
-- Copies in the middle of anything (D-110), edit-mode preview without traces in the scene (D-130), problems (D-113), hot reload of a skeleton.
+## The two things to do
 
-## Morph targets
-- Bounds with weights beyond 1, negative ones, several at once, between ticks, with skinning; shadows of morphed casters outside the view.
-- GPU against CPU for random targets, sparse and dense, with normals and tangents, mirrored entities; the frame after a weight becomes 0;
-  growth of buffers; several views; two frames in flight; validation layer clean.
-- Clips: weights blended across layers, crossfades and additive layers; two clips that drive different targets; a mesh reloaded with another
-  number of targets.
-- Hostile files (D-131): counts, sparse indices, a thousand targets on one accessor, `targetNames` of wrong length or type.
-- Khronos samples rendered and looked at.
-- Do the GPU tests run on Windows and macOS CI? The reports say no: T31 has it on its list, do not solve it here.
+1. **D-146**: `Animation.OffsetJoint`, `FromPose`, and a foot placement that walks: up a slope the feet keep the lift of the clip and tilt,
+   on stairs feet and hips follow at a limited speed, on flat ground every joint of the legs is the clip's bit for bit. The example runs in
+   `PostPhysics` now; in `Update` it saw the character where it was a tick ago (D-148).
+2. **Cost** of 200 limbs: 1.49 ms on average before, 0.29 ms after (0.38 ms with entities as targets, 0.32 ms with `FromPose`). It went into model matrices of
+   the whole skeleton for each limb, sets and vectors made anew, and a search that took its longest way out of reach. The new
+   pass gives the same bits as the old one for 2068 random poses.
 
-## Later tasks
-T34 builds its vertex caches on the deformation pass (D-141): is its interface ready for a second source? T20: inspector and preview of IK.
-T27: feet on slopes while running, hands on ledges.
+## Fixed
+
+| Area | Problem | Fix |
+|---|---|---|
+| Two bones | A limb whose lower bone is the longer one turned over when it was folded up. | The side of the bend comes from its plane. |
+| Two bones | With uneven scales inside the limb 6 % of the targets within reach were missed. | The bend is solved for the lengths as they are. |
+| Look-at | A target that passed behind the head threw it from one shoulder to the other in a tick. | It lets go behind (D-147). |
+| Chain | A free chain snapped straight at the end of its reach. | It straightens over the last tenth of its length. |
+| Order | A line of characters that reach for each other took the cube of their number: 122 ms for 200. | `OrderByNeeds` (Tarjan): 0.5 ms. |
+| IK | A target, or a character, at a place that is not finite put numbers that are none into the pose. | The pose stays; reported for a target. |
+| Weights | A weight that is not finite made the mesh vanish and deformed it again in each frame. | It counts as the mesh's own (D-149). |
+| Import | A megabyte with 3000 targets on three vertices and a million corners kept the importer busy for minutes. | The copies come out of the budget (D-131). |
+| Drawing | More deltas than a shader can see of a buffer were a validation error. | Drawn without targets, with a warning (D-149). |
+
+## Checked, and right
+
+- Paths of 300 random limbs (with and without pole, moving pole, softness), look-at in six kinds, chains: no jump. Limits and lengths hold.
+- 240 random steps in which targets, some on the very hand that reaches for them, and characters are disabled, reparented and destroyed: a world and its
+  copy have equal hashes in every tick. Skeletons and morph targets reloaded with other counts while they are animated.
+- Bounds with weights beyond 1, negative ones, skinned and between ticks; casters outside the view; several views; layers, crossfades and
+  additive layers; the validation layer is clean.
+- AnimatedMorphCube, MorphStressTest (all clips), SimpleMorph and MorphPrimitivesTest rendered at four times and looked at: right.
+
+## Left as it is
+
+- Limits can hold a chain in a fold that is not the best one, and it can leave that in a jump. Scales of about 1 : 1.5 and more inside
+  a limb leave several solutions, and it can change between them. A weight between 0 and 1 blends each joint; where pose and solution are half
+  a turn apart the blend can change sides. All three are inherent and documented.
+- After a reload with other targets while a clip holds the weights, the entity gets those it had before when the clip stops: nothing for new
+  targets until the scene is loaded again.
+- The GPU tests do not run on Windows and macOS in CI (T31). There was no real GPU here.

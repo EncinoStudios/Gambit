@@ -141,7 +141,8 @@ Animation.Tween(head, "MorphWeights.Weights.1", 1, 0.3)
 ```
 
 Clips blend the weights they have curves for like joints: layers, crossfades and additive layers apply, and a layer that
-stops gives the rest values back. A weight that no clip animates is gameplay's. Like other entity values, weights are not
+stops gives the rest values back. A glTF clip has curves for all targets of a mesh, so two clips that each move a few of
+them (a blink over speech) go on additive layers. Weights that no clip animates are gameplay's. Like other entity values, weights are not
 previewed in edit mode. A weight that is not a finite number counts as the mesh's own.
 
 A compute pass deforms the mesh before it is skinned, so shadows, depth and colour agree, and weights are interpolated

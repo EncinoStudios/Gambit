@@ -913,3 +913,8 @@ not moved and that has no offset, pole or softness does not touch the pose, so i
 no scale, adds up in the order of the calls, turns a joint where it is, is not shown in edit mode (as other overrides) and, made in `LateUpdate`, changes the pose
 at once. Offsets of all animators apply before any IK, so a target on another character sees that character with its offsets.
 The foot placement example runs in `PostPhysics`: in `Update` the character has not been moved yet, and its feet would jump for a tick when it climbs a step.
+
+**D-149 Limits of morphing (T15 review; to be confirmed; extends D-140, D-145).** A weight that is not finite counts as the mesh's own, so a script
+that divides by zero does not make a face vanish. A mesh whose deltas (40 bytes each) or vertices do not fit into what the device shows a
+shader of one buffer (`MaxStorageBufferRange`, 128 MB guaranteed) is drawn without its targets, with a warning. Splitting it over
+several buffers waits until a project needs it.

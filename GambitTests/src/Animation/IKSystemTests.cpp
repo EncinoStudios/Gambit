@@ -4,6 +4,7 @@
 #include "TestSupport.h"
 
 #include "Gambit/Animation/AnimationWorld.h"
+#include "Gambit/Math/Random.h"
 #include "Gambit/Serialization/EntityData.h"
 
 #include <algorithm>
@@ -486,6 +487,111 @@ TEST_CASE("Animation: IK is part of the simulation: equal worlds, copies and has
 	}
 	CHECK(first.Scene->GetProblems().empty());
 	CHECK(copy->GetProblems().empty());
+}
+
+TEST_CASE("Animation: IK while its targets and characters are moved about, disabled and destroyed")
+{
+	AnimationScene scene;
+	World& world = *scene.Scene;
+	std::vector<UUID> characters{ scene.Animator.GetUUID() };
+	characters.push_back(AddRig(scene, { 0.6f, 0.0f, 0.0f }).GetUUID());
+	characters.push_back(AddRig(scene, { 0.0f, 0.0f, 0.7f }).GetUUID());
+	std::vector<UUID> props;
+	for (size_t index = 0; index < 6; ++index)
+	{
+		Entity prop = world.CreateEntity("Prop");
+		prop.AddComponent<TransformComponent>().Translation = { 0.1f * static_cast<float>(index), 1.2f, 0.3f };
+		// Some hang on the very joints that reach for them.
+		if (index % 2 == 0)
+		{
+			BoneAttachmentComponent& attachment = prop.AddComponent<BoneAttachmentComponent>();
+			attachment.Animator = characters[index / 2];
+			attachment.Joint = "Hand.L";
+			attachment.Translation = { 0.05f, 0.02f, 0.0f };
+		}
+		props.push_back(prop.GetUUID());
+	}
+	for (size_t index = 0; index < characters.size(); ++index)
+	{
+		Entity character = world.TryGetEntity(characters[index]);
+		IKLimb left = Limb("Hand.L", glm::vec3(0.0f));
+		left.Target.Entity = props[index * 2];
+		IKLimb right = Limb("Hand.R", glm::vec3(0.0f));
+		right.Target.Entity = props[(index * 2 + 3) % props.size()];
+		Limbs(character) = { left, right };
+		LookAtAim aim;
+		aim.Joints = { { "Head", 1.0f } };
+		aim.Target.Entity = props[(index * 2 + 2) % props.size()];
+		character.AddComponent<LookAtComponent>().Aims = { aim };
+	}
+	const Scope<World> copy = World::Copy(world);
+	scene.Start(*copy);
+
+	Random random(41);
+	const auto toggle = [](World& target, UUID id) {
+		if (const Entity entity = target.TryGetEntity(id); entity)
+		{
+			target.SetEnabled(entity, !target.IsEnabled(entity));
+		}
+	};
+	for (int tick = 0; tick < 240; ++tick)
+	{
+		const int action = random.RangeInt(0, 9);
+		const UUID prop = props[static_cast<size_t>(random.RangeInt(0, 5))];
+		const UUID other = props[static_cast<size_t>(random.RangeInt(0, 5))];
+		const UUID character = characters[static_cast<size_t>(random.RangeInt(0, 2))];
+		for (World* target : { &world, copy.get() })
+		{
+			Entity moved = target->TryGetEntity(prop);
+			switch (action)
+			{
+				case 0:
+					toggle(*target, prop);
+					break;
+				case 1:
+					toggle(*target, character);
+					break;
+				case 2:
+				case 3:
+				{
+					// Below another prop, a character or nothing; what would be a circle is refused.
+					const Entity parent = target->TryGetEntity(action == 2 ? other : character);
+					if (moved && parent)
+					{
+						(void)target->SetParent(moved, parent);
+					}
+					break;
+				}
+				case 4:
+					if (moved)
+					{
+						REQUIRE(target->SetParent(moved, {}).HasValue());
+					}
+					break;
+				case 5:
+					if (moved && tick > 180)
+					{
+						target->DestroyEntity(moved);
+					}
+					break;
+				default:
+					break;
+			}
+			target->Tick(TimeStep(1.0f / 60.0f), SimulationMode::Play);
+		}
+		REQUIRE(copy->ComputeStateHash() == world.ComputeStateHash());
+		for (const UUID id : characters)
+		{
+			const Entity entity = world.TryGetEntity(id);
+			REQUIRE(entity);
+			for (const glm::quat& rotation : Entity(entity).GetComponent<PoseComponent>().Rotations)
+			{
+				REQUIRE(std::abs(glm::length(rotation) - 1.0f) < 1e-3f);
+			}
+		}
+	}
+	CHECK(world.GetProblems() == copy->GetProblems());
+	CHECK(world.GetProblems().empty());
 }
 
 TEST_CASE("Animation: edit mode previews IK without changing the scene")

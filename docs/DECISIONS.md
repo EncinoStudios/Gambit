@@ -876,17 +876,26 @@ depth shows no edge, but it only doubles it: edges as hard as those of a checker
 soft shadow and highlight edges would lose their smoothing. So the filter stays as it is. Games full of printed surfaces draw them larger or
 switch the filter off per project, scene or view (D-134). Reopened only by a look at real scenes on a real GPU (T28, T31).
 
-**D-144 How IK behaves (T15; needs confirmation; extends D-139).** The solvers work in the parent space of the first joint of
+**D-144 How IK behaves (T15; confirmed; extends D-139).** The solvers work in the parent space of the first joint of
 their limb, so scales above it, also uneven and negative, do not cost accuracy; two-bone IK stays exact with uneven scales inside
 the limb, FABRIK only gets near then. `Softness` is a share of the limb's length, a chain's `Tolerance` is in the animator's space,
 angles in components are degrees (as with physics joints), and a cone of 180 or a hinge axis of zero is no limit. Of the joints
 of a look-at the one furthest down the skeleton looks, the shares are relative (the turn is always complete up to `MaxAngle`), and
 `Up` keeps the roll of the pose. A target entity that never existed is a problem (D-113); one that went away or is disabled is
-none, and its element waits. A foot placement that keeps the lift of walk clips needs the pose before IK, which nothing gives yet.
+none, and its element waits. A foot placement that keeps the lift of walk clips is D-146.
 
-**D-145 How morph weights behave (T15; needs confirmation; extends D-140).** A mesh's targets have unique names; a file without
+**D-145 How morph weights behave (T15; confirmed; extends D-140).** A mesh's targets have unique names; a file without
 `extras.targetNames` gets `Target #0` and so on, and scripts count from 1. Instantiating a model gives every entity with such a
 mesh a `MorphWeights` with the node's or the mesh's weights. Weight curves of a skinned mesh bind to the entity of that name
 that the animator skins, wherever it is below or beside it. Like other entity values (D-128) weights are not previewed in edit
 mode. A target's normal or tangent deltas are dropped when the mesh gets flat normals or new tangents, which they do not belong
 to. Scripts may set any weight from -1e6 to 1e6. A model drawn whole by one `MeshRenderer` shows its default weights.
+
+**D-146 Corrections relative to the pose (decided for the T15 review; extends D-117, D-139).** Feet on uneven ground must keep what the clip does and add to
+it, so a script needs to say "where the clip has it, plus this". Two additions: `Animation.OffsetJoint(entity, joint, { Translation?, Rotation? })`
+moves and turns a joint in the animator's space, on top of its pose, for one tick, like the other overrides. A limb of `TwoBoneIK` with
+`FromPose` takes the place its joint has in the pose as its target, plus `Offset` along the world's axes, and turns `Rotation` on top of the
+joint's own; it needs no `Target`. The place is taken after layers and `SetJoint...` overrides but before `OffsetJoint` and IK: lowering
+the hips does not lower the ground. So the order is layers, overrides, places for `FromPose`, offsets, look-at, chains, limbs. With it
+the foot placement of FeatureTest works for a standing and a walking character: the ground's height below a foot, against the plane the
+character stands on, is the foot's offset, and the lowest of them that of the hips.

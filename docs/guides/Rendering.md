@@ -190,7 +190,8 @@ no history, so a frame depends on nothing but its scene.
   about something else, ask for `None`.
 - **Passes.** Tonemapping writes into a texture of the view instead of the target; edge detection (luma, on the
   encoded values), blending weights and neighborhood blending (in linear light) follow, then the debug lines, which stay
-  as they are drawn (as UI and text will). A pixel that no edge touches is copied bit for bit, and alpha stays.
+  as they are drawn (as UI and text will). In 8-bit and float targets a pixel that no edge touches is copied bit for
+  bit, and alpha stays everywhere.
 - **Targets.** 8-bit targets get an 8-bit intermediate with an sRGB and a UNORM view; float targets one of their own
   format, never squeezed through 8 bits. Two more textures per view hold edges (2 bytes per pixel) and weights
   (4 bytes). With `None` none of them exist.
@@ -198,8 +199,19 @@ no history, so a frame depends on nothing but its scene.
   anti-aliased.
 - **Cost** (lavapipe, software, 4 cores, 1280×720, a few meshes before a sky): about 20 ms per frame on top of 96 ms.
   A GPU is far faster; no hardware figure was measured.
+- **Quality.** Against the same picture with 8×8 samples per pixel, averaged in linear light, this part of the error (root
+  mean square) without anti-aliasing is left: 56 % at bars one pixel wide, 52 % at bars of 2.5 pixels, 48 % at quads turned
+  by many angles (single ones 28 to 58 %), 67 % at textured cubes, 82 % at spheres. Curves gain least, single spheres
+  between 22 and 109 %: how far a curve reaches into a row of pixels cannot be told from the picture.
+  `SmaaTruthTests.cpp` holds the filter to this. Corners get slightly round, also those of unturned rectangles.
+- **Textures.** The filter sees the picture, not the geometry, so it also smooths hard edges inside textures, which texture
+  filtering has smoothed already: a turned checkerboard with cells of 5 pixels ends up about twice as far from the truth as
+  without. Text and pixel art in the scene get softer: strokes one pixel wide lose 17 % of their contrast in linear light
+  and a third of the pixels in and around the text change; it is 4 % at two pixels and 2 % at four. Small text belongs into
+  the UI, which will be drawn after anti-aliasing; a pixel-art game uses `None`.
 - **Limits.** No subpixel detail is recovered: lines thinner than a pixel still break up and crawl in motion, and
-  shimmering inside textures and highlights is not touched.
+  shimmering inside textures and highlights is not touched. Edges are found by luma: two colors of about the same
+  brightness (within 0.1 of the encoded range) keep a jagged edge.
 
 ## Environment lighting (D-048)
 

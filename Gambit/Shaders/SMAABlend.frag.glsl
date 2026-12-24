@@ -25,16 +25,11 @@ void main()
 	weights.x = textureLod(sampler2D(u_Weights, u_LinearSampler), offset.xy, 0.0).a;
 	weights.y = textureLod(sampler2D(u_Weights, u_LinearSampler), offset.zw, 0.0).g;
 	weights.wz = textureLod(sampler2D(u_Weights, u_LinearSampler), v_UV, 0.0).xz;
-	vec4 color;
-	bool linear;
-	if (dot(weights, vec4(1.0)) < 1e-5)
+	vec4 color = texelFetch(u_Stored, ivec2(gl_FragCoord.xy), 0);
+	bool linear = (u_Smaa.Flags & SmaaStoredLinear) != 0u;
+	if (dot(weights, vec4(1.0)) >= 1e-5)
 	{
-		color = texelFetch(u_Stored, ivec2(gl_FragCoord.xy), 0);
-		linear = (u_Smaa.Flags & SmaaStoredLinear) != 0u;
-	}
-	else
-	{
-		color = SMAANeighborhoodBlendingPS(v_UV, offset, u_Color, u_Weights);
+		color.rgb = SMAANeighborhoodBlendingPS(v_UV, offset, u_Color, u_Weights).rgb; // alpha is no color to blend
 		linear = true;
 	}
 	if (linear && (u_Smaa.Flags & SmaaEncodeBlended) != 0u)

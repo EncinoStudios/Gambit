@@ -5,7 +5,8 @@
   `Passes/SmaaPass`, its targets and shaders, the `Edges` debug view; the existing golden images are unchanged.
 - Checkpoint b) done: `GambitTests/src/Renderer/SmaaRenderTests.cpp`.
 - Checkpoint c) done: goldens `RendererSmaaOff`, `RendererSmaaOn`, `RendererSmaaEdges` (new; no existing golden was
-  regenerated), `docs/guides/Rendering.md`, attribution. Up for review.
+  regenerated), `docs/guides/Rendering.md`, attribution.
+- Reviewed: `T33-review.md` (one review for both tasks), with the comparison to 8×8 samples.
 
 ## Findings
 - Cost, lavapipe (software, 4 cores), Release, 1280×720, the golden scene: 96 ms without, 111 to 120 ms with

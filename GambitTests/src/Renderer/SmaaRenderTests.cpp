@@ -253,6 +253,33 @@ TEST_CASE("Renderer: anti-aliasing smooths slanted edges of every orientation" *
 	}
 }
 
+TEST_CASE("Renderer: anti-aliasing blends colors and keeps alpha" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	SmaaFixture smaa(device);
+	const HalfPlane plane{ 0.55f, true };
+	const Image picture = Paint(32, 32, [&](uint32_t x, uint32_t y) {
+		const float alpha = static_cast<float>((x * 37 + y * 91) % 256) / 255.0f;
+		return glm::vec4(glm::vec3(plane.IsInside(x, y) ? 1.0f : 0.0f), alpha);
+	});
+	for (const nvrhi::Format format :
+	     { nvrhi::Format::RGBA8_UNORM, nvrhi::Format::SRGBA8_UNORM, nvrhi::Format::RGBA32_FLOAT })
+	{
+		CAPTURE(nvrhi::getFormatInfo(format).name);
+		const bool isFloat = format == nvrhi::Format::RGBA32_FLOAT;
+		const Image input = isFloat ? ConvertImage(picture, ImageFormat::RGBA32F, TransferFunction::Linear) : picture;
+		const Image smoothed = smaa.Run(input, format);
+		CHECK(CountIntermediate(smoothed) >= 8);
+		for (uint32_t y = 0; y < 32; ++y)
+		{
+			for (uint32_t x = 0; x < 32; ++x)
+			{
+				CHECK(smoothed.GetPixel(x, y).a == input.GetPixel(x, y).a);
+			}
+		}
+	}
+}
+
 TEST_CASE("Renderer: anti-aliasing finds edges on encoded values and blends linear light" * doctest::test_suite("gpu"))
 {
 	GB_GPU_TEST(device);
@@ -458,6 +485,37 @@ TEST_CASE("Renderer: a view's anti-aliasing follows its size and target" * docte
 	}
 	fixture.Render(scene, view);
 	CHECK(ReadBack(device, fixture.Target) == first);
+}
+
+TEST_CASE("Renderer: views with their own anti-aliasing share a renderer, at any size" * doctest::test_suite("gpu"))
+{
+	GB_GPU_TEST(device);
+	const RenderScene scene = MakeSlantedQuad();
+	RenderFixture fixture(device, 64, 64);
+	const auto render = [&](SceneRenderer& renderer, uint64_t viewId, AntiAliasingMode mode, uint32_t size) {
+		const nvrhi::TextureHandle target = CreateTarget(device, size, size, nvrhi::Format::SRGBA8_UNORM);
+		const nvrhi::FramebufferHandle framebuffer =
+			device.GetNvrhiDevice()->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(target));
+		RenderView view = MakeQuadView();
+		view.ViewId = viewId;
+		view.AntiAliasing = mode;
+		REQUIRE(renderer.Render(scene, view, 1.0f, framebuffer).HasValue());
+		return ReadBack(device, target);
+	};
+	// A window that is dragged gives every frame a size of its own; the other view stays as it is.
+	const Image still = render(fixture.Renderer, 1, AntiAliasingMode::SMAA, 64);
+	for (const uint32_t size : { 65u, 1u, 127u, 33u })
+	{
+		CAPTURE(size);
+		RenderFixture fresh(device, 1, 1);
+		CHECK(
+			render(fixture.Renderer, 2, AntiAliasingMode::None, size)
+			== render(fresh.Renderer, 1, AntiAliasingMode::None, size));
+		CHECK(
+			render(fixture.Renderer, 2, AntiAliasingMode::SMAA, size)
+			== render(fresh.Renderer, 1, AntiAliasingMode::SMAA, size));
+		CHECK(render(fixture.Renderer, 1, AntiAliasingMode::SMAA, 64) == still);
+	}
 }
 
 TEST_CASE("Renderer: anti-aliasing matches its golden images" * doctest::test_suite("gpu"))

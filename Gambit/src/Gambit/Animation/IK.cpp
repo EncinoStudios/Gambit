@@ -120,24 +120,23 @@ namespace Gambit
 		{
 		public:
 			explicit Solver(const IKChain& chain)
-				: m_Chain(chain), m_Base(chain.Base), m_Matrices(chain.Joints.size())
+				: m_Chain(chain), m_Base(chain.Base), m_Joints(chain.Joints.size())
 			{
-				for (const JointPose& joint : chain.Joints)
+				for (size_t joint = 0; joint < m_Joints.size(); ++joint)
 				{
-					m_Rotations.push_back(ToDouble(joint.Rotation));
+					m_Joints[joint].Rotation = ToDouble(chain.Joints[joint].Rotation);
 				}
-				m_Changed.assign(m_Rotations.size(), false);
 				Update(0);
 			}
 
-			[[nodiscard]] size_t GetCount() const { return m_Rotations.size(); }
-			[[nodiscard]] const glm::dquat& GetRotation(size_t joint) const { return m_Rotations[joint]; }
-			[[nodiscard]] glm::dvec3 GetPosition(size_t joint) const { return glm::dvec3(m_Matrices[joint][3]); }
+			[[nodiscard]] size_t GetCount() const { return m_Joints.size(); }
+			[[nodiscard]] const glm::dquat& GetRotation(size_t joint) const { return m_Joints[joint].Rotation; }
+			[[nodiscard]] glm::dvec3 GetPosition(size_t joint) const { return glm::dvec3(m_Joints[joint].Matrix[3]); }
 			// The linear part of the matrix of the joint.
-			[[nodiscard]] glm::dmat3 GetAxes(size_t joint) const { return glm::dmat3(m_Matrices[joint]); }
+			[[nodiscard]] glm::dmat3 GetAxes(size_t joint) const { return glm::dmat3(m_Joints[joint].Matrix); }
 			[[nodiscard]] glm::dmat3 GetParentAxes(size_t joint) const
 			{
-				return glm::dmat3(joint == 0 ? m_Base : m_Matrices[joint - 1]);
+				return glm::dmat3(joint == 0 ? m_Base : m_Joints[joint - 1].Matrix);
 			}
 
 			// The matrix that brings directions of the model into the parent space of the joint; false when the parent
@@ -164,8 +163,8 @@ namespace Gambit
 
 			void SetRotation(size_t joint, const glm::dquat& rotation)
 			{
-				m_Rotations[joint] = glm::normalize(rotation);
-				m_Changed[joint] = true;
+				m_Joints[joint].Rotation = glm::normalize(rotation);
+				m_Joints[joint].Changed = true;
 				Update(joint);
 			}
 
@@ -183,7 +182,7 @@ namespace Gambit
 				{
 					return;
 				}
-				SetRotation(joint, Arc(a, b, NormalToParent(joint, axis)) * m_Rotations[joint]);
+				SetRotation(joint, Arc(a, b, NormalToParent(joint, axis)) * m_Joints[joint].Rotation);
 			}
 
 			// Turns the joint so that the model directions `first` and (as far as the parent's scale allows) `second`
@@ -198,18 +197,18 @@ namespace Gambit
 				if (GetParentInverse(joint, inverse) && Frame(inverse * first, inverse * second, from)
 				    && Frame(inverse * toFirst, inverse * toSecond, to))
 				{
-					SetRotation(joint, glm::quat_cast(to * glm::transpose(from)) * m_Rotations[joint]);
+					SetRotation(joint, glm::quat_cast(to * glm::transpose(from)) * m_Joints[joint].Rotation);
 				}
 			}
 
 			// Writes the rotations that were changed.
 			void Store(IKChain& chain) const
 			{
-				for (size_t joint = 0; joint < m_Rotations.size(); ++joint)
+				for (size_t joint = 0; joint < m_Joints.size(); ++joint)
 				{
-					if (m_Changed[joint])
+					if (m_Joints[joint].Changed)
 					{
-						chain.Joints[joint].Rotation = ToFloat(m_Rotations[joint]);
+						chain.Joints[joint].Rotation = ToFloat(m_Joints[joint].Rotation);
 					}
 				}
 			}
@@ -217,18 +216,23 @@ namespace Gambit
 		private:
 			void Update(size_t first)
 			{
-				for (size_t joint = first; joint < m_Matrices.size(); ++joint)
+				for (size_t joint = first; joint < m_Joints.size(); ++joint)
 				{
-					m_Matrices[joint] = (joint == 0 ? m_Base : m_Matrices[joint - 1])
-						* Local(m_Chain.Joints[joint], m_Rotations[joint]);
+					m_Joints[joint].Matrix = (joint == 0 ? m_Base : m_Joints[joint - 1].Matrix)
+						* Local(m_Chain.Joints[joint], m_Joints[joint].Rotation);
 				}
 			}
 
+			struct Joint
+			{
+				glm::dquat Rotation{ 1.0, 0.0, 0.0, 0.0 };
+				glm::dmat4 Matrix{ 1.0 };
+				bool Changed = false;
+			};
+
 			const IKChain& m_Chain;
 			glm::dmat4 m_Base;
-			std::vector<glm::dquat> m_Rotations;
-			std::vector<glm::dmat4> m_Matrices;
-			std::vector<bool> m_Changed;
+			std::vector<Joint> m_Joints;
 		};
 
 		// The chain without what is above its first joint, and the matrix that brings a model point into that space.

@@ -9,7 +9,10 @@
 
 ## Cost (Release, 4 cores, Mesa lavapipe)
 
-- 100 characters (17-joint test rig, one walk layer): 0.27 ms per tick; with two two-bone legs each 1.75 ms.
+- 100 characters (17-joint test rig, one walk layer): 0.24 ms per tick. IK of two two-bone legs each: 1.49 ms on average before the
+  review (0.46 ms with all targets within reach, 2.35 ms with all of them out of reach), 0.29 ms after it, 0.38 ms with
+  entities as targets and poles. Two chains each: 0.31 ms (0.32 ms), a look-at each: 0.17 ms (0.23 ms).
+- A line of 200 characters each reaching for the hand of the next: 122 ms before the review (the cube of the number), 0.5 ms after it.
 - 50 176 vertices, every target moving all of them with normals: 1.6 ms per deformation with 1 active target, 2.8 ms with 4
   (about 0.2 ms recording and submitting), measured with `MorphPass` alone, waiting for the device. No real GPU here.
 

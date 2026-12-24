@@ -232,6 +232,59 @@ TEST_CASE("Animation: a character that reaches for another is solved after it, i
 	}
 }
 
+TEST_CASE("Animation: what goes from hand to hand along a line of characters arrives in one tick")
+{
+	AnimationScene scene;
+	World& world = *scene.Scene;
+	std::vector<Entity> line{ scene.Animator };
+	for (int index = 1; index < 9; ++index)
+	{
+		line.push_back(AddRig(scene, { 0.0f, 0.0f, 0.0f }));
+	}
+	// Their UUIDs are random, so the line runs through all orders of solving.
+	std::vector<Entity> props;
+	for (size_t index = 0; index < line.size(); ++index)
+	{
+		Entity prop = world.CreateEntity("Prop");
+		prop.AddComponent<TransformComponent>();
+		BoneAttachmentComponent& attachment = prop.AddComponent<BoneAttachmentComponent>();
+		attachment.Animator = line[index].GetUUID();
+		attachment.Joint = "Hand.L";
+		attachment.Translation = { -0.02f, 0.0f, 0.0f }; // towards the arm: a circle must not run out of reach
+		props.push_back(prop);
+	}
+	const glm::vec3 offered(0.4f, 1.3f, 0.3f);
+	Limbs(line[0]).push_back(Limb("Hand.L", offered));
+	for (size_t index = 1; index < line.size(); ++index)
+	{
+		IKLimb limb = Limb("Hand.L", glm::vec3(0.0f));
+		limb.Target.Entity = props[index - 1].GetUUID();
+		Limbs(line[index]).push_back(limb);
+	}
+	scene.Step(1);
+	for (size_t index = 1; index < line.size(); ++index)
+	{
+		const glm::vec3 wanted = glm::vec3(world.ComputeWorldTransform(props[index - 1])[3]);
+		CHECK(glm::length(JointAt(world, line[index], "Hand.L") - wanted) <= 1e-4f);
+	}
+
+	// Closed to a circle: only the one with the smallest UUID does not see the other's hand in this tick.
+	Limbs(line[0])[0].Target.Position = glm::vec3(0.0f);
+	Limbs(line[0])[0].Target.Entity = props.back().GetUUID();
+	scene.Step(1);
+	const auto first = std::ranges::min_element(line, {}, [](const Entity& entity) { return entity.GetUUID(); });
+	for (size_t index = 0; index < line.size(); ++index)
+	{
+		if (line[index] != *first)
+		{
+			const Entity prop = props[(index + props.size() - 1) % props.size()];
+			const glm::vec3 wanted = glm::vec3(world.ComputeWorldTransform(prop)[3]);
+			CHECK(glm::length(JointAt(world, line[index], "Hand.L") - wanted) <= 1e-4f);
+		}
+	}
+	CHECK(world.GetProblems().empty());
+}
+
 TEST_CASE("Animation: look-at, then chains, then limbs, after the overrides and before later ones")
 {
 	AnimationScene scene;

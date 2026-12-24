@@ -5,6 +5,7 @@
 #include "Gambit/Animation/AnimationControl.h"
 #include "Gambit/Animation/AnimationWorld.h"
 #include "Gambit/Animation/IK.h"
+#include "Gambit/Core/DependencyOrder.h"
 #include "Gambit/ECS/Entity.h"
 #include "Gambit/ECS/World.h"
 #include "Gambit/Math/DMath.h"
@@ -13,7 +14,6 @@
 #include <cmath>
 #include <map>
 #include <optional>
-#include <set>
 
 namespace Gambit::Internal
 {
@@ -39,35 +39,107 @@ namespace Gambit::Internal
 			return std::isfinite(determinant) && determinant != 0.0f;
 		}
 
-		struct Attachment
+		// The pose of an animator as it is now, IK included, with the matrices of its joints in the animator's space.
+		// These are computed when they are asked for: a limb needs a few joints, not the skeleton.
+		class LivePose
 		{
-			Entity Animator;
-			Ref<Skeleton> Skin;
-			uint32_t Joint = 0;
-			glm::mat4 Offset{ 1.0f };
+		public:
+			LivePose(Entity owner, Ref<Skeleton> skin)
+				: m_Skin(std::move(skin)), m_Model(m_Skin->GetJointCount()), m_Known(m_Skin->GetJointCount(), 0)
+			{
+				PoseComponent* component = owner.TryGetComponent<PoseComponent>();
+				const size_t count = m_Skin->GetJointCount();
+				if (component != nullptr && component->Skeleton == m_Skin->GetHandle()
+				    && component->Translations.size() == count && component->Rotations.size() == count
+				    && component->Scales.size() == count)
+				{
+					m_Component = component;
+				}
+			}
+
+			[[nodiscard]] const Skeleton& GetSkin() const { return *m_Skin; }
+
+			// The joint relative to its parent; the rest pose while the animator has none.
+			[[nodiscard]] JointPose GetLocal(uint32_t joint) const
+			{
+				return m_Component != nullptr ? JointPose{ m_Component->Translations[joint],
+					                                       m_Component->Rotations[joint], m_Component->Scales[joint] }
+											  : m_Skin->GetRestPose()[joint];
+			}
+
+			[[nodiscard]] const glm::mat4& GetModel(uint32_t joint)
+			{
+				if (m_Known[joint] == 0)
+				{
+					const int32_t parent = m_Skin->GetJoints()[joint].Parent;
+					const glm::mat4 local = GetLocal(joint).GetMatrix();
+					m_Model[joint] = parent >= 0 ? GetModel(static_cast<uint32_t>(parent)) * local : local;
+					m_Known[joint] = 1;
+				}
+				return m_Model[joint];
+			}
+
+			// Turns joints that lie one below the other, from the topmost on.
+			void SetRotations(std::span<const uint32_t> joints, std::span<const JointPose> locals)
+			{
+				if (m_Component == nullptr)
+				{
+					return;
+				}
+				for (size_t index = 0; index < joints.size(); ++index)
+				{
+					m_Component->Rotations[joints[index]] = locals[index].Rotation;
+				}
+				// What is below them moved along: children come after their parents.
+				m_Known[joints.front()] = 0;
+				for (size_t joint = joints.front() + size_t{ 1 }; joint < m_Known.size(); ++joint)
+				{
+					const int32_t parent = m_Skin->GetJoints()[joint].Parent;
+					if (parent >= 0 && m_Known[static_cast<size_t>(parent)] == 0)
+					{
+						m_Known[joint] = 0;
+					}
+				}
+			}
+
+		private:
+			Ref<Skeleton> m_Skin;
+			PoseComponent* m_Component = nullptr;
+			std::vector<glm::mat4> m_Model;
+			std::vector<uint8_t> m_Known; // whether the entry of m_Model is up to date
 		};
 
 		// One step from an entity towards the root of the world: to its parent, or to the animator it hangs on.
 		struct Step
 		{
 			Entity Node;
-			std::optional<Attachment> Hanging;
+			const BoneAttachmentComponent* Hanging = nullptr;
+			LivePose* Pose = nullptr; // of the animator it hangs on, and the joint there
+			uint32_t Joint = 0;
+			UUID Animator;
 		};
 
 		// An animator with IK components.
 		struct Character
 		{
 			Entity Owner;
-			Ref<Skeleton> Skin;
-			std::set<UUID> Needs; // other characters that are solved before it
+			UUID Id;
+			LivePose* Pose = nullptr;
 		};
 
 		// A path of joints of one skeleton, ready for a solver.
 		struct Path
 		{
-			std::vector<uint32_t> Joints;
+			std::vector<uint32_t> Joints; // from the topmost down
 			IKChain Chain;
 			IKChain Rest;
+		};
+
+		// The place of the character being solved.
+		struct Place
+		{
+			glm::mat4 World{ 1.0f };
+			std::optional<glm::mat4> IntoModel; // from the world into the animator's space; nothing if it has no size
 		};
 
 		class Pass
@@ -79,37 +151,54 @@ namespace Gambit::Internal
 
 			void Run()
 			{
-				std::map<UUID, Character> characters;
-				Collect<LookAtComponent>(characters);
-				Collect<ChainIKComponent>(characters);
-				Collect<TwoBoneIKComponent>(characters);
-				for (auto& [id, character] : characters)
+				Collect<LookAtComponent>();
+				Collect<ChainIKComponent>();
+				Collect<TwoBoneIKComponent>();
+				std::ranges::sort(m_Characters, {}, &Character::Id);
+				const auto [first, last] = std::ranges::unique(m_Characters, {}, &Character::Id);
+				m_Characters.erase(first, last);
+				std::vector<std::vector<uint32_t>> needs;
+				for (const Character& character : m_Characters)
 				{
-					FindNeeds(character, characters);
+					needs.push_back(FindNeeds(character));
 				}
-				while (!characters.empty())
+				for (const uint32_t next : OrderByNeeds(needs))
 				{
-					const UUID next = FindNext(characters);
-					Solve(characters.at(next));
-					characters.erase(next);
+					Solve(m_Characters[next]);
 				}
 			}
 
 		private:
 			template<typename Component>
-			void Collect(std::map<UUID, Character>& characters)
+			void Collect()
 			{
 				for (const entt::entity handle : m_World.View<Component>())
 				{
 					const Entity entity(handle, &m_World);
-					const Result<Ref<Skeleton>> skeleton = FindSkeleton(m_World, entity);
-					if (!skeleton)
+					const UUID id = entity.GetUUID();
+					if (LivePose* pose = PoseOf(entity, id))
+					{
+						m_Characters.push_back({ entity, id, pose });
+					}
+					else
 					{
 						Report(entity, "it has IK but no Animator with a skeleton that loads");
-						continue;
 					}
-					characters.try_emplace(entity.GetUUID(), Character{ entity, *skeleton, {} });
 				}
+			}
+
+			// The pose of an animator; null when it has no skeleton that loads.
+			[[nodiscard]] LivePose* PoseOf(Entity animator, UUID id)
+			{
+				const auto [found, added] = m_Poses.try_emplace(id);
+				if (added)
+				{
+					if (const Result<Ref<Skeleton>> skeleton = FindSkeleton(m_World, animator))
+					{
+						found->second.emplace(animator, *skeleton);
+					}
+				}
+				return found->second ? &*found->second : nullptr;
 			}
 
 			void Report(Entity entity, std::string_view problem)
@@ -120,72 +209,74 @@ namespace Gambit::Internal
 
 			// ---- Where things are in this tick ----
 
-			[[nodiscard]] std::optional<Attachment> FindAttachment(Entity entity)
+			// The step from an entity to the joint it hangs on; without a pose when it hangs on none that is there (the
+			// BoneAttachmentSystem reports that).
+			[[nodiscard]] Step StepFrom(Entity entity)
 			{
+				Step step;
+				step.Node = entity;
 				const BoneAttachmentComponent* component = entity.TryGetComponent<BoneAttachmentComponent>();
 				if (component == nullptr || !m_World.IsActive(entity))
 				{
-					return std::nullopt;
+					return step;
 				}
 				const Entity animator = m_World.TryGetEntity(component->Animator);
-				if (!animator)
-				{
-					return std::nullopt;
-				}
-				const Result<Ref<Skeleton>> skeleton = FindSkeleton(m_World, animator);
+				LivePose* pose = animator ? PoseOf(animator, component->Animator) : nullptr;
 				const std::optional<uint32_t> joint =
-					skeleton ? (*skeleton)->FindJoint(component->Joint) : std::nullopt;
-				if (!joint)
+					pose != nullptr ? pose->GetSkin().FindJoint(component->Joint) : std::nullopt;
+				if (joint)
 				{
-					return std::nullopt; // the BoneAttachmentSystem reports it
+					step.Hanging = component;
+					step.Pose = pose;
+					step.Joint = *joint;
+					step.Animator = component->Animator;
 				}
-				return Attachment{ animator, *skeleton, *joint,
-					               ComposeTransform(component->Translation, component->Rotation, component->Scale) };
+				return step;
 			}
 
-			[[nodiscard]] std::vector<Step> WalkUp(Entity entity)
+			// The steps from an entity to the root of the world; they are valid until the next call.
+			[[nodiscard]] std::span<const Step> WalkUp(Entity entity)
 			{
-				std::vector<Step> steps;
-				std::set<UUID> visited;
-				for (Entity current = entity; current && visited.insert(current.GetUUID()).second;)
+				m_Steps.clear();
+				const auto visited = [&](Entity other) {
+					return std::ranges::any_of(m_Steps, [&](const Step& step) { return step.Node == other; });
+				};
+				bool jumped = false; // parents alone never lead in a circle
+				for (Entity current = entity; current && !(jumped && visited(current));)
 				{
-					std::optional<Attachment> hanging = FindAttachment(current);
-					// An animator that hangs on its own prop goes by its parent instead.
-					if (hanging && visited.contains(hanging->Animator.GetUUID()))
+					Step step = StepFrom(current);
+					Entity above;
+					if (step.Pose != nullptr)
 					{
-						hanging.reset();
+						above = m_World.TryGetEntity(step.Animator);
+						jumped = true;
 					}
-					const Entity above = hanging ? hanging->Animator : m_World.GetParent(current);
-					steps.push_back({ current, std::move(hanging) });
+					// An animator that hangs on its own prop goes by its parent instead.
+					if (step.Pose == nullptr || above == current || visited(above))
+					{
+						step.Pose = nullptr;
+						above = m_World.GetParent(current);
+					}
+					m_Steps.push_back(step);
 					current = above;
 				}
-				return steps;
-			}
-
-			[[nodiscard]] std::vector<JointPose> PoseOf(Entity animator, const Skeleton& skeleton)
-			{
-				const PoseComponent* component = animator.TryGetComponent<PoseComponent>();
-				std::vector<JointPose> pose = component != nullptr && component->Skeleton == skeleton.GetHandle()
-					? ReadPose(*component, skeleton.GetJointCount())
-					: std::vector<JointPose>();
-				return pose.empty() ? skeleton.GetRestPose() : pose;
+				return m_Steps;
 			}
 
 			// The local-to-world matrix of this tick: from the Transforms as they are now, and where an entity hangs on
 			// a joint, from the pose as it is now (WorldTransforms are the last tick's until the Transform phase).
 			[[nodiscard]] glm::mat4 WorldOf(Entity entity)
 			{
-				const std::vector<Step> steps = WalkUp(entity);
+				const std::span<const Step> steps = WalkUp(entity);
 				glm::mat4 matrix(1.0f);
 				for (auto step = steps.rbegin(); step != steps.rend(); ++step)
 				{
-					if (step->Hanging)
+					if (step->Pose != nullptr)
 					{
-						const Skeleton& skeleton = *step->Hanging->Skin;
-						const std::vector<JointPose> pose = PoseOf(step->Hanging->Animator, skeleton);
-						std::vector<glm::mat4> model(pose.size());
-						ComputeModelMatrices(skeleton, pose, model);
-						matrix = matrix * (model[step->Hanging->Joint] * step->Hanging->Offset);
+						const BoneAttachmentComponent& offset = *step->Hanging;
+						matrix = matrix
+							* (step->Pose->GetModel(step->Joint)
+						       * ComposeTransform(offset.Translation, offset.Rotation, offset.Scale));
 					}
 					else if (const TransformComponent* transform = step->Node.TryGetComponent<TransformComponent>())
 					{
@@ -197,26 +288,31 @@ namespace Gambit::Internal
 
 			// ---- Order ----
 
-			void FindNeeds(Character& character, const std::map<UUID, Character>& characters)
+			// The numbers of the other characters that the place and the targets of this one depend on.
+			[[nodiscard]] std::vector<uint32_t> FindNeeds(const Character& character)
 			{
-				const UUID self = character.Owner.GetUUID();
+				std::vector<uint32_t> needs;
 				const auto add = [&](Entity from) {
 					for (const Step& step : WalkUp(from))
 					{
-						if (step.Hanging)
+						if (step.Pose == nullptr || step.Animator == character.Id)
 						{
-							const UUID other = step.Hanging->Animator.GetUUID();
-							if (other != self && characters.contains(other))
-							{
-								character.Needs.insert(other);
-							}
+							continue;
+						}
+						const auto other = std::ranges::lower_bound(m_Characters, step.Animator, {}, &Character::Id);
+						if (other != m_Characters.end() && other->Id == step.Animator)
+						{
+							needs.push_back(static_cast<uint32_t>(other - m_Characters.begin()));
 						}
 					}
 				};
 				const auto target = [&](const IKTarget& goal) {
-					if (const Entity entity = m_World.TryGetEntity(goal.Entity))
+					if (goal.Entity.IsValid())
 					{
-						add(entity);
+						if (const Entity entity = m_World.TryGetEntity(goal.Entity))
+						{
+							add(entity);
+						}
 					}
 				};
 				add(character.Owner);
@@ -245,45 +341,15 @@ namespace Gambit::Internal
 						}
 					}
 				}
-			}
-
-			// The first character, by UUID, that waits for none, or in a circle the first of the circle.
-			[[nodiscard]] static UUID FindNext(const std::map<UUID, Character>& characters)
-			{
-				const auto waitsFor = [&](UUID start) {
-					std::set<UUID> found;
-					std::vector<UUID> pending{ start };
-					while (!pending.empty())
-					{
-						const UUID next = pending.back();
-						pending.pop_back();
-						for (const UUID need : characters.at(next).Needs)
-						{
-							if (characters.contains(need) && found.insert(need).second)
-							{
-								pending.push_back(need);
-							}
-						}
-					}
-					return found;
-				};
-				for (const auto& [id, character] : characters)
-				{
-					const std::set<UUID> needs = waitsFor(id);
-					if (std::ranges::all_of(
-							needs, [&](UUID other) { return other == id || waitsFor(other).contains(id); }))
-					{
-						return id;
-					}
-				}
-				return characters.begin()->first;
+				return needs;
 			}
 
 			// ---- Solving ----
 
 			void Solve(const Character& character)
 			{
-				Entity owner = character.Owner;
+				const Entity owner = character.Owner;
+				m_Place.reset();
 				if (const auto* aims = owner.TryGetComponent<LookAtComponent>())
 				{
 					for (const LookAtAim& aim : aims->Aims)
@@ -311,7 +377,7 @@ namespace Gambit::Internal
 			[[nodiscard]] std::optional<uint32_t>
 			RequireJoint(const Character& character, std::string_view component, const std::string& name)
 			{
-				const std::optional<uint32_t> joint = character.Skin->FindJoint(name);
+				const std::optional<uint32_t> joint = character.Pose->GetSkin().FindJoint(name);
 				if (!joint)
 				{
 					Report(character.Owner, std::format("its {} finds no joint '{}'", component, name));
@@ -337,11 +403,10 @@ namespace Gambit::Internal
 					return local;
 				}
 				const Entity entity = m_World.TryGetEntity(target.Entity);
-				const UUID self = character.Owner.GetUUID();
 				if (!entity)
 				{
 					// One that was there and went away is what play does (as with the joints of physics, D-113).
-					if (!m_Animation.TargetSeen(self, target.Entity))
+					if (!m_Animation.TargetSeen(character.Id, target.Entity))
 					{
 						Report(
 							character.Owner,
@@ -351,7 +416,7 @@ namespace Gambit::Internal
 					}
 					return std::nullopt;
 				}
-				m_Animation.SeeTarget(self, target.Entity);
+				m_Animation.SeeTarget(character.Id, target.Entity);
 				if (!m_World.IsActive(entity))
 				{
 					return std::nullopt;
@@ -359,63 +424,64 @@ namespace Gambit::Internal
 				return WorldOf(entity) * local;
 			}
 
-			// The path from the joint `from` down to the joint `to`; nothing when `from` is not above `to`.
-			[[nodiscard]] std::optional<Path> MakePath(const Character& character, uint32_t from, uint32_t to)
+			// Finds the joints from `from` down to `to` for m_Path; false when `from` is not above `to`.
+			[[nodiscard]] bool FindPath(const Character& character, uint32_t from, uint32_t to)
 			{
-				const Skeleton& skeleton = *character.Skin;
-				Path path;
-				for (int32_t joint = static_cast<int32_t>(to);; joint = skeleton.GetJoints()[joint].Parent)
+				const std::vector<SkeletonJoint>& joints = character.Pose->GetSkin().GetJoints();
+				m_Path.Joints.clear();
+				int32_t joint = static_cast<int32_t>(to);
+				for (; joint >= 0 && static_cast<uint32_t>(joint) != from; joint = joints[joint].Parent)
 				{
-					if (joint < 0)
-					{
-						return std::nullopt;
-					}
-					path.Joints.push_back(static_cast<uint32_t>(joint));
-					if (static_cast<uint32_t>(joint) == from)
-					{
-						break;
-					}
+					m_Path.Joints.push_back(static_cast<uint32_t>(joint));
 				}
-				std::ranges::reverse(path.Joints);
-				const std::vector<JointPose> pose = PoseOf(character.Owner, skeleton);
-				std::vector<glm::mat4> model(pose.size());
-				ComputeModelMatrices(skeleton, pose, model);
-				if (const int32_t parent = skeleton.GetJoints()[from].Parent; parent >= 0)
-				{
-					path.Chain.Base = model[static_cast<size_t>(parent)];
-					path.Rest.Base = path.Chain.Base;
-				}
-				for (const uint32_t joint : path.Joints)
-				{
-					path.Chain.Joints.push_back(pose[joint]);
-					path.Rest.Joints.push_back(skeleton.GetRestPose()[joint]);
-				}
-				return path;
+				m_Path.Joints.push_back(from);
+				std::ranges::reverse(m_Path.Joints);
+				return joint >= 0;
 			}
 
-			void Write(const Character& character, const Path& path)
+			// The place of a joint in m_Path.
+			[[nodiscard]] std::optional<size_t> FindInPath(uint32_t joint) const
 			{
-				Entity owner = character.Owner;
-				PoseComponent* component = owner.TryGetComponent<PoseComponent>();
-				if (component == nullptr || component->Rotations.size() != character.Skin->GetJointCount())
-				{
-					return;
-				}
-				for (size_t index = 0; index < path.Joints.size(); ++index)
-				{
-					component->Rotations[path.Joints[index]] = path.Chain.Joints[index].Rotation;
-				}
+				const auto found = std::ranges::find(m_Path.Joints, joint);
+				return found != m_Path.Joints.end() ? std::optional(static_cast<size_t>(found - m_Path.Joints.begin()))
+													: std::nullopt;
 			}
 
-			// The matrix from the world into the space of the animator; nothing when the animator has no size.
-			[[nodiscard]] std::optional<glm::mat4> IntoModel(const Character& character, glm::mat4& world)
+			// Reads what the solvers need of the joints found by FindPath.
+			void ReadPath(const Character& character)
 			{
-				world = WorldOf(character.Owner);
-				if (!IsInvertible(world))
+				LivePose& pose = *character.Pose;
+				const Skeleton& skeleton = pose.GetSkin();
+				const int32_t parent = skeleton.GetJoints()[m_Path.Joints.front()].Parent;
+				m_Path.Chain.Base = parent >= 0 ? pose.GetModel(static_cast<uint32_t>(parent)) : glm::mat4(1.0f);
+				m_Path.Rest.Base = m_Path.Chain.Base;
+				m_Path.Chain.Joints.clear();
+				m_Path.Rest.Joints.clear();
+				for (const uint32_t joint : m_Path.Joints)
 				{
-					return std::nullopt; // drawn as nothing: there is nothing to reach
+					m_Path.Chain.Joints.push_back(pose.GetLocal(joint));
+					m_Path.Rest.Joints.push_back(skeleton.GetRestPose()[joint]);
 				}
-				return glm::inverse(world);
+				m_Original = m_Path.Chain.Joints;
+			}
+
+			void WritePath(const Character& character)
+			{
+				character.Pose->SetRotations(m_Path.Joints, m_Path.Chain.Joints);
+			}
+
+			// Where the character is; its own IK does not move it.
+			[[nodiscard]] const Place& PlaceOf(const Character& character)
+			{
+				if (!m_Place)
+				{
+					m_Place.emplace().World = WorldOf(character.Owner);
+					if (IsInvertible(m_Place->World))
+					{
+						m_Place->IntoModel = glm::inverse(m_Place->World);
+					}
+				}
+				return *m_Place;
 			}
 
 			void Aim(const Character& character, const LookAtAim& aim)
@@ -424,7 +490,6 @@ namespace Gambit::Internal
 				{
 					return; // not filled in yet
 				}
-				const Skeleton& skeleton = *character.Skin;
 				std::map<uint32_t, float> shares;
 				bool finite = IsFinite(aim.Forward) && IsFinite(aim.Up) && std::isfinite(aim.MaxAngle)
 					&& std::isfinite(aim.Weight);
@@ -445,41 +510,39 @@ namespace Gambit::Internal
 				}
 				// The furthest down looks: parents come before children. The others must be above it.
 				const uint32_t tip = shares.rbegin()->first;
-				std::optional<Path> path = MakePath(character, shares.begin()->first, tip);
-				const bool inLine = path && std::ranges::all_of(shares, [&](const auto& share) {
-										return std::ranges::find(path->Joints, share.first) != path->Joints.end();
-									});
+				const bool inLine = FindPath(character, shares.begin()->first, tip)
+					&& std::ranges::all_of(
+										shares, [&](const auto& share) { return FindInPath(share.first).has_value(); });
 				if (!inLine)
 				{
 					Report(
 						character.Owner,
 						std::format(
-							"its LookAt has joints that are not above its joint '{}'", skeleton.GetJoints()[tip].Name));
+							"its LookAt has joints that are not above its joint '{}'",
+							character.Pose->GetSkin().GetJoints()[tip].Name));
 					return;
 				}
 				const std::optional<glm::mat4> target = Evaluate(character, "LookAt", aim.Target);
-				glm::mat4 world(1.0f);
-				const std::optional<glm::mat4> into = IntoModel(character, world);
 				const float weight = std::clamp(aim.Weight, 0.0f, 1.0f);
-				if (!target || !into || weight <= 0.0f)
+				if (!target || weight <= 0.0f || !PlaceOf(character).IntoModel)
 				{
 					return;
 				}
 				LookAtGoal goal;
-				goal.Target = glm::vec3(*into * (*target)[3]);
+				goal.Target = glm::vec3(*PlaceOf(character).IntoModel * (*target)[3]);
 				goal.Forward = aim.Forward;
 				goal.Up = aim.Up;
 				goal.MaxAngle = aim.MaxAngle * Radians;
-				for (const uint32_t joint : path->Joints)
+				for (const uint32_t joint : m_Path.Joints)
 				{
 					const auto share = shares.find(joint);
 					goal.Shares.push_back(share != shares.end() ? share->second : 0.0f);
 				}
-				const std::vector<JointPose> original = path->Chain.Joints;
-				if (SolveLookAt(path->Chain, goal))
+				ReadPath(character);
+				if (SolveLookAt(m_Path.Chain, goal))
 				{
-					BlendRotations(path->Chain.Joints, original, weight);
-					Write(character, *path);
+					BlendRotations(m_Path.Chain.Joints, m_Original, weight);
+					WritePath(character);
 				}
 				else
 				{
@@ -499,8 +562,7 @@ namespace Gambit::Internal
 				{
 					return;
 				}
-				std::optional<Path> path = *root != *tip ? MakePath(character, *root, *tip) : std::nullopt;
-				if (!path)
+				if (*root == *tip || !FindPath(character, *root, *tip))
 				{
 					Report(
 						character.Owner,
@@ -518,8 +580,8 @@ namespace Gambit::Internal
 					{
 						return;
 					}
-					const auto found = std::ranges::find(path->Joints, *joint);
-					if (found == path->Joints.end() || *joint == *tip)
+					const std::optional<size_t> found = FindInPath(*joint);
+					if (!found || *joint == *tip)
 					{
 						Report(
 							character.Owner,
@@ -529,7 +591,7 @@ namespace Gambit::Internal
 					finite = finite && std::isfinite(limit.ConeAngle) && IsFinite(limit.HingeAxis)
 						&& std::isfinite(limit.MinAngle) && std::isfinite(limit.MaxAngle);
 					IKJointLimit& added = goal.Limits.emplace_back();
-					added.Joint = static_cast<size_t>(found - path->Joints.begin());
+					added.Joint = *found;
 					if (limit.HingeAxis != glm::vec3(0.0f))
 					{
 						added.HingeAxis = limit.HingeAxis;
@@ -547,19 +609,17 @@ namespace Gambit::Internal
 					return;
 				}
 				const std::optional<glm::mat4> target = Evaluate(character, "ChainIK", chain.Target);
-				glm::mat4 world(1.0f);
-				const std::optional<glm::mat4> into = IntoModel(character, world);
 				const float weight = std::clamp(chain.Weight, 0.0f, 1.0f);
-				if (!target || !into || weight <= 0.0f)
+				if (!target || weight <= 0.0f || !PlaceOf(character).IntoModel)
 				{
 					return;
 				}
-				goal.Target = glm::vec3(*into * (*target)[3]);
-				const std::vector<JointPose> original = path->Chain.Joints;
-				if (SolveChainIK(path->Chain, path->Rest, goal))
+				goal.Target = glm::vec3(*PlaceOf(character).IntoModel * (*target)[3]);
+				ReadPath(character);
+				if (SolveChainIK(m_Path.Chain, m_Path.Rest, goal))
 				{
-					BlendRotations(path->Chain.Joints, original, weight);
-					Write(character, *path);
+					BlendRotations(m_Path.Chain.Joints, m_Original, weight);
+					WritePath(character);
 				}
 				else
 				{
@@ -575,7 +635,7 @@ namespace Gambit::Internal
 				{
 					return; // not filled in yet
 				}
-				const std::vector<SkeletonJoint>& joints = character.Skin->GetJoints();
+				const std::vector<SkeletonJoint>& joints = character.Pose->GetSkin().GetJoints();
 				const std::optional<uint32_t> end = RequireJoint(character, "TwoBoneIK", limb.End);
 				if (!end)
 				{
@@ -602,9 +662,8 @@ namespace Gambit::Internal
 				{
 					return;
 				}
-				std::optional<Path> path = MakePath(character, *root, *end);
-				const auto middle = path ? std::ranges::find(path->Joints, *mid) : std::vector<uint32_t>::iterator();
-				if (!path || middle == path->Joints.end() || *mid == *root || *mid == *end)
+				const std::optional<size_t> middle = FindPath(character, *root, *end) ? FindInPath(*mid) : std::nullopt;
+				if (!middle || *mid == *root || *mid == *end)
 				{
 					Report(
 						character.Owner,
@@ -621,50 +680,57 @@ namespace Gambit::Internal
 				const std::optional<glm::mat4> target = Evaluate(character, "TwoBoneIK", limb.Target);
 				const std::optional<glm::mat4> pole =
 					limb.UsePole ? Evaluate(character, "TwoBoneIK", limb.Pole) : std::nullopt;
-				glm::mat4 world(1.0f);
-				const std::optional<glm::mat4> into = IntoModel(character, world);
 				const float weight = std::clamp(limb.Weight, 0.0f, 1.0f);
-				if (!target || !into || weight <= 0.0f)
+				if (!target || weight <= 0.0f || !PlaceOf(character).IntoModel)
 				{
 					return;
 				}
+				const Place& place = PlaceOf(character);
 				TwoBoneGoal goal;
-				goal.Mid = static_cast<size_t>(middle - path->Joints.begin());
-				goal.Target = glm::vec3(*into * (*target)[3]);
+				goal.Mid = *middle;
+				goal.Target = glm::vec3(*place.IntoModel * (*target)[3]);
 				goal.Softness = limb.Softness;
 				if (pole)
 				{
-					goal.Pole = glm::vec3(*into * (*pole)[3]);
+					goal.Pole = glm::vec3(*place.IntoModel * (*pole)[3]);
 				}
-				const std::vector<JointPose> original = path->Chain.Joints;
-				if (!SolveTwoBoneIK(path->Chain, path->Rest, goal))
+				ReadPath(character);
+				IKChain& chain = m_Path.Chain;
+				if (!SolveTwoBoneIK(chain, m_Path.Rest, goal))
 				{
 					Report(
 						character.Owner,
 						std::format("its TwoBoneIK has a bone of no length above '{}'", joints[*end].Name));
 					return;
 				}
-				BlendRotations(path->Chain.Joints, original, weight);
+				BlendRotations(chain.Joints, m_Original, weight);
 				const float turned = weight * std::clamp(limb.RotationWeight, 0.0f, 1.0f);
 				glm::vec3 translation(0.0f);
 				glm::quat rotation(1.0f, 0.0f, 0.0f, 0.0f);
 				glm::vec3 scale(1.0f);
 				if (turned > 0.0f && DecomposeTransform(*target, translation, rotation, scale))
 				{
-					const size_t last = path->Joints.size() - 1;
-					const glm::quat kept = path->Chain.Joints[last].Rotation;
-					SetJointWorldRotation(path->Chain, last, glm::mat3(world), rotation);
-					glm::quat& wanted = path->Chain.Joints[last].Rotation;
+					const size_t last = chain.Joints.size() - 1;
+					const glm::quat kept = chain.Joints[last].Rotation;
+					SetJointWorldRotation(chain, last, glm::mat3(place.World), rotation);
+					glm::quat& wanted = chain.Joints[last].Rotation;
 					if (turned < 1.0f)
 					{
 						wanted = DMath::Slerp(kept, wanted, turned);
 					}
 				}
-				Write(character, *path);
+				WritePath(character);
 			}
 
 			World& m_World;
 			AnimationWorld& m_Animation;
+			std::map<UUID, std::optional<LivePose>> m_Poses; // of the animators looked at so far
+			std::vector<Character> m_Characters;             // by UUID
+			std::optional<Place> m_Place;                    // of the character being solved, once it is needed
+			// Used again and again to save allocations.
+			std::vector<Step> m_Steps;
+			Path m_Path;
+			std::vector<JointPose> m_Original; // of m_Path, before solving
 		};
 	}
 

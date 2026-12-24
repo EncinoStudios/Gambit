@@ -180,8 +180,8 @@ on one core (Release), and as much when nobody sees them or their clips stand st
 layer of weight 0 costs next to nothing, a disabled entity nothing (D-132). Skinned draws add one matrix per joint to the
 frame's joint buffer.
 
-Two two-bone legs on each of those hundred characters add about 1.5 ms per tick (Release, one core; measured with the
-17-joint test rig and one layer). Deforming a mesh of 50 000 vertices that all move takes about 1.6 ms with one active
+Two two-bone legs on each of those hundred characters add about 0.3 ms per tick, 0.4 ms when their targets and poles are
+entities (Release, one core; measured with the 17-joint test rig and one layer). Deforming a mesh of 50 000 vertices that all move takes about 1.6 ms with one active
 target and 2.8 ms with four, about 0.2 ms of it on the CPU. These are numbers of Mesa's software renderer on four cores,
 where the compute pass runs on the CPU: a GPU is many times faster. A morphed entity keeps its own copy of the mesh's
 positions and attributes (72 bytes per vertex) until it has not been drawn for 120 frames.

@@ -130,5 +130,21 @@ TEST_CASE("Animation: a hundred characters of 50 joints with 3 layers (scale)" *
 	const PoseComponent stopped = characters.back().GetComponent<PoseComponent>();
 	measure("stopped");
 	CHECK(characters.back().GetComponent<PoseComponent>().Rotations == stopped.Rotations);
+
+	// Two limbs of IK each.
+	for (Entity character : characters)
+	{
+		std::vector<IKLimb>& limbs = character.AddComponent<TwoBoneIKComponent>().Limbs;
+		for (const char* end : { "Joint7", "Joint17" })
+		{
+			IKLimb& limb = limbs.emplace_back();
+			limb.End = end;
+			limb.Target.Position = { 0.1f, 0.5f, 0.2f };
+		}
+	}
+	measure("stopped, two limbs of IK each");
+	const Result<glm::mat4> hand = GetJointModel(world, characters.back(), 7);
+	REQUIRE(hand.HasValue());
+	CHECK(glm::length(glm::vec3((*hand)[3]) - glm::vec3(0.1f, 0.5f, 0.2f)) <= 1e-4f);
 	CHECK(world.GetProblems().empty());
 }

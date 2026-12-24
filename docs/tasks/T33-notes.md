@@ -7,6 +7,7 @@
 - Checkpoint b) done: `docs/guides/Scripting.md` and the add-script-api skill; the `Scripting:`, `Physics:` and
   `Animation:` tests and the FeatureTest project under the address sanitizer (no error; the only leak reported is 112
   bytes inside the Vulkan driver); cost below.
+- Reviewed: `T33-review.md`.
 
 ## Cost (Release, GCC 13, ns per iteration of a Lua loop, typical values of repeated runs on a noisy machine)
 | Call | Before | After |

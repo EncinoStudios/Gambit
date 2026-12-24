@@ -940,7 +940,7 @@ edge or face collision). It works in the space of the mesh. A loop blends its fi
 Long commands report progress through `EditorContext`, whose handler cancels by returning false (the command fails and
 writes nothing). The same arguments give the same bytes on every platform (D-011, D-015).
 
-**D-153 A closed loop keeps the cloth's size (decided for the T34 review; extends D-152).** Blending two poses of a cloth point by point shrinks it where
+**D-153 A closed loop keeps the cloth's size (T34 review; confirmed; extends D-152).** Blending two poses of a cloth point by point shrinks it where
 they differ: the flag's edges are 4.6 % too short on average in the middle of the blend and a twentieth of them 20 %, which reads as breathing.
 So the blended frames are projected back: edges to their lengths, pins and colliders as in the simulation, from the blended
 pose, with an effect that fades in and out with the blend, so that neither end of it shows. No frame of a looped cache may differ from a
@@ -949,7 +949,7 @@ in the two poses as the blend is, which changes nothing at either end; first wit
 single edges longer crumples the cloth. Tested: the mean within 0.5 % and the shortest twentieth within 3 % of the free frames' shortest, and at most a
 fifth more jerk from frame to frame than theirs. The flag: mean 0.954 to 0.995, shortest twentieth 0.80 to 0.91.)
 
-**D-154 Shadow filters follow smooth surfaces (T34 review; to be confirmed; extends D-059, D-092).** A filter that follows the plane of the receiver's
+**D-154 Shadow filters follow smooth surfaces (T34 review; confirmed; extends D-059, D-092).** A filter that follows the plane of the receiver's
 triangle finds the neighbouring triangles in its way where the mesh is hollow: they stand above that plane, and every hollow of a smooth mesh
 got dark lines along its edges, whichever side is seen and however it is animated. The mesh's normal says how the surface goes
 on: half way between two triangles it is half way between theirs. So each sample is lifted towards the light by as much as a neighbour can stand
@@ -959,12 +959,37 @@ such angle and keep the filter of D-092. The price is a little light next to the
 smooth mesh, so five more golden images changed: the lines on the pillow of `MorphedMeshes` are gone, and the terminators of the spheres (`RendererSphereGrid`,
 `RendererSmaaOff`, `RendererSmaaOn`) and the joints of `SkinnedRigWalkWave` are smoother by a few hundred pixels at most.
 
-**D-155 Colliders by name fit at the node's scale (T34 review; to be confirmed; changes D-150).** A proxy is often a cube that was scaled to size in the
+**D-155 Colliders by name fit at the node's scale (T34 review; confirmed; changes D-150).** A proxy is often a cube that was scaled to size in the
 tool. Fitted in the node's space alone, a cube scaled to a rail of 3 x 0.2 x 0.1 became a ball of radius 5.2. So sphere and capsule are fitted to the vertices
 at the node's own scale and divided by what physics multiplies them with; the scales of its parents count as before (exact when they are even). The number
 that makes a name unique may also follow without a dot (`Crate_BOXCOL1`, as Maya and Houdini append it): such a proxy was drawn instead of colliding.
 
-**D-156 A bake has a bounded amount of work (T34 review; to be confirmed; extends D-152).** The limit on vertices times frames bounds a bake's memory, but a
+**D-156 A bake has a bounded amount of work (T34 review; confirmed; extends D-152).** The limit on vertices times frames bounds a bake's memory, but a
 warmup of a minute with 100 substeps on a large mesh passed every check and would have run for weeks. Vertices times frames (of the warmup and the loop too) times substeps are at most
 2^31, some twenty minutes; more is refused before anything is simulated. Colliders and keys need unit rotations, and pins that hold no vertex are a
 warning of `cloth.bake`: they are usually given in another unit or space than the mesh's.
+
+**D-157 What sounds is simulation, how it sounds is presentation (decided for T16; replaces the playback part of D-043).** A script that asks a sound device
+whether something still plays gets another answer on every machine. So playback is state like that of an animation layer (D-118): an `AudioSource`
+has `Clip`, `Playing`, `Time`, `Loop`, `Pitch`, volumes and so on, its time advances with the tick by the clip's length, `AudioFinished` is a world
+event, and all of it is hashed, copied and replayed. Sounds without an entity (`Audio.PlayOneShot`, music), fades and the bus volumes that scripts set
+live in the `AudioWorld` resource (D-110); those started with `Persist` go on through `World:LoadScene`. After each tick the state is extracted like a
+`RenderScene`, and the mixer follows it: starts, stops, moves and, when it is more than a tenth of a second off, seeks. The simulation runs the same
+without a device, and nothing of the device (its volume, latency, loss) can be read by a script.
+
+**D-158 The mixer (decided for T16).** miniaudio's engine and node graph, one group per bus: `Music`, `SFX`, `Voice` and `UI` under `Master`, which ends in a limiter, because a
+sum of loud sounds must not clip. Volume and position changes are smoothed over a few milliseconds, starts and stops fade as briefly: no clicks. At
+most `Audio.MaxVoices` (64) are mixed, chosen by priority and then loudness at the listener; the others go on silently in the simulation and come back
+at the right place. The player's volumes are host settings multiplied on top, which scripts cannot see. The listener is the active
+`AudioListener`, else the camera. The output is stereo at the device's rate. When there is no device, or it is lost, the game goes on and
+tries again now and then.
+
+**D-159 Sound can be rendered without a device (decided for T16; D-051).** The mixer can be pulled for samples instead of being driven by a device: tests
+compare samples, and `sim.run` writes the sound of a run to a WAV file with a report (peak, loudness and clipping per second, voices started), so
+an agent can check what a game sounds like. This rendering runs in step with the ticks and is the same on every run on a machine.
+
+**D-160 Audio files (decided for T16).** WAV, FLAC and MP3 come with miniaudio; Ogg Vorbis is decoded by Xiph's libogg and libvorbis (BSD), not by `stb_vorbis`, whose
+reported memory errors with damaged files are open. Clips are read through the VFS. Short ones are decoded when loaded, long ones (over ten
+seconds, or by import setting) are streamed by miniaudio's own threads, which touch neither world nor assets other than through thread-safe reads.
+Import settings: `Streaming`, `LoopStart`, `LoopEnd`, `Gain`. Damaged files, endless lengths and absurd rates are refused; decoded
+sizes count against a budget as in D-131.

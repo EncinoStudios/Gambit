@@ -2,7 +2,7 @@
 
 Verdict: **APPROVE-WITH-FIXES**. The brief is covered without stubs. The format, the playback and the GPU decoding held against everything that was tried; what was
 wrong lay around them: shadows on any smooth mesh, the closing of loops, proxies that are scaled in the tool, and the errors of
-`tools/gvcache.py`. D-150 to D-153 are right, D-150 with the changes of D-155. **To be confirmed: D-154, D-155, D-156.**
+`tools/gvcache.py`. D-150 to D-153 are right, D-150 with the changes of D-155. D-154 to D-156 are confirmed.
 
 Evidence: each fix has a regression test that was seen to fail without it. Commits `T34 review: ...`.
 

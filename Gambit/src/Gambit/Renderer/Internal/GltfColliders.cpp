@@ -25,46 +25,61 @@ namespace Gambit::Internal
 
 		std::string_view WithoutNumber(std::string_view name)
 		{
-			const size_t dot = name.find_last_of('.');
-			if (dot == std::string_view::npos || dot + 1 == name.size()
-			    || !std::ranges::all_of(name.substr(dot + 1), [](char c) { return c >= '0' && c <= '9'; }))
+			const size_t end = name.find_last_not_of("0123456789") + 1; // 0 when there is nothing else
+			if (end == name.size() || end == 0)
 			{
 				return name;
 			}
-			return name.substr(0, dot);
+			return name.substr(0, name[end - 1] == '.' ? end - 1 : end);
 		}
 
-		SphereColliderComponent FitSphere(const MeshData& mesh, const glm::vec3& center)
+		// The size of the node, which physics multiplies the numbers of a collider with (a sphere's radius with the
+		// largest axis, a capsule's with the larger one of X and Z and its height with Y). A node without a size has no
+		// shape, whatever the numbers are.
+		glm::vec3 SizeOf(const ModelNode& node)
+		{
+			const glm::vec3 size = glm::abs(node.Scale);
+			return glm::mix(size, glm::vec3(1.0f), glm::lessThanEqual(size, glm::vec3(0.0f)));
+		}
+
+		// How far the vertices are from `center` at most, at the node's size; across `axis` when one is given.
+		float FindRadius(const MeshData& mesh, const glm::vec3& center, const glm::vec3& size, int axis = -1)
 		{
 			float squared = MinHalfSize * MinHalfSize;
 			for (const glm::vec3& position : mesh.Positions)
 			{
-				squared = std::max(squared, glm::dot(position - center, position - center));
-			}
-			return { std::sqrt(squared), center };
-		}
-
-		// Along the longest side of the box around the vertices.
-		void FitCapsule(ModelNode& node, const MeshData& mesh, const glm::vec3& center, const glm::vec3& half)
-		{
-			const int axis = half.y >= half.x && half.y >= half.z ? 1 : (half.x >= half.z ? 0 : 2);
-			float squared = MinHalfSize * MinHalfSize;
-			for (const glm::vec3& position : mesh.Positions)
-			{
-				glm::vec3 offset = position - center;
-				offset[axis] = 0.0f;
+				glm::vec3 offset = (position - center) * size;
+				if (axis >= 0)
+				{
+					offset[axis] = 0.0f;
+				}
 				squared = std::max(squared, glm::dot(offset, offset));
 			}
-			const float radius = std::sqrt(squared);
-			const float halfHeight = half[axis] - radius;
+			return std::sqrt(squared);
+		}
+
+		SphereColliderComponent FitSphere(const ModelNode& node, const MeshData& mesh, const glm::vec3& center)
+		{
+			const glm::vec3 size = SizeOf(node);
+			return { FindRadius(mesh, center, size) / std::max({ size.x, size.y, size.z }), center };
+		}
+
+		// Along the longest side of the box around the vertices, at the node's size.
+		void FitCapsule(ModelNode& node, const MeshData& mesh, const glm::vec3& center, const glm::vec3& half)
+		{
+			const glm::vec3 size = SizeOf(node);
+			const glm::vec3 side = half * size;
+			const int axis = side.y >= side.x && side.y >= side.z ? 1 : (side.x >= side.z ? 0 : 2);
+			const float radius = FindRadius(mesh, center, size, axis);
+			const float halfHeight = side[axis] - radius;
 			if (halfHeight < MinHalfSize)
 			{
-				node.SphereCollider = FitSphere(mesh, center); // no straight part
+				node.SphereCollider = FitSphere(node, mesh, center); // no straight part
 				return;
 			}
 			CapsuleColliderComponent capsule;
-			capsule.Radius = radius;
-			capsule.HalfHeight = halfHeight;
+			capsule.Radius = radius / std::max(size.x, size.z);
+			capsule.HalfHeight = halfHeight / size.y;
 			capsule.Offset = center;
 			// The capsule of the engine is along Y.
 			const float quarter = std::sqrt(0.5f);
@@ -96,7 +111,7 @@ namespace Gambit::Internal
 	void MakeCollider(ModelNode& node, ColliderSuffix suffix, const MeshData& mesh, LoadReport& report)
 	{
 		const glm::vec3 center = 0.5f * (mesh.Bounds.Min + mesh.Bounds.Max);
-		const glm::vec3 half = glm::max(0.5f * (mesh.Bounds.Max - mesh.Bounds.Min), glm::vec3(MinHalfSize));
+		const glm::vec3 half = glm::max(0.5f * (mesh.Bounds.Max - mesh.Bounds.Min), MinHalfSize / SizeOf(node));
 		switch (suffix)
 		{
 			case ColliderSuffix::Mesh:
@@ -113,7 +128,7 @@ namespace Gambit::Internal
 				node.BoxCollider = BoxColliderComponent{ .HalfExtents = half, .Offset = center };
 				break;
 			case ColliderSuffix::Sphere:
-				node.SphereCollider = FitSphere(mesh, center);
+				node.SphereCollider = FitSphere(node, mesh, center);
 				break;
 			case ColliderSuffix::Capsule:
 				FitCapsule(node, mesh, center, half);

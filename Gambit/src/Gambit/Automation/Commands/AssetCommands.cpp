@@ -41,7 +41,6 @@ namespace Gambit::Commands
 			return json;
 		}
 
-		// An asset named by its project path or its handle ("0x...").
 		CommandResult AssetList(EditorContext& context, const Json& arguments)
 		{
 			AssetType type = AssetType::None;

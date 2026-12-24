@@ -50,8 +50,8 @@ namespace Gambit
 
 	// A mesh on the GPU: positions in one vertex buffer, the other attributes interleaved in a second
 	// (Gpu::VertexAttributes, missing streams filled with neutral values), 32-bit indices. Skinned meshes have joints
-	// and weights in a third (Gpu::SkinVertex) and keep what posing them needs. The first two streams of a mesh with
-	// every mesh can also be read by compute shaders (MorphPass).
+	// and weights in a third (Gpu::SkinVertex) and keep what posing them needs. Compute shaders can read the first
+	// two streams too (MorphPass).
 	struct GpuMesh
 	{
 		nvrhi::BufferHandle Positions;

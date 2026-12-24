@@ -958,3 +958,8 @@ times the sample's distance), and does not follow the triangle's plane below tha
 such angle and keep the filter of D-092. The price is a little light next to the foot of what stands on a strongly curved surface. The cause was in every
 smooth mesh, so five more golden images changed: the lines on the pillow of `MorphedMeshes` are gone, and the terminators of the spheres (`RendererSphereGrid`,
 `RendererSmaaOff`, `RendererSmaaOn`) and the joints of `SkinnedRigWalkWave` are smoother by a few hundred pixels at most.
+
+**D-155 Colliders by name fit at the node's scale (T34 review; to be confirmed; changes D-150).** A proxy is often a cube that was scaled to size in the
+tool. Fitted in the node's space alone, a cube scaled to a rail of 3 x 0.2 x 0.1 became a ball of radius 5.2. So sphere and capsule are fitted to the vertices
+at the node's own scale and divided by what physics multiplies them with; the scales of its parents count as before (exact when they are even). The number
+that makes a name unique may also follow without a dot (`Crate_BOXCOL1`, as Maya and Houdini append it): such a proxy was drawn instead of colliding.

@@ -21,10 +21,11 @@ namespace Gambit::Internal
 		Capsule, // _CAPSULECOL
 	};
 
-	// The collider a node name asks for. A number that a tool appended to make the name unique (".001") does not count.
+	// The collider a node name asks for. A number that a tool appended to make the name unique (".001" in Blender, "1"
+	// in Maya and Houdini) does not count.
 	[[nodiscard]] std::optional<ColliderSuffix> FindColliderSuffix(std::string_view name);
 
 	// Turns a node that draws `mesh` (the data of node.Mesh) into one that collides with it and draws nothing. The
-	// box, sphere or capsule is fitted around the vertices in the space of the node.
+	// box, sphere or capsule is fitted around the vertices in the space of the node, at the node's scale.
 	void MakeCollider(ModelNode& node, ColliderSuffix suffix, const MeshData& mesh, LoadReport& report);
 }

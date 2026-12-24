@@ -227,14 +227,14 @@ weight animations) are imported, only the vertices they move; other target attri
 Lengths are metres and +Y is up, as glTF says; nothing is scaled (what to export from other tools:
 [docs/pipeline](../pipeline/README.md)). Generate test files with `tools/gen_test_gltf.py`.
 
-The import settings (D-142, D-150) say what else becomes of a node:
+The import settings (D-142, D-150, D-155) say what else becomes of a node:
 
 - `ImportColliders` (on): a node whose name ends in `_COL` (triangle mesh), `_CONVEXCOL` (convex hull), `_BOXCOL`,
   `_SPHERECOL` or `_CAPSULECOL` becomes a collider and is not drawn. A number that a tool appends to keep names unique
-  (`.001`) does not count. Box, sphere and capsule are fitted around the mesh's vertices in the node's space: the box
-  around them, the sphere about the box's centre through the farthest vertex, the capsule along the box's longest side (a
-  sphere when there is no straight part). Morph targets do not collide; a skinned node is drawn, with a warning. The
-  collider is static until the node or one above it gets a `RigidBody`.
+  (`.001`, `1`) does not count. Box, sphere and capsule are fitted around the mesh's vertices along the node's axes and
+  at its scale: the box around them, the sphere about the box's centre through the farthest vertex, the capsule along
+  the box's longest side (a sphere when there is no straight part). Morph targets do not collide; a skinned node is
+  drawn, with a warning. The collider is static until the node or one above it gets a `RigidBody`.
 - `ImportLights` (off): `KHR_lights_punctual` lights (lux, candela turned into lumens, range 0 is unlimited).
 - `ImportCameras` (off): cameras, never the primary one.
 

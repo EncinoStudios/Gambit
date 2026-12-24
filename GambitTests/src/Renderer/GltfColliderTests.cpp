@@ -60,10 +60,22 @@ namespace
 
 		[[nodiscard]] Ref<Model> Load(RendererProject& project, const Json& settings = Json::object())
 		{
-			Json scene = Json::array();
-			for (size_t index = 0; index < Gltf.Document["nodes"].size(); ++index)
+			const Json& nodes = Gltf.Document["nodes"];
+			std::set<size_t> children;
+			for (const Json& node : nodes)
 			{
-				scene.push_back(index);
+				for (const Json& child : node.value("children", Json::array()))
+				{
+					children.insert(child.get<size_t>());
+				}
+			}
+			Json scene = Json::array();
+			for (size_t index = 0; index < nodes.size(); ++index)
+			{
+				if (!children.contains(index))
+				{
+					scene.push_back(index);
+				}
 			}
 			Gltf.Document["scenes"] = Json::array({ Json{ { "nodes", scene } } });
 			project.Directory.WriteFile("Assets/P.gltf", Gltf.Text());
@@ -103,11 +115,14 @@ TEST_CASE("Renderer: nodes named as colliders become colliders and are not drawn
 	file.Node("Floor_COL", floor);
 	file.Node("Rock_CONVEXCOL", crate);
 	file.Node("Crate_BOXCOL", crate);
-	file.Node("Ball_SPHERECOL.001", crate); // as a tool makes a second one unique
-	file.Node("Post_CAPSULECOL", tall);
+	file.Node("Ball_SPHERECOL.001", crate);                            // as a tool makes a second one unique
+	file.Node("Post_CAPSULECOL2", tall);                               // as another one does
 	file.Node("Stump_CAPSULECOL", file.Box({ 0, 0, 0 }, { 1, 1, 1 })); // too short for a straight part
 	file.Node("Sheet_BOXCOL", flat);
 	file.Node("Plain_col", crate);
+	file.Node("Other_BOXCOL.", crate);
+	file.Node("Third_BOXCOL_2", crate);
+	file.Node("42", crate);
 	file.Node("Empty_BOXCOL");
 	RendererProject project;
 	const ScopedLogCapture log;
@@ -117,7 +132,9 @@ TEST_CASE("Renderer: nodes named as colliders become colliders and are not drawn
 
 	for (const ModelNode& node : model->GetNodes())
 	{
-		CHECK(node.Mesh.IsValid() == (node.Name == "Plain_col")); // the names are exact
+		const bool plain = node.Name == "Plain_col" || node.Name == "Other_BOXCOL." || node.Name == "Third_BOXCOL_2"
+			|| node.Name == "42";
+		CHECK(node.Mesh.IsValid() == plain); // the names are exact
 	}
 	const AssetHandle floorMesh = model->GetSubAssetHandles(AssetType::Mesh).at(0);
 	CHECK(Find(*model, "Floor_COL").MeshCollider->Mesh == floorMesh);
@@ -128,7 +145,7 @@ TEST_CASE("Renderer: nodes named as colliders become colliders and are not drawn
 	const SphereColliderComponent& sphere = *Find(*model, "Ball_SPHERECOL.001").SphereCollider;
 	CHECK(sphere.Radius == doctest::Approx(std::sqrt(1.0f + 0.25f + 4.0f)));
 	CHECK(Near(sphere.Offset, { 0, 0.5f, 0 }));
-	const CapsuleColliderComponent& capsule = *Find(*model, "Post_CAPSULECOL").CapsuleCollider;
+	const CapsuleColliderComponent& capsule = *Find(*model, "Post_CAPSULECOL2").CapsuleCollider;
 	CHECK(capsule.Radius == doctest::Approx(0.5f));
 	CHECK(capsule.HalfHeight == doctest::Approx(1.5f));
 	CHECK(Near(capsule.Offset, { 0, 2, 0 }));
@@ -167,6 +184,121 @@ TEST_CASE("Renderer: a capsule proxy lies along its longest side")
 		expected[axis] = 1.0f;
 		CHECK(std::abs(glm::dot(capsule.Rotation * glm::vec3(0, 1, 0), expected)) == doctest::Approx(1.0f));
 		CHECK(capsule.Radius + capsule.HalfHeight == doctest::Approx(2.0f));
+	}
+}
+
+// Proxies are often a unit cube that was scaled to size and never "applied" (D-155).
+TEST_CASE("Renderer: collider proxies fit with the scale of their node")
+{
+	Proxies file;
+	const int cube = file.Box(glm::vec3(-1.0f), glm::vec3(1.0f));
+	file.Node("Rail_CAPSULECOL", cube)["scale"] = { 3.0, 0.2, 0.1 };
+	file.Node("Post_CAPSULECOL", cube)["scale"] = { 0.2, -3.0, 0.1 };
+	file.Node("Beam_CAPSULECOL", cube)["scale"] = { 0.2, 0.1, 3.0 };
+	file.Node("Ball_SPHERECOL", cube)["scale"] = { 3.0, 0.2, 0.1 };
+	file.Node("Nothing_CAPSULECOL", cube)["scale"] = { 0.0, 0.0, 0.0 };
+	// Flat and in centimetres: a millimetre thick all the same.
+	file.Node("Sheet_BOXCOL", file.Box({ -100, 0, -100 }, { 100, 0, 100 }))["scale"] = { 0.01, 0.01, 0.01 };
+	RendererProject project;
+	const Ref<Model> model = file.Load(project);
+	REQUIRE(model != nullptr);
+	World world(project.Types.Registry);
+	REQUIRE(ModelUtils::Instantiate(world, *model).HasValue());
+	world.DestroyEntity(world.FindEntityByName("Nothing_CAPSULECOL")); // has no shape to collide with
+	float x = 0.0f;
+	for (const std::string_view name :
+	     { "Rail_CAPSULECOL", "Post_CAPSULECOL", "Beam_CAPSULECOL", "Ball_SPHERECOL", "Sheet_BOXCOL" })
+	{
+		// One after the other, out of each other's way.
+		world.FindEntityByName(name).GetComponent<TransformComponent>().Translation.x = x;
+		x += 20.0f;
+	}
+	REQUIRE(world.GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+	REQUIRE(AttachPhysics(world, { {}, &project.Assets }).HasValue());
+	world.Tick(TimeStep(1.0f / 60.0f));
+	CHECK(PhysicsWorld::Find(world)->GetProblems().empty());
+	// How far the shape at `x` reaches from its middle in a direction.
+	const auto reach = [&world](float x, const glm::vec3& direction) {
+		const std::optional<RayHit> hit =
+			PhysicsWorld::Find(world)->Raycast(glm::vec3(x, 0.0f, 0.0f) + 9.0f * direction, -direction, 9.0f);
+		return hit ? 9.0f - hit->Distance : 0.0f;
+	};
+	const float thick = std::sqrt(0.2f * 0.2f + 0.1f * 0.1f);
+	const glm::vec3 alongX(1.0f, 0.0f, 0.0f);
+	const glm::vec3 alongY(0.0f, 1.0f, 0.0f);
+	const glm::vec3 alongZ(0.0f, 0.0f, 1.0f);
+	CHECK(reach(0.0f, alongX) == doctest::Approx(3.0f));
+	CHECK(reach(0.0f, alongY) == doctest::Approx(thick));
+	CHECK(reach(0.0f, alongZ) == doctest::Approx(thick));
+	CHECK(reach(20.0f, alongY) == doctest::Approx(3.0f));
+	CHECK(reach(20.0f, alongX) == doctest::Approx(thick));
+	CHECK(reach(40.0f, alongZ) == doctest::Approx(3.0f));
+	CHECK(reach(40.0f, alongX) == doctest::Approx(thick));
+	CHECK(reach(60.0f, alongY) == doctest::Approx(std::sqrt(9.0f + thick * thick)));
+	CHECK(reach(80.0f, alongX) == doctest::Approx(1.0f));
+	CHECK(reach(80.0f, alongY) == doctest::Approx(0.001f).epsilon(0.01));
+}
+
+TEST_CASE("Renderer: colliders of turned, scaled and mirrored nodes are where their meshes are")
+{
+	Proxies file;
+	const glm::vec3 low(-0.5f, 0.0f, -1.0f);
+	const glm::vec3 high(1.0f, 0.7f, 2.0f);
+	const int crate = file.Box(low, high);
+	const Json turn = { 0.18257418583505536, 0.3651483716701107, 0.5477225575051661, 0.7302967433402214 };
+	const std::array<std::string_view, 3> names = { "A_BOXCOL", "B_COL", "C_CONVEXCOL" };
+	for (const std::string_view name : names)
+	{
+		Json& node = file.Node(std::string(name), crate);
+		node["translation"] = { 0.3, -0.2, 0.5 };
+		node["scale"] = { 1.5, 0.8, 0.6 };
+	}
+	Json& parent = file.Node("Parent");
+	parent["rotation"] = turn;
+	parent["scale"] = { -1.2, 1.2, 1.2 };
+	parent["translation"] = { 1.0, 2.0, 3.0 };
+	parent["children"] = { 0, 1, 2 };
+	RendererProject project;
+	const Ref<Model> model = file.Load(project);
+	REQUIRE(model != nullptr);
+	for (const std::string_view kept : names)
+	{
+		CAPTURE(kept);
+		World world(project.Types.Registry);
+		REQUIRE(ModelUtils::Instantiate(world, *model).HasValue());
+		for (const std::string_view name : names)
+		{
+			if (name != kept)
+			{
+				world.DestroyEntity(world.FindEntityByName(name));
+			}
+		}
+		REQUIRE(world.GetScheduler().AddSystem(CreateScope<TransformSystem>()).HasValue());
+		REQUIRE(AttachPhysics(world, { {}, &project.Assets }).HasValue());
+		world.Tick(TimeStep(1.0f / 60.0f));
+		CHECK(PhysicsWorld::Find(world)->GetProblems().empty());
+		const glm::mat4 place = world.FindEntityByName(kept).GetComponent<WorldTransformComponent>().Matrix;
+		// Rays onto the middle of each side of the box, whose planes the affine placement keeps.
+		for (int axis = 0; axis < 3; ++axis)
+		{
+			for (const bool upper : { false, true })
+			{
+				CAPTURE(axis);
+				CAPTURE(upper);
+				glm::vec3 middle = 0.5f * (low + high);
+				middle[axis] = upper ? high[axis] : low[axis];
+				glm::vec3 outside = middle;
+				outside[axis] += upper ? 1.0f : -1.0f;
+				const glm::vec3 from = place * glm::vec4(outside, 1.0f);
+				const glm::vec3 to = place * glm::vec4(middle, 1.0f);
+				const float distance = glm::distance(from, to);
+				const std::optional<RayHit> hit =
+					PhysicsWorld::Find(world)->Raycast(from, (to - from) / distance, 2.0f * distance);
+				REQUIRE(hit.has_value());
+				CHECK(hit->Distance == doctest::Approx(distance).epsilon(0.001));
+				CHECK(glm::dot(hit->Normal, (from - to) / distance) > 0.999f);
+			}
+		}
 	}
 }
 

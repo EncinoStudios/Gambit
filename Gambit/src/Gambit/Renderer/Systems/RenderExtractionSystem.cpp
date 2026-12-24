@@ -122,6 +122,7 @@ namespace Gambit
 				m_PreviousTransforms.erase(entity.GetUUID());
 				m_PreviousPoses.erase(entity.GetUUID());
 				m_PreviousWeights.erase(entity.GetUUID());
+				m_PreviousCaches.erase(entity.GetUUID());
 				if (entity.HasComponent<CameraComponent>())
 				{
 					m_CameraEpochs[entity.GetUUID()] = NextHistoryEpoch();
@@ -203,6 +204,7 @@ namespace Gambit
 			return index;
 		};
 		std::unordered_map<UUID, MeshWeights> currentWeights;
+		std::unordered_map<UUID, CacheTime> currentCaches;
 		for (auto [handle, id, transform, renderer] :
 		     world.View<IDComponent, WorldTransformComponent, MeshRendererComponent>().each())
 		{
@@ -243,6 +245,18 @@ namespace Gambit
 			{
 				currentWeights.emplace(id.ID, MeshWeights{ item.Mesh, item.MorphCurrent });
 			}
+			if (const auto* playback = world.GetRegistry().try_get<VertexCacheComponent>(handle);
+			    playback != nullptr && playback->Cache.IsValid())
+			{
+				RenderVertexCache cache{ playback->Cache, playback->Time, playback->Time, playback->Loop };
+				const auto before = m_PreviousCaches.find(id.ID);
+				if (before != m_PreviousCaches.end() && before->second.Cache == cache.Cache)
+				{
+					cache.PreviousTime = before->second.Time;
+				}
+				currentCaches.emplace(id.ID, CacheTime{ cache.Cache, cache.Time });
+				item.Cache = cache;
+			}
 			m_Scene.DrawItems.push_back(std::move(item));
 		}
 		for (auto [handle, id, transform, light] :
@@ -272,6 +286,7 @@ namespace Gambit
 		m_PreviousTransforms = std::move(current);
 		m_PreviousPoses = std::move(currentPoses);
 		m_PreviousWeights = std::move(currentWeights);
+		m_PreviousCaches = std::move(currentCaches);
 		m_PreviousTime = m_Scene.Time;
 	}
 
@@ -280,6 +295,7 @@ namespace Gambit
 		m_PreviousTransforms.clear();
 		m_PreviousPoses.clear();
 		m_PreviousWeights.clear();
+		m_PreviousCaches.clear();
 		m_PreviousTime.reset();
 		m_Snaps.clear();
 		m_HistoryEpoch = NextHistoryEpoch();

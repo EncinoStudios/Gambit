@@ -311,7 +311,7 @@ namespace Gambit
 		}
 
 		nvrhi::IDevice& device = *m_Device.GetNvrhiDevice();
-		// The streams that morphing reads are structured buffers of floats besides.
+		// The streams that deforming reads (MorphPass) are structured buffers of floats besides.
 		const auto makeBuffer = [&](size_t size, bool index, std::string_view stream, bool shaderRead = false) {
 			return device.createBuffer(
 				nvrhi::BufferDesc()
@@ -325,8 +325,8 @@ namespace Gambit
 		};
 		GpuMesh result;
 		const bool morphed = !mesh.Morphs.empty() && CanMorph(mesh, debugName);
-		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions", morphed);
-		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes", morphed);
+		result.Positions = makeBuffer(vertexCount * sizeof(glm::vec3), false, "positions", true);
+		result.Attributes = makeBuffer(vertexCount * sizeof(Gpu::VertexAttributes), false, "attributes", true);
 		std::vector<Gpu::MorphDelta> deltas;
 		for (const MorphTarget& target : morphed ? std::span(mesh.Morphs) : std::span<const MorphTarget>())
 		{
@@ -378,6 +378,8 @@ namespace Gambit
 		result.Materials = mesh.Materials;
 		result.Bounds = mesh.Bounds;
 		result.VertexCount = static_cast<uint32_t>(vertexCount);
+		result.SourceVertices = mesh.SourceVertices;
+		result.SourceVertexCount = static_cast<uint32_t>(mesh.GetSourceVertexCount());
 		result.IndexCount = static_cast<uint32_t>(mesh.Indices.size());
 		Result<void> uploaded = Upload([&](nvrhi::ICommandList& commandList) -> Result<void> {
 			commandList.writeBuffer(result.Positions, mesh.Positions.data(), vertexCount * sizeof(glm::vec3));

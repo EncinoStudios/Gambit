@@ -4,6 +4,7 @@
 #include "Gambit/Core/Result.h"
 #include "Gambit/Core/UUID.h"
 #include "Gambit/Renderer/RenderResources.h"
+#include "Gambit/Renderer/VertexCache.h"
 
 #include <nvrhi/nvrhi.h>
 
@@ -34,9 +35,10 @@ namespace Gambit
 		nvrhi::IBuffer* Attributes = nullptr;
 	};
 
-	// The compute pass that applies morph targets (D-140). Every instance has streams of its own, which every later
-	// pass of a frame draws instead of the mesh's; they are written again only when the weights or the mesh changed, so
-	// several views of one frame and weights that stand still cost one deformation. Per render call: BeginRender, Add
+	// The compute pass that deforms meshes: it applies morph targets (D-140) or plays a vertex cache (D-141). Every
+	// instance has streams of its own, which every later pass of a frame draws instead of the mesh's; they are written
+	// again only when what they are made from changed, so several views of one frame and a shape that stands still cost
+	// one deformation. Of a cache, the two frames in use are on the GPU. Per render call: BeginRender, Add or AddCache
 	// for what is drawn, Record into the frame's command list, and Commit once that list was submitted.
 	class MorphPass
 	{
@@ -52,6 +54,11 @@ namespace Gambit
 		// the result once the recorded commands have run. `mesh` must stay alive until Record.
 		[[nodiscard]] Result<MorphStreams>
 		Add(const MorphInstance& instance, const GpuMesh& mesh, std::span<const float> weights);
+		// The streams of `instance` at `sample` of `cache`, whose vertex count is the mesh's source vertex count.
+		// `mesh` must stay alive until Record.
+		[[nodiscard]] Result<MorphStreams> AddCache(
+			const MorphInstance& instance, const GpuMesh& mesh, const Ref<VertexCache>& cache,
+			const VertexCacheSample& sample);
 		// Records the deformation of every added instance whose streams are out of date.
 		[[nodiscard]] Result<void> Record(nvrhi::ICommandList& commandList);
 		// The recorded commands were submitted: the streams count as up to date. Returns how many were deformed.
@@ -67,7 +74,17 @@ namespace Gambit
 			nvrhi::BufferHandle Positions;
 			nvrhi::BufferHandle Attributes;
 			nvrhi::BindingSetHandle Bindings;
-			std::vector<float> Weights; // what the streams hold; empty: nothing yet
+			// What the streams hold: the weights of the morph targets (empty: not morphed), or a sample of a cache.
+			// Both empty: nothing yet.
+			std::vector<float> Weights;
+			Ref<VertexCache> Cache;
+			VertexCacheSample Sample;
+			// Of a cache: its bindings and the frames it has on the GPU, two slots of which SlotFrames says what they
+			// hold (no frame: nothing).
+			Ref<VertexCache> FramesOf;
+			nvrhi::BufferHandle Frames;
+			nvrhi::BindingSetHandle CacheBindings;
+			std::array<std::optional<uint32_t>, 2> SlotFrames;
 			uint64_t UsedRender = 0;
 		};
 
@@ -75,14 +92,26 @@ namespace Gambit
 		{
 			Instance* Target = nullptr;
 			const GpuMesh* Mesh = nullptr;
-			std::vector<float> Weights;
+			std::vector<float> Weights; // empty for a cache
+			Ref<VertexCache> Cache;
+			VertexCacheSample Sample;
+			std::array<std::optional<uint32_t>, 2> SlotFrames; // once recorded
 		};
 
+		// The instance with streams for `mesh`.
+		[[nodiscard]] Result<Instance*> Prepare(const MorphInstance& instance, const GpuMesh& mesh);
+		[[nodiscard]] Result<void> CreateFrames(Instance& instance, const GpuMesh& mesh, const Ref<VertexCache>& cache);
+		[[nodiscard]] Result<void> RecordCache(nvrhi::ICommandList& commandList, Pending& pending);
+		void RecordMorph(nvrhi::ICommandList& commandList, const Pending& pending) const;
 		[[nodiscard]] Result<void> Create(Instance& instance, const GpuMesh& mesh);
 
 		GraphicsDevice& m_Device;
 		nvrhi::BindingLayoutHandle m_Layout;
-		nvrhi::ComputePipelineHandle m_Pipeline; // made when the first mesh is deformed
+		nvrhi::ComputePipelineHandle m_Pipeline; // made when the first mesh is morphed
+		nvrhi::BindingLayoutHandle m_CacheLayout;
+		nvrhi::ComputePipelineHandle m_CachePipeline; // made when the first cache is played
+		VertexCacheFrame m_Decoded;                   // storage for the frame being uploaded
+		std::vector<uint32_t> m_Words;
 		std::map<MorphInstance, Instance> m_Instances;
 		std::vector<Pending> m_Pending;
 		uint64_t m_Render = 0;

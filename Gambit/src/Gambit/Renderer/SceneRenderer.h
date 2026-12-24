@@ -214,18 +214,25 @@ namespace Gambit
 			std::span<const AssetHandle> materialOverrides, bool castShadows, bool receiveShadows,
 			const RenderView& view, const Frustum& frustum, bool collectBounds, SceneRenderStats& stats,
 			const PosedMesh* posed = nullptr, int32_t morph = -1);
-		// A mesh with morph targets that the view or its shadows may draw deformed (D-140).
+		// A mesh with morph targets or a vertex cache that the view or its shadows may draw deformed (D-140, D-141).
 		struct MorphRequest
 		{
 			MorphInstance Instance;
 			const GpuMesh* Mesh = nullptr;
-			std::vector<float> Weights;
+			std::vector<float> Weights; // empty for a cache
+			Ref<VertexCache> Cache;
+			VertexCacheSample Sample;
+			// Around the cache at Sample, in mesh space.
+			AABB CacheBounds;
 			bool Visible = false; // one of its draws is in view
 		};
 		// The request for a mesh with these weights (one per target); -1 for a mesh without targets or with all of
 		// them at 0, which is drawn as it is.
 		[[nodiscard]] int32_t
 		RequestMorph(const MorphInstance& instance, const GpuMesh& mesh, std::vector<float> weights);
+		// The request for the cache an item plays on its mesh, at `alpha` between the ticks; -1 when it cannot be
+		// played, and the mesh is drawn as it is (reported once; the simulation reports it too).
+		[[nodiscard]] int32_t RequestCache(const RenderDrawItem& item, const GpuMesh& mesh, float alpha);
 		// Appends the joint matrices of a skinned mesh in the pose at `alpha` (without a pose of its skeleton: its
 		// rest pose) to m_Palette. Nullopt when its skeleton does not load: the mesh is then drawn as it is bound.
 		[[nodiscard]] std::optional<PosedMesh> PoseMesh(const RenderPose* pose, const GpuMesh& mesh, float alpha);
@@ -316,6 +323,7 @@ namespace Gambit
 		DebugDrawList m_ShapeLines;
 		std::vector<DebugLine> m_Lines;
 		uint32_t m_NextOrder = 0;
+		std::unordered_set<AssetHandle> m_ReportedCaches;       // vertex caches that cannot be played; lookups only
 		std::unordered_set<AssetHandle> m_ReportedSubmeshes;    // meshes asked for a submesh they lack; lookups only
 		std::unordered_set<AssetHandle> m_ReportedModelOptions; // models drawn with mesh-only options; lookups only
 		bool m_ReportedLightOverflow = false;

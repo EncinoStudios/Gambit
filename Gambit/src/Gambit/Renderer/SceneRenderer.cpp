@@ -832,7 +832,19 @@ namespace Gambit
 		// How far the morph targets move vertices, and with it every box around them.
 		AABB moved{ glm::vec3(0.0f), glm::vec3(0.0f) };
 		AABB posedBounds = posed != nullptr ? posed->Bounds : AABB{};
-		if (morph >= 0)
+		const bool cached = morph >= 0 && m_Morphs[static_cast<size_t>(morph)].Cache != nullptr;
+		if (cached)
+		{
+			// The cache says where the vertices are; for a skinned mesh, how far that is from where they were bound.
+			if (posed != nullptr)
+			{
+				const AABB& bounds = m_Morphs[static_cast<size_t>(morph)].CacheBounds;
+				posedBounds = MeshUtils::ComputePosedBounds(
+					*mesh->Skin, std::span(m_Palette).subspan(posed->JointOffset, mesh->Skin->InverseBind.size()),
+					AABB{ bounds.Min - mesh->Bounds.Max, bounds.Max - mesh->Bounds.Min });
+			}
+		}
+		else if (morph >= 0)
 		{
 			const std::vector<float>& weights = m_Morphs[static_cast<size_t>(morph)].Weights;
 			for (size_t target = 0; target < weights.size(); ++target)
@@ -862,7 +874,8 @@ namespace Gambit
 			// releases what nobody asks for).
 			const GpuMaterial& material = m_Resources->GetMaterial(materialHandle);
 			DrawCommand draw;
-			const AABB local{ submesh.Bounds.Min + moved.Min, submesh.Bounds.Max + moved.Max };
+			const AABB local = cached ? m_Morphs[static_cast<size_t>(morph)].CacheBounds
+									  : AABB{ submesh.Bounds.Min + moved.Min, submesh.Bounds.Max + moved.Max };
 			draw.Bounds = (posed != nullptr ? posedBounds : local).Transformed(world);
 			draw.Mesh = mesh;
 			draw.Positions = mesh->Positions;
@@ -987,7 +1000,12 @@ namespace Gambit
 				posed = entry->second ? &*entry->second : nullptr;
 			}
 			int32_t morph = -1;
-			if (const GpuMesh* mesh = m_Resources->GetMesh(item.Mesh); mesh != nullptr && mesh->MorphDeltas != nullptr)
+			const GpuMesh* deformed = m_Resources->GetMesh(item.Mesh);
+			if (deformed != nullptr && item.Cache)
+			{
+				morph = RequestCache(item, *deformed, alpha);
+			}
+			if (const GpuMesh* mesh = deformed; morph < 0 && mesh != nullptr && mesh->MorphDeltas != nullptr)
 			{
 				std::vector<float> weights = MeshUtils::ResolveMorphWeights(mesh->MorphWeights, item.MorphCurrent);
 				if (alpha < 1.0f && item.MorphPrevious != item.MorphCurrent)
@@ -1024,7 +1042,54 @@ namespace Gambit
 		{
 			return -1;
 		}
-		m_Morphs.push_back({ instance, &mesh, std::move(weights) });
+		m_Morphs.push_back({ instance, &mesh, std::move(weights), nullptr, {}, {} });
+		return static_cast<int32_t>(m_Morphs.size() - 1);
+	}
+
+	int32_t SceneRenderer::RequestCache(const RenderDrawItem& item, const GpuMesh& mesh, float alpha)
+	{
+		const RenderVertexCache& playback = *item.Cache;
+		const Ref<VertexCache> cache = m_Assets.GetType(playback.Cache) == AssetType::VertexCache
+			? m_Assets.GetAsset<VertexCache>(playback.Cache)
+			: nullptr;
+		const uint64_t visible = m_Device.GetInfo().Limits.MaxStorageBufferRange;
+		std::string problem;
+		if (cache == nullptr)
+		{
+			problem = "it cannot be loaded";
+		}
+		else if (cache->GetVertexCount() != mesh.SourceVertexCount)
+		{
+			problem =
+				std::format("it has {} vertices and the mesh {}", cache->GetVertexCount(), mesh.SourceVertexCount);
+		}
+		else if (uint64_t{ mesh.VertexCount } * sizeof(Gpu::VertexAttributes) > visible)
+		{
+			problem = "the mesh is larger than this graphics device shows a shader at once";
+		}
+		if (!problem.empty())
+		{
+			if (m_ReportedCaches.insert(playback.Cache).second)
+			{
+				GB_CORE_WARN(
+					"Renderer: the vertex cache {} is not drawn: {} (reported once)", playback.Cache.ToString(),
+					problem);
+			}
+			return -1;
+		}
+		// Between the ticks the time goes the short way round a loop.
+		const double duration = cache->GetDuration(playback.Loop);
+		double step = playback.Time - playback.PreviousTime;
+		if (playback.Loop && std::abs(step) > 0.5 * duration)
+		{
+			step -= std::copysign(duration, step);
+		}
+		const VertexCacheSample sample = SampleVertexCache(
+			playback.PreviousTime + step * static_cast<double>(alpha), cache->GetFrameCount(), cache->GetFrameRate(),
+			playback.Loop);
+		AABB bounds = cache->GetFrameBounds(sample.From);
+		bounds.Expand(cache->GetFrameBounds(sample.To));
+		m_Morphs.push_back({ { item.Entity, item.Mesh, 0 }, &mesh, {}, cache, sample, bounds });
 		return static_cast<int32_t>(m_Morphs.size() - 1);
 	}
 
@@ -1053,7 +1118,9 @@ namespace Gambit
 				continue;
 			}
 			const MorphRequest& request = m_Morphs[index];
-			Result<MorphStreams> added = m_MorphPass->Add(request.Instance, *request.Mesh, request.Weights);
+			Result<MorphStreams> added = request.Cache != nullptr
+				? m_MorphPass->AddCache(request.Instance, *request.Mesh, request.Cache, request.Sample)
+				: m_MorphPass->Add(request.Instance, *request.Mesh, request.Weights);
 			if (!added)
 			{
 				return added.GetError();

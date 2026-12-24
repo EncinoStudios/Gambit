@@ -70,6 +70,13 @@ namespace Gambit
 			std::vector<float> Weights;
 		};
 		std::unordered_map<UUID, MeshWeights> m_PreviousWeights;
+		// The vertex cache and its time of each drawn entity at the latest extraction (lookups only, never iterated).
+		struct CacheTime
+		{
+			AssetHandle Cache;
+			double Time = 0.0;
+		};
+		std::unordered_map<UUID, CacheTime> m_PreviousCaches;
 		std::optional<double> m_PreviousTime; // the world's time at the latest extraction
 		std::vector<UUID> m_Snaps;            // Snap requests for the next extraction
 		// The history epoch of the cameras that were snapped (lookups only, never iterated).

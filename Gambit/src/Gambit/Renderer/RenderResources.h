@@ -51,7 +51,7 @@ namespace Gambit
 	// A mesh on the GPU: positions in one vertex buffer, the other attributes interleaved in a second
 	// (Gpu::VertexAttributes, missing streams filled with neutral values), 32-bit indices. Skinned meshes have joints
 	// and weights in a third (Gpu::SkinVertex) and keep what posing them needs. The first two streams of a mesh with
-	// morph targets can also be read by compute shaders (MorphPass).
+	// every mesh can also be read by compute shaders (MorphPass).
 	struct GpuMesh
 	{
 		nvrhi::BufferHandle Positions;
@@ -65,6 +65,9 @@ namespace Gambit
 		std::vector<Submesh> Submeshes;
 		std::vector<AssetHandle> Materials;
 		AABB Bounds;
+		// MeshData::SourceVertices and their count, for vertex caches (D-151).
+		std::vector<uint32_t> SourceVertices;
+		uint32_t SourceVertexCount = 0;
 		uint32_t VertexCount = 0;
 		uint32_t IndexCount = 0;
 	};

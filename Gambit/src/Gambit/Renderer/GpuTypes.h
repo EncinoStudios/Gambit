@@ -174,6 +174,20 @@ namespace Gambit::Gpu
 		float Weight = 0.0f;
 	};
 
+	// The push constants of VertexCache.comp.glsl: the bounds of the two frames (FromMin.w: how far towards the
+	// second), where the frames start in the frame buffer and which vertices a dispatch writes.
+	struct VertexCacheConstants
+	{
+		glm::vec4 FromMin{ 0.0f };
+		glm::vec4 FromExtent{ 0.0f };
+		glm::vec4 ToMin{ 0.0f };
+		glm::vec4 ToExtent{ 0.0f };
+		uint32_t FromVertex = 0;
+		uint32_t ToVertex = 0;
+		uint32_t First = 0;
+		uint32_t Count = 0;
+	};
+
 	// The third stream of skinned meshes.
 	struct SkinVertex
 	{

@@ -40,6 +40,15 @@ namespace Gambit
 		uint64_t HistoryEpoch = 0;
 	};
 
+	// The vertex cache an entity plays (D-141), with its time of the previous and of the current tick.
+	struct RenderVertexCache
+	{
+		AssetHandle Cache;
+		double PreviousTime = 0.0;
+		double Time = 0.0;
+		bool Loop = true;
+	};
+
 	struct RenderDrawItem
 	{
 		UUID Entity; // of one item only: a morphed mesh has its vertex streams by it
@@ -54,6 +63,7 @@ namespace Gambit
 		// renderer fills in the mesh's default weights.
 		std::vector<float> MorphPrevious;
 		std::vector<float> MorphCurrent;
+		std::optional<RenderVertexCache> Cache;
 	};
 
 	// The pose of an animator that skinned meshes are drawn with (D-116): its joint locals of the previous and of the

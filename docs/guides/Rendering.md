@@ -88,7 +88,7 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 ```
 
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
-`MorphPass` (compute: deformed copies of the vertex streams of morphed meshes, D-140) → `ShadowPass` (casters →
+`MorphPass` (compute: deformed copies of the vertex streams of morphed meshes, D-140, and of meshes that play a vertex cache, D-141) → `ShadowPass` (casters →
 cascade and local shadow maps) → `DepthPrepass` (opaque and masked draws → D32 depth, cleared
 to 0, and `RG16F` view normals) → `AmbientOcclusionPass` → `ForwardPass` (opaque/masked against the prepass's
 depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed, coverage in alpha) → `SkyboxPass` (the environment where the depth is
@@ -103,6 +103,13 @@ nothing is kept across calls).
 Each drawn instance (entity, mesh, model node) with a weight that is not 0 has position and attribute streams of its own;
 they are a copy of the mesh's plus one dispatch per active target, and normals and tangents are made unit length
 afterwards. Draw commands name their streams, so no later pass knows about morphing.
+
+**Vertex caches** (same pass, `VertexCache.comp`): a drawn `VertexCache` component has streams of its own as well. The
+two frames around the drawn time are on the GPU (12 bytes per vertex each, in the order of the mesh's vertices); playing
+on decodes and uploads one new frame per cache frame on the CPU, and the shader decodes, interpolates and turns the
+tangents with the normals. Between two ticks the time is interpolated, the short way round a loop. The draw's bounds are
+those of the two frames (for a skinned mesh the joints' bounds grow by how far the frames are from the bound shape), so
+a cache that carries the mesh away is still drawn. A cache that does not fit the mesh is not played (reported once).
 
 **Draw lists**: models draw every node's mesh at `world * node.ModelTransform` with the meshes' own materials;
 materials are resolved (override, mesh slot, default material) for every submesh, then submeshes are culled against the

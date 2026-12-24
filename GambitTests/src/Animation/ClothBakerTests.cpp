@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <numeric>
 
 using namespace Gambit;
 
@@ -59,6 +60,29 @@ namespace
 			}
 		}
 		return largest;
+	}
+
+	// How long the edges of the triangles are in a frame, as shares of their lengths in the mesh.
+	struct EdgeLengths
+	{
+		float Mean = 0.0f;
+		float ShortestTwentieth = 0.0f; // one edge in twenty is shorter than this
+	};
+
+	EdgeLengths MeasureEdges(const MeshData& mesh, std::span<const glm::vec3> frame)
+	{
+		std::vector<float> ratios;
+		for (size_t index = 0; index < mesh.Indices.size(); ++index)
+		{
+			const uint32_t a = mesh.Indices[index];
+			const uint32_t b = mesh.Indices[index % 3 == 2 ? index - 2 : index + 1];
+			ratios.push_back(
+				glm::distance(frame[mesh.GetSourceVertex(a)], frame[mesh.GetSourceVertex(b)])
+				/ glm::distance(mesh.Positions[a], mesh.Positions[b]));
+		}
+		std::ranges::sort(ratios);
+		return { std::accumulate(ratios.begin(), ratios.end(), 0.0f) / static_cast<float>(ratios.size()),
+			     ratios[ratios.size() / 20] };
 	}
 
 	float Furthest(std::span<const glm::vec3> a, std::span<const glm::vec3> b)
@@ -163,6 +187,54 @@ TEST_CASE("Animation: a looped cloth bake leads from its last frame into its fir
 	once.Frames = 15;
 	const auto [onceLargest, onceAround] = steps(Bake(mesh, once), once.Frames);
 	CHECK(onceAround > 2.0f * onceLargest);
+}
+
+// D-153: point by point, the way from one pose into another leads through poses of a smaller cloth.
+TEST_CASE("Animation: cloth keeps its size where a loop closes")
+{
+	const MeshData mesh = Sheet(12);
+	ClothSettings settings = Flag();
+	settings.Frames = 40;
+	settings.Wind = { 9.0f, 0.0f, 0.8f };
+	settings.Seed = 3;
+	for (const uint32_t blended : { 10u, 40u })
+	{
+		CAPTURE(blended);
+		settings.Loop = true;
+		settings.BlendFrames = blended;
+		const ClothBake loop = Bake(mesh, settings);
+		settings.Loop = false;
+		const ClothBake free = Bake(mesh, settings);
+		EdgeLengths shortest{ 1.0f, 1.0f }; // of the frames of the simulation itself
+		float jerk = 0.0f;
+		float freeJerk = 0.0f;
+		for (uint32_t frame = 0; frame < settings.Frames; ++frame)
+		{
+			const EdgeLengths edges = MeasureEdges(mesh, Frame(free, frame));
+			shortest.Mean = std::min(shortest.Mean, edges.Mean);
+			shortest.ShortestTwentieth = std::min(shortest.ShortestTwentieth, edges.ShortestTwentieth);
+			for (uint32_t vertex = 0; vertex < loop.VertexCount && frame >= 1 && frame + 1 < settings.Frames; ++vertex)
+			{
+				const auto turn = [&](const ClothBake& bake) {
+					return glm::length(
+						Frame(bake, frame - 1)[vertex] - 2.0f * Frame(bake, frame)[vertex]
+						+ Frame(bake, frame + 1)[vertex]);
+				};
+				jerk = std::max(jerk, turn(loop));
+				freeJerk = std::max(freeJerk, turn(free));
+			}
+		}
+		for (uint32_t frame = 0; frame < settings.Frames; ++frame)
+		{
+			CAPTURE(frame);
+			const EdgeLengths edges = MeasureEdges(mesh, Frame(loop, frame));
+			CHECK(edges.Mean > shortest.Mean - 0.005f);
+			CHECK(edges.ShortestTwentieth > shortest.ShortestTwentieth - 0.03f);
+		}
+		// Nor does it twitch from one frame to the next more than the cloth does by itself.
+		CHECK(jerk < 1.2f * freeJerk);
+		CHECK(loop.LargestStretch < 0.1f);
+	}
 }
 
 TEST_CASE("Animation: cloth does not pass through colliders")

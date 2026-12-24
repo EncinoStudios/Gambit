@@ -176,7 +176,7 @@ so a pipeline can write it.
 
 ```sh
 gambit cloth.bake --mesh Assets/Cloth/Flag.gltf --path Assets/Cloth/Flag.gvcache \
-  --wind '[9, 0, 0.8]' --gust 0.5 --drag 3 --bend-stiffness 0.6 \
+  --frames 60 --wind '[9, 0, 0.8]' --gust 0.5 --seed 3 --drag 3 --bend-stiffness 0.6 \
   --pin-boxes '[{"min": [-0.01, -2, -1], "max": [0.01, 1, 1]}]'
 ```
 
@@ -192,7 +192,7 @@ gambit cloth.bake --mesh Assets/Cloth/Flag.gltf --path Assets/Cloth/Flag.gvcache
   loop their keys cover one duration and end where they begin. Only vertices collide: keep them a `thickness` away, and
   use a finer mesh where a small collider slips between them.
 - **Loops** (the default): `warmup` lets the cloth settle, the gusts repeat with the duration, and the first
-  `blendFrames` fade from what followed the last frame.
+  `blendFrames` (a quarter of the frames) fade from what followed the last frame; edges keep their length on the way.
 - The cloth does not collide with itself.
 
 The same arguments give the same file, byte for byte, on every platform. A host can show progress and cancel

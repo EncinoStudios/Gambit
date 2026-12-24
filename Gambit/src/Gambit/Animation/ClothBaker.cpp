@@ -16,6 +16,12 @@ namespace Gambit
 	namespace
 	{
 		constexpr uint32_t StrainIterations = 8;
+		// A blended frame gets its size back in passes that spread it over the cloth, each going a share of the way,
+		// and then in some that make single edges as long as they should be, each with a share of the bends.
+		constexpr uint32_t SpreadIterations = 40;
+		constexpr float SpreadShare = 0.8f;
+		constexpr uint32_t RestoreIterations = 8;
+		constexpr float RestoredBend = 0.5f;
 		// A collider that moves further than this in one step has jumped (as one whose keys do not close a loop):
 		// friction does not drag the cloth after it.
 		constexpr float LargestCarry = 0.1f;
@@ -450,27 +456,53 @@ namespace Gambit
 				}
 			}
 
-			// Pushes `positions` out of the colliders as they are at `time`.
-			void PushOut(std::span<glm::vec3> positions, float time) const
+			// The pose `share` of the way from one pose of the cloth to another at `time`, written to `to`. Between two
+			// points that move on their own the cloth would shrink where the poses differ; so its edges keep the
+			// directions they have there and get the lengths that are as far between those of the two poses (D-153).
+			// At either end that changes nothing.
+			void Blend(std::span<const glm::vec3> from, std::span<glm::vec3> to, float share, float time)
 			{
-				for (const ClothCollider& collider : m_Settings.Colliders)
+				const auto length = [&](const Constraint& c) {
+					return glm::mix(glm::distance(from[c.A], from[c.B]), glm::distance(to[c.A], to[c.B]), share);
+				};
+				std::vector<Constraint> stretch = m_Cloth.Stretch;
+				std::vector<Constraint> bend = m_Cloth.Bend;
+				for (std::vector<Constraint>* constraints : { &stretch, &bend })
 				{
-					const Pose pose = PoseAt(collider, ColliderTime(time));
-					const glm::quat inverse = glm::conjugate(pose.Rotation);
-					for (size_t particle = 0; particle < positions.size(); ++particle)
+					for (Constraint& c : *constraints)
 					{
-						if (m_Cloth.InverseMass[particle] == 0.0f)
-						{
-							continue;
-						}
-						const auto [distance, normal] =
-							Distance(collider, inverse * (positions[particle] - pose.Position));
-						if (distance < m_Settings.Thickness)
-						{
-							positions[particle] += pose.Rotation * normal * (m_Settings.Thickness - distance);
-						}
+						c.Rest = length(c);
 					}
 				}
+				for (size_t particle = 0; particle < m_Position.size(); ++particle)
+				{
+					m_Position[particle] = m_Cloth.InverseMass[particle] == 0.0f
+						? to[particle]
+						: glm::mix(from[particle], to[particle], share);
+				}
+
+				// Making one edge after the other longer would crumple the cloth, which has no room for that before its
+				// far end has moved. So first all of it moves to where the edges as vectors fit best.
+				SpreadOut(stretch, length);
+				for (uint32_t iteration = 0; iteration < RestoreIterations; ++iteration)
+				{
+					const bool backwards = (iteration & 1u) != 0;
+					Visit(bend, backwards, [this](const Constraint& c) { Keep(c, RestoredBend); });
+					Visit(stretch, backwards, [this](const Constraint& c) { Keep(c, 1.0f); });
+					PushOut(time);
+				}
+				// What the bends pulled longer than the simulation lets an edge become.
+				const float limit = 1.0f + m_Settings.MaxStretch;
+				for (size_t index = 0; index < stretch.size(); ++index)
+				{
+					stretch[index].Rest = std::max(stretch[index].Rest, m_Cloth.Stretch[index].Rest * limit);
+				}
+				for (uint32_t iteration = 0; iteration < StrainIterations; ++iteration)
+				{
+					Visit(stretch, (iteration & 1u) != 0, [this](const Constraint& c) { Shorten(c); });
+				}
+				PushOut(time);
+				std::ranges::copy(m_Position, to.begin());
 			}
 
 		private:
@@ -538,6 +570,75 @@ namespace Gambit
 				m_Position[constraint.B] -= correction * b;
 			}
 
+			// Brings the ends of a constraint that is too long together.
+			void Shorten(const Constraint& constraint)
+			{
+				if (glm::distance(m_Position[constraint.A], m_Position[constraint.B]) > constraint.Rest)
+				{
+					Keep(constraint, 1.0f);
+				}
+			}
+
+			// Moves the particles so that the edges come as close as they can, all at once, to the directions they have
+			// now with the lengths of `stretch`; `length` gives that of an edge.
+			template<typename Function>
+			void SpreadOut(const std::vector<Constraint>& stretch, const Function& length)
+			{
+				const auto lengthened = [this](const Constraint& c, float target) {
+					const glm::vec3 between = m_Position[c.B] - m_Position[c.A];
+					const float now = glm::length(between);
+					return now > 1e-9f ? between * (target / now) : between;
+				};
+				std::vector<glm::vec3> edges;
+				edges.reserve(stretch.size());
+				for (const Constraint& c : stretch)
+				{
+					edges.push_back(lengthened(c, c.Rest));
+				}
+				std::vector<glm::vec3> outward;
+				outward.reserve(m_Cloth.Outward.size());
+				for (const Constraint& c : m_Cloth.Outward)
+				{
+					outward.push_back(lengthened(c, length(c)));
+				}
+
+				// From the pins outwards in one go: each particle to the middle of where the edges from its nearer
+				// neighbours, which have their places by then, lead.
+				std::vector<float> count(m_Position.size(), 0.0f);
+				for (size_t index = 0; index < outward.size(); ++index)
+				{
+					const auto [a, b, rest] = m_Cloth.Outward[index];
+					if (m_Cloth.InverseMass[b] != 0.0f)
+					{
+						count[b] += 1.0f;
+						m_Position[b] += (m_Position[a] + outward[index] - m_Position[b]) / count[b];
+					}
+				}
+				// Then all edges count.
+				std::vector<glm::vec3> sum(m_Position.size());
+				for (uint32_t iteration = 0; iteration < SpreadIterations; ++iteration)
+				{
+					std::ranges::fill(sum, glm::vec3(0.0f));
+					std::ranges::fill(count, 0.0f);
+					for (size_t index = 0; index < stretch.size(); ++index)
+					{
+						const auto [a, b, rest] = stretch[index];
+						sum[a] += m_Position[b] - edges[index];
+						sum[b] += m_Position[a] + edges[index];
+						count[a] += 1.0f;
+						count[b] += 1.0f;
+					}
+					for (size_t particle = 0; particle < m_Position.size(); ++particle)
+					{
+						if (m_Cloth.InverseMass[particle] != 0.0f && count[particle] > 0.0f)
+						{
+							m_Position[particle] =
+								glm::mix(m_Position[particle], sum[particle] / count[particle], SpreadShare);
+						}
+					}
+				}
+			}
+
 			// Order matters to constraints solved one after the other; alternating it keeps a preference for one
 			// direction from building up.
 			template<typename Function>
@@ -576,10 +677,7 @@ namespace Gambit
 				for (uint32_t iteration = 0; iteration < StrainIterations; ++iteration)
 				{
 					Visit(m_Cloth.Stretch, (iteration & 1u) != 0, [this, limit](const Constraint& c) {
-						if (glm::distance(m_Position[c.A], m_Position[c.B]) > c.Rest * limit)
-						{
-							Keep({ c.A, c.B, c.Rest * limit }, 1.0f);
-						}
+						Shorten({ c.A, c.B, c.Rest * limit });
 					});
 				}
 				// What is still too long is taken up away from the pins: one pass from them outwards carries a
@@ -607,6 +705,29 @@ namespace Gambit
 				for (size_t particle = 0; particle < m_Position.size(); ++particle)
 				{
 					m_Velocity[particle] = (m_Position[particle] - m_Previous[particle]) / m_Step;
+				}
+			}
+
+			// Pushes the cloth out of the colliders as they are at `time`, without friction.
+			void PushOut(float time)
+			{
+				for (const ClothCollider& collider : m_Settings.Colliders)
+				{
+					const Pose pose = PoseAt(collider, ColliderTime(time));
+					const glm::quat inverse = glm::conjugate(pose.Rotation);
+					for (size_t particle = 0; particle < m_Position.size(); ++particle)
+					{
+						if (m_Cloth.InverseMass[particle] == 0.0f)
+						{
+							continue;
+						}
+						const auto [distance, normal] =
+							Distance(collider, inverse * (m_Position[particle] - pose.Position));
+						if (distance < m_Settings.Thickness)
+						{
+							m_Position[particle] += pose.Rotation * normal * (m_Settings.Thickness - distance);
+						}
+					}
 				}
 			}
 
@@ -812,13 +933,16 @@ namespace Gambit
 		Simulator simulator(cloth, settings);
 		const auto warmup = static_cast<uint32_t>(settings.Warmup * settings.FrameRate + 0.5f);
 		const uint32_t simulated = settings.Frames + blend;
-		const uint32_t total = warmup + simulated;
+		const uint32_t total = warmup + simulated + blend;
 		const size_t particles = cloth.Rest.size();
 		std::vector<glm::vec3> frames;
 		frames.reserve(particles * simulated);
-		for (uint32_t index = 0; index < total; ++index)
+		const auto goesOn = [&](uint32_t done) {
+			return !progress || progress(static_cast<float>(done) / static_cast<float>(total));
+		};
+		for (uint32_t index = 0; index < warmup + simulated; ++index)
 		{
-			if (progress && !progress(static_cast<float>(index) / static_cast<float>(total)))
+			if (!goesOn(index))
 			{
 				return std::optional<ClothBake>();
 			}
@@ -834,19 +958,16 @@ namespace Gambit
 		// from the last frame to the first is one the simulation took.
 		for (uint32_t index = 0; index < blend; ++index)
 		{
+			if (!goesOn(warmup + simulated + index))
+			{
+				return std::optional<ClothBake>();
+			}
 			const float t = static_cast<float>(index) / static_cast<float>(blend);
-			const float share = t * t * (3.0f - 2.0f * t);
-			const std::span<glm::vec3> frame = std::span(frames).subspan(index * particles, particles);
 			const std::span<const glm::vec3> after =
 				std::span(frames).subspan((size_t{ settings.Frames } + index) * particles, particles);
-			for (size_t particle = 0; particle < particles; ++particle)
-			{
-				if (cloth.InverseMass[particle] != 0.0f)
-				{
-					frame[particle] = glm::mix(after[particle], frame[particle], share);
-				}
-			}
-			simulator.PushOut(frame, static_cast<float>(index) / settings.FrameRate);
+			simulator.Blend(
+				after, std::span(frames).subspan(index * particles, particles), t * t * (3.0f - 2.0f * t),
+				static_cast<float>(index) / settings.FrameRate);
 		}
 
 		std::vector<size_t> vertexOfSource(sources, mesh.Positions.size());
@@ -864,7 +985,7 @@ namespace Gambit
 		{
 			AppendFrame(bake, cloth, mesh, vertexOfSource, std::span(frames).subspan(index * particles, particles));
 		}
-		if (progress && !progress(1.0f))
+		if (!goesOn(total))
 		{
 			return std::optional<ClothBake>();
 		}

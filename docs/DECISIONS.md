@@ -944,7 +944,10 @@ writes nothing). The same arguments give the same bytes on every platform (D-011
 they differ: the flag's edges are 4.6 % too short on average in the middle of the blend and a twentieth of them 20 %, which reads as breathing.
 So the blended frames are projected back: edges to their lengths, pins and colliders as in the simulation, from the blended
 pose, with an effect that fades in and out with the blend, so that neither end of it shows. No frame of a looped cache may differ from a
-free one in how much its edges are compressed by more than a small, tested bound.
+free one in how much its edges are compressed by more than a small, tested bound. (Done: each edge gets the length that is as far between its lengths
+in the two poses as the blend is, which changes nothing at either end; first with all edges at once in the directions the blended pose has, since making
+single edges longer crumples the cloth. Tested: the mean within 0.5 % and the shortest twentieth within 3 % of the free frames' shortest, and at most a
+fifth more jerk from frame to frame than theirs. The flag: mean 0.954 to 0.995, shortest twentieth 0.80 to 0.91.)
 
 **D-154 Shadow filters follow smooth surfaces (T34 review; to be confirmed; extends D-059, D-092).** A filter that follows the plane of the receiver's
 triangle finds the neighbouring triangles in its way where the mesh is hollow: they stand above that plane, and every hollow of a smooth mesh

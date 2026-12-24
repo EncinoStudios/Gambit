@@ -83,7 +83,12 @@ namespace Gambit::Bindings
 	std::string ShortenKey(std::string_view key)
 	{
 		constexpr size_t MaxLength = 64;
-		return key.size() <= MaxLength ? std::string(key) : std::string(key.substr(0, MaxLength)) + "...";
+		std::string shortened(key.substr(0, MaxLength));
+		if (key.size() > MaxLength)
+		{
+			shortened.append("...");
+		}
+		return shortened;
 	}
 
 	std::string DescribeMissingMember(lua_State* lua, const ApiRegistry& api, std::string_view owner, int key)

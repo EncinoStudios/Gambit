@@ -88,7 +88,8 @@ if (const RenderCamera* camera = scene.FindPrimaryCamera(); camera != nullptr &&
 ```
 
 **Passes** (each records into the renderer's command list with explicit inputs and outputs, `Renderer/Passes/`):
-`ShadowPass` (casters → cascade and local shadow maps) → `DepthPrepass` (opaque and masked draws → D32 depth, cleared
+`MorphPass` (compute: deformed copies of the vertex streams of morphed meshes, D-140) → `ShadowPass` (casters →
+cascade and local shadow maps) → `DepthPrepass` (opaque and masked draws → D32 depth, cleared
 to 0, and `RG16F` view normals) → `AmbientOcclusionPass` → `ForwardPass` (opaque/masked against the prepass's
 depth with `GreaterOrEqual` → `RGBA16F` scene color, pre-exposed, coverage in alpha) → `SkyboxPass` (the environment where the depth is
 still empty) → `ForwardPass` again (blended draws back to front) → the post chain (below) → `DebugLinePass` (depth-tested lines, then
@@ -97,6 +98,11 @@ depth, `FindViewTargets(viewId)`), sized like its target and replaced when that 
 rendered for `TargetIdleRenders` renders are released, so an editor viewport and a game view can render in one frame.
 Targets are any single-sampled framebuffer with one color attachment and no depth attachment (back buffers included;
 nothing is kept across calls).
+
+**Morph targets** (`Passes/MorphPass.h`, `Morph.comp`): `GpuMesh` holds the sparse deltas of all targets in one buffer.
+Each drawn instance (entity, mesh, model node) with a weight that is not 0 has position and attribute streams of its own;
+they are a copy of the mesh's plus one dispatch per active target, and normals and tangents are made unit length
+afterwards. Draw commands name their streams, so no later pass knows about morphing.
 
 **Draw lists**: models draw every node's mesh at `world * node.ModelTransform` with the meshes' own materials;
 materials are resolved (override, mesh slot, default material) for every submesh, then submeshes are culled against the

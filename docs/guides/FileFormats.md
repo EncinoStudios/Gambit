@@ -221,6 +221,8 @@ or `Blend`; every texture uses `UV * UVTiling + UVOffset`. Values must be finite
 glTF 2.0 files are read as they are (no conversion step); `.gltf` files may use external buffers and images next to them
 or base64 data URIs, `.glb` files embedded ones. The file is a `Model` asset; its meshes, materials and textures are
 sub-assets keyed by their glTF names (D-038), meshes with one submesh per triangle primitive. Extensions: see D-045.
+Morph targets (POSITION, NORMAL and TANGENT deltas, sparse accessors, `extras.targetNames`, node and mesh `weights`,
+weight animations) are imported, only the vertices they move; other target attributes are ignored with a warning.
 Generate test files with `tools/gen_test_gltf.py`.
 
 ## CSV data tables

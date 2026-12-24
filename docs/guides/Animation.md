@@ -1,7 +1,7 @@
 # Animation
 
-Skeletal and node animation from glTF, layered on a fixed tick, skinned on the GPU, and tweens of any reflected value.
-Decisions: D-116 to D-132.
+Skeletal and node animation from glTF, layered on a fixed tick, skinned on the GPU, inverse kinematics, morph targets,
+and tweens of any reflected value. Decisions: D-116 to D-132, D-139, D-140, D-144, D-145.
 
 ## Importing
 
@@ -73,10 +73,76 @@ it for one tick, so call them every tick to hold a joint. A new animator
 gets its `Pose` component in its first `Animation` phase; until then the joint functions give the rest pose. Made before the animation update of a tick they apply to the
 sampled pose; made after it (`LateUpdate`), they change the pose at once. `BoneAttachment` keeps an entity at a joint.
 
+## Inverse kinematics
+
+Three components on the animator's entity bend its pose towards targets, each holding a list, so a character can have two
+legs and two arms (D-139, D-144):
+
+| Component | Element | Does |
+|---|---|---|
+| `LookAt` | `Aims` | turns a joint, and any above it that have a share, so that `Forward` points at the target |
+| `ChainIK` | `Chains` | bends the joints from `Root` to `Tip` (FABRIK), with cones and hinges |
+| `TwoBoneIK` | `Limbs` | bends two bones (analytic): a pole for the knee or elbow, soft approach to straight |
+
+```lua
+-- A hand reaches for an entity, the head and the neck look at it.
+Animation.SetTwoBoneIK(hero, "Hand.L", { Target = ball })
+Animation.SetLookAt(hero, "Head", { Target = ball, Shares = { Neck = 0.5 } })
+-- A tail or an arm with more bones, its first joint within 30 degrees of the rest direction.
+Animation.SetChainIK(hero, "TailTip", { Root = "Tail1", Target = Vec3(0, 1, -2), Limits = { Tail1 = { Cone = 30 } } })
+Animation.RemoveIK(hero, "Hand.L")
+```
+
+Calling a `Set` function again changes the element of that joint and keeps what the options do not name. The elements are
+component data like any other: the inspector, commands, scene files and tweens (`"TwoBoneIK.Limbs.1.Weight"`) reach them.
+
+- **Targets** are a place in the world, or an entity with an offset (and rotation) in its space. They are of the current
+  tick: parents and the joints that props hang on are followed on demand, and a character whose target hangs on another
+  one is solved after it (in a circle, the smallest UUID first).
+- **Order:** clips, then `SetJointLocal` / `SetJointModel`, then `LookAt`, `ChainIK`, `TwoBoneIK`, each list from first to
+  last. What should come after IK is set in `LateUpdate`.
+- Solvers turn joints and never change lengths. `Weight` 0 leaves the pose as it is; `RotationWeight` turns the end of a
+  limb (a foot, a hand) to the target's rotation. Out of reach, a limb points at the target.
+- **Edit mode** shows IK too, so targets can be dragged into place in the editor.
+- A missing joint, a chain that does not run downwards, a value that is not a number and a target entity that never
+  existed are reported like other animation problems. A target entity that is destroyed or disabled later is not: its
+  element waits.
+
+**Limits of FABRIK.** It counts on bones of fixed length, so uneven scales on joints inside a chain make it only get near
+the target (scales above the chain do no harm; two-bone IK stays exact either way). With tight limits it may stop short
+of a target that another pose within them would reach: give the chain more `Iterations`, or split it.
+
+**Foot placement.** `Projects/FeatureTest/Scripts/FootPlacement.lua` is the example: in `Update` it casts a ray under each
+foot, lowers the hips to the lower ground and sets a two-bone limb per foot with the ground's height and slope. It is for
+a character that stands; keeping the lift of a walk clip's feet needs the pose before IK, which scripts cannot read, so a
+walking character fades the limbs' `Weight` out while a foot is in the air.
+
+## Morph targets
+
+A glTF mesh with morph targets (blend shapes) imports them with their names (`extras.targetNames`, else `Target #0` and
+so on) and default weights. Instantiating the model gives each entity with such a mesh a `MorphWeights` component, one
+weight per target; without it, or beyond its length, the mesh's own weights apply (D-140, D-145). Weights beyond 0 to 1
+and negative ones are fine. `gambit asset info` lists a mesh's targets.
+
+```lua
+Animation.SetMorphWeight(head, "Smile", 0.5)          -- by name or by number from 1
+local weights = Animation.GetMorphWeights(head)       -- { Smile = 0.5, ... }
+Animation.Tween(head, "MorphWeights.Weights.1", 1, 0.3)
+```
+
+Clips blend the weights they have curves for like joints: layers, crossfades and additive layers apply, and a layer that
+stops gives the rest values back. A weight that no clip animates is gameplay's. Like other entity values, weights are not
+previewed in edit mode.
+
+A compute pass deforms the mesh before it is skinned, so shadows, depth and colour agree, and weights are interpolated
+between ticks. It runs when an entity's weights change, once however many views draw it, and only for what a view or a
+shadow map draws; a mesh with all weights at 0 costs nothing. Bounds grow by how far the targets reach, so nothing is
+culled by mistake. Physics does not see morphs.
+
 ## Order in a tick
 
 `PrePhysics`: tweens. `Animation`: time advances and events are collected, layers are sampled and blended, overrides
-apply. `Transform`: bone attachments, then world transforms. Clips that move entities write `Transform` in `Animation`,
+apply, then IK. `Transform`: bone attachments, then world transforms. Clips that move entities write `Transform` in `Animation`,
 so physics bodies follow one tick later.
 
 ## Tweens
@@ -100,7 +166,7 @@ last two ticks, and are culled by the box their pose can fill. After teleporting
 
 ## When something does not animate
 
-A clip, joint or layer name that does not exist is a script error. An `Animator` that asks for a clip that cannot be
+A clip, joint, layer or morph target name that does not exist is a script error. An `Animator` that asks for a clip that cannot be
 loaded, or a mask that names no joint, is reported: `sim.run` lists it as a warning and `gambit test` fails the test
 (D-113).
 
@@ -110,6 +176,12 @@ A hundred characters of 50 joints with three layers each (override, masked overr
 on one core (Release), and as much when nobody sees them or their clips stand still: a pose is part of the simulation. A
 layer of weight 0 costs next to nothing, a disabled entity nothing (D-132). Skinned draws add one matrix per joint to the
 frame's joint buffer.
+
+Two two-bone legs on each of those hundred characters add about 1.5 ms per tick (Release, one core; measured with the
+17-joint test rig and one layer). Deforming a mesh of 50 000 vertices that all move takes about 1.6 ms with one active
+target and 2.8 ms with four, about 0.2 ms of it on the CPU. These are numbers of Mesa's software renderer on four cores,
+where the compute pass runs on the CPU: a GPU is many times faster. A morphed entity keeps its own copy of the mesh's
+positions and attributes (72 bytes per vertex) until it has not been drawn for 120 frames.
 
 ## C++
 

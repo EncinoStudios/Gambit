@@ -822,13 +822,52 @@ a setting nobody can judge. The pass runs between tonemapping and debug lines, s
 without an edge leaves the pass bit for bit as tonemapping made it, in every output format; with `None` the pass and its
 targets do not exist. Golden tests that are about something else render with `None`.
 
-**D-135 SMAA comes from the reference (T32; needs confirmation).** `ThirdParty/smaa` is a submodule of
+**D-135 SMAA comes from the reference (T32; confirmed).** `ThirdParty/smaa` is a submodule of
 <https://github.com/iryoku/smaa> at `71c806a838bd` (the last commit, past the tag `v2.8`; MIT). Its `SMAA.hlsl` is
 included by the engine's GLSL through the reference's porting macros (`SMAA_CUSTOM_SL`), and its lookup textures are
 compiled in from the C headers, so no vendored file is copied or edited. The submodule carries the reference's demo,
 which is not built and makes it large (about 65 MB checked out).
 
-**D-136 What anti-aliasing does beyond D-134 (T32; needs confirmation).** The debug view of the edges is
+**D-136 What anti-aliasing does beyond D-134 (T32; confirmed).** The debug view of the edges is
 `RenderDebugView::Edges`; it is shown also where anti-aliasing is off, because it was asked for. The other debug views
 are never anti-aliased. A target that is neither 8-bit RGBA/BGRA nor a float format is served through a 16-bit float
 intermediate, so there the pixels without edges are not bit for bit those of `None`.
+
+**D-137 A member that does not exist is an error (decided for the T33 review; extends D-129, D-133).** Lua answers `nil` for a typo, and the
+script goes on: `if entity.IsVald then` is never true, `e.Transform` fails one step later as "attempt to index a nil value". Reading
+or calling a member that an engine type or an engine table (`Physics`, `Vec3`, `t`, `World`, ...) does not have raises an error that names
+type and member, the closest existing name when one is close, and for an entity that components are read with `Get`. Tables of
+scripts, component data given as tables and Lua's own library behave as Lua does. Only the miss costs time.
+
+**D-138 Scripts do not depend on the build configuration (decided for the T33 review).** What Debug refuses, Dist refuses, with the same message: a
+game tested in one configuration must not behave differently in the one it ships in, nor may a replay. Checks that Dist
+leaves out may only be checks of the engine itself (`GB_CORE_ASSERT`), never of what a script passes.
+
+**D-139 IK (decided for T15; extends D-117).** Three components on the animator's entity, each with a list, because a character has two legs: `LookAt`
+(aims a chain of joints), `ChainIK` (FABRIK), `TwoBoneIK` (analytic, with pole and soft limit). They run in this order after the overrides,
+within a list from first to last, so hands and feet reach their targets after the body has moved. A target is an offset (position,
+optionally rotation) in the space of `Target`, an entity; without one, in the world. It is evaluated for the current tick, not with
+the last tick's world transforms: parents are followed on demand, and a target that hangs on a joint of the same character uses the pose
+as solved so far. A character whose target hangs on another character is solved after it; in a circle the smallest UUID goes first.
+Solvers write joint rotations only: lengths never change. Weight 0 leaves the pose bit for bit. FK is `SetJointLocal` (before IK)
+or a change in `LateUpdate` (after it).
+
+**D-140 Morph targets (decided for T15).** `MorphWeights` on the mesh's entity holds one weight per target; without it the mesh's default
+weights apply. Clips hold the weights they have curves for, blended like joints (D-123, D-128); the others belong to gameplay
+and tweens. Targets are stored sparsely (only the vertices they move) and count against the budget of D-131, with no other limit, so a shape
+key per frame works. One compute pass per frame, before the shadow pass, writes the deformed streams of each drawn instance; every later
+pass reads them as if they were the mesh, then skins them. Weights are interpolated between ticks like poses. Each target keeps the
+box of its deltas, so the bounds of a deformed draw are cheap and never too small. The CPU keeps no deformed copy: physics does not see morphs.
+
+**D-141 Vertex caches and baked cloth (decided for T34).** A `VertexCache` asset (`.gvcache`) holds positions and normals per frame: 16 bits per
+axis within the bounds of the frame, octahedral normals, each frame compressed by itself, so any frame can be reached. The `VertexCache`
+component (cache, time, speed, loop, playing) is simulation state like a layer (D-118). The compute pass of D-140 decodes and interpolates
+two frames instead of the vertex shaders; tangents follow the turn of the normal. A mesh is deformed by a cache or by morph targets,
+not both. The cloth baker is a command (`cloth.bake`, D-051): extended position-based dynamics at a fixed step with `DMath` and
+`Random`, the same bytes on every run, vertices at one place welded, and an option that blends the end into the start for loops.
+It does not handle collisions of the cloth with itself.
+
+**D-142 What else a model brings (decided for T34).** Nodes whose names end in `_COL` (triangle mesh), `_CONVEXCOL`, `_BOXCOL`, `_SPHERECOL` or
+`_CAPSULECOL` become colliders and are not drawn (`ImportColliders`, on: nobody uses these names by accident). Lights
+(`KHR_lights_punctual`) and cameras are imported on request (`ImportLights`, `ImportCameras`, off: exporters add the ones of the default
+scene). An imported camera is never the primary one.
